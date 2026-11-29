@@ -133,7 +133,10 @@ class SystemSampler:
                                                    self.docker.containers())
             r, self._cpu_prev = parse_system(out, self._cpu_prev, self.disks)
             if df:
-                self._disks, self._df_at = r["disks"], now
+                # df se corta a los 4 s si un montaje de red no contesta y entonces no saca nada: se conserva lo
+                # último bueno en vez de dejar Estado (y el total de Servidores) sin discos hasta la siguiente
+                self._disks = r["disks"] or self._disks
+                self._df_at = now
             r["disks"] = self._disks
             self._last, self._at = (r, containers), now
             return self._last

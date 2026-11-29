@@ -99,3 +99,28 @@ def test_same_device_counts_once_as_local():
     r, _ = parse_system(out, None, ["/srv", "/media/*"])
     local = {d["mount"]: d["local"] for d in r["disks"]}
     assert local["/srv"] is True and local["/media/SSD240"] is False
+
+
+async def test_sampler_keeps_last_disks_when_df_comes_back_empty():
+    """df con montajes de red lentos se corta (timeout 4 s) y no saca nada: no hay que dejar el panel sin discos."""
+    from app.system import DF_SCRIPT, SystemSampler
+
+    class SSH:
+        def __init__(self):
+            self.df_out = SAMPLE.split("@df")[1]
+
+        async def run(self, cmd, timeout=15, input=None):
+            out = SAMPLE.split("@df")[0]
+            return out + ("@df" + self.df_out if DF_SCRIPT.strip() in cmd else "")
+
+    class Docker:
+        async def containers(self):
+            return []
+    ssh = SSH()
+    s = SystemSampler(ssh, Docker(), ["/srv"])
+    r, _ = await s.sample(max_age=0)
+    assert [d["mount"] for d in r["disks"]] == ["/srv"]
+    ssh.df_out = "\n"            # df cortado: sin líneas
+    s._df_at = -1e9              # que toque df otra vez
+    r, _ = await s.sample(max_age=0)
+    assert [d["mount"] for d in r["disks"]] == ["/srv"]
