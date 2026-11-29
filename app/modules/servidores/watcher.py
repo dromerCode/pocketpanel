@@ -64,7 +64,8 @@ class Watcher:
         st = self.state.get(rid, {})
         return {"id": rid, "name": name, "open_url": open_url, "local": local, "ok": st.get("ok"),
                 "error": st.get("error"), "kind": st.get("kind"), "seen": st.get("seen"),
-                "checked": st.get("checked"), "summary": st.get("summary")}
+                "checked": st.get("checked"), "summary": st.get("summary"),
+                "can_touch": True if local else st.get("can_touch")}  # None: no se sabe hasta probar una acción
 
     def view(self) -> dict:
         rows = [self._row("local", self.local_name(), None, True)]
