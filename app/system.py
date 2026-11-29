@@ -55,7 +55,7 @@ def _temp(lines: list) -> float | None:
 
 
 def _disks(lines: list, globs: list) -> list:
-    disks = []
+    disks, seen = [], set()
     for line in lines[1:]:
         parts = line.split()
         if len(parts) < 6:
@@ -68,8 +68,11 @@ def _disks(lines: list, globs: list) -> list:
         except ValueError:
             continue
         pct = round(used * 100 / size) if size else 0
-        disks.append({"mount": mount, "size": size, "used": used, "avail": avail, "pct": pct,
-                      "local": parts[0].startswith("/dev/")})
+        # local = un disco de esta máquina contado una sola vez (subvolúmenes btrfs y bind mounts comparten
+        # dispositivo; los montajes de red ya cuentan en el servidor que los tiene)
+        local = parts[0].startswith("/dev/") and parts[0] not in seen
+        seen.add(parts[0])
+        disks.append({"mount": mount, "size": size, "used": used, "avail": avail, "pct": pct, "local": local})
     return disks
 
 

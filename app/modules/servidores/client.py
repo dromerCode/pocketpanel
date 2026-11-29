@@ -47,7 +47,7 @@ class NodeClient:
             raise NodeError(*_STATUS[r.status_code])
         if r.status_code >= 400:
             detail = _detail(r)
-            if r.status_code == 404 and not detail:
+            if r.status_code == 404 and detail in (None, "Not Found"):  # el 404 de FastAPI: panel sin el módulo
                 raise NodeError("notpanel", NOT_PANEL)
             raise NodeError("error", detail or f"error {r.status_code}")
         return r

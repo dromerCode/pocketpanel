@@ -104,3 +104,28 @@ async def test_can_touch_comes_from_the_key_permission():
     await w.refresh(0)
     rows = {r["id"]: r["can_touch"] for r in w.view()["servers"]}
     assert rows == {"local": True, "a": False, "b": True, "c": None}
+
+
+async def test_cached_view_does_not_wait_for_a_slow_server():
+    gate = asyncio.Event()
+
+    class Slow(FakeClient):
+        async def summary(self, r):
+            await gate.wait()
+            return S
+    w, _ = make({"a": [S]})
+    w.client = Slow({})
+    job = asyncio.create_task(w.refresh(0))       # el monitor preguntando a uno que no contesta
+    await asyncio.sleep(0)
+    assert await asyncio.wait_for(w.refresh(1e9), 0.5) == []   # la tarjeta de Estado no espera
+    assert await asyncio.wait_for(w.refresh(4), 0.5) == []     # ni la vista (fresh=1)
+    gate.set()
+    await job
+
+
+async def test_refresh_one_only_asks_that_server():
+    w, _ = make({"a": [S], "b": [S]})
+    await w.refresh(0)
+    w.client.calls.clear()
+    await w.refresh_one("b")
+    assert w.client.calls == ["b"]

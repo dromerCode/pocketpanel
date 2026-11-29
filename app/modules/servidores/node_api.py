@@ -22,16 +22,17 @@ def node_router(ctx, keys) -> APIRouter:
     limiter = auth.LoginLimiter()  # el suyo: fallar claves no bloquea el PIN, ni al revés
 
     def need(perm: str):
-        def dep(request: Request) -> dict:
+        async def dep(request: Request) -> dict:
+            # async: corre en el bucle de eventos, no en el threadpool (keys.json no se escribe desde dos hilos)
             ip = request.client.host
-            if not limiter.allowed(ip):
-                raise HTTPException(429, "demasiados intentos, espera unos minutos")
             h = request.headers.get("authorization", "")
             key = keys.check(h[7:].strip()) if h[:7].lower() == "bearer " else None
             if not key:
+                # Una clave buena entra siempre: así nadie de la red bloquea al principal probando claves malas
+                if not limiter.allowed(ip):
+                    raise HTTPException(429, "demasiados intentos, espera unos minutos")
                 limiter.fail(ip)
                 raise HTTPException(401, "clave de enlace incorrecta")
-            limiter.ok(ip)
             if perm == "tocar" and key["perm"] != "tocar":
                 raise HTTPException(403, "esta clave es solo para ver")
             return key

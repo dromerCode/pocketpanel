@@ -59,7 +59,7 @@ def setup(ctx) -> APIRouter:
                               body.get("open_url", ""), body.get("insecure", False))
         except ValueError as e:
             raise HTTPException(400, str(e))
-        await watcher.refresh(0)
+        await watcher.refresh_one(out["id"])
         return out
 
     @app.put("/api/servidores/remotes/{rid}")
@@ -72,7 +72,7 @@ def setup(ctx) -> APIRouter:
         except ValueError as e:
             raise HTTPException(400, str(e))
         watcher.state.pop(rid, None)  # con la clave o la URL nuevas, lo de antes ya no vale (ni el «solo ver»)
-        await watcher.refresh(0)
+        await watcher.refresh_one(rid)
         return out
 
     @app.delete("/api/servidores/remotes/{rid}")
@@ -98,7 +98,7 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, "nombre de contenedor no válido")
         if rid == "local":
             await ctx.container_action(name, verb)
-            await watcher.refresh(0)
+            await watcher.refresh_one("local")
             return {"ok": True}
         target = remotes.get(rid)
         if not target:
@@ -110,7 +110,7 @@ def setup(ctx) -> APIRouter:
                 watcher.state.setdefault(rid, {})["can_touch"] = False
             raise HTTPException(403 if e.kind == "perm" else 502, str(e))
         watcher.state.setdefault(rid, {})["can_touch"] = True
-        await watcher.refresh(0)
+        await watcher.refresh_one(rid)
         return {"ok": True}
 
     @app.get("/api/servidores/keys")

@@ -187,3 +187,40 @@ def test_probe_reports_form_problems_as_error_kind(app):
     assert r["ok"] is False and r["kind"] == "error" and "clave" in r["error"]
     r = c.post("/api/servidores/remotes/test", json={"url": "nope", "key": "pp_x"}).json()
     assert r["ok"] is False and r["kind"] == "error"
+
+
+def test_bad_keys_from_the_same_ip_do_not_lock_out_a_good_key(app):
+    c, _, _ = app
+    good = bearer(c)
+    bad = TestClient(c.app)
+    bad.headers["Authorization"] = "Bearer pp_mala"
+    assert [bad.get("/api/node/summary").status_code for _ in range(6)][-1] == 429
+    assert good.get("/api/node/summary").status_code == 200
+
+
+def test_node_auth_runs_on_the_event_loop():
+    import asyncio
+    import inspect
+    from app.modules.servidores import node_api
+    src = inspect.getsource(node_api.node_router)
+    assert "async def dep" in src  # síncrona iría al threadpool y keys.json se escribiría desde varios hilos
+    assert asyncio  # noqa
+
+
+def test_write_json_survives_concurrent_writers(tmp_path):
+    import json
+    import threading
+    from app.modules.servidores.store import write_json
+    p = tmp_path / "x.json"
+    errors = []
+
+    def w(i):
+        try:
+            for _ in range(30):
+                write_json(p, [i] * 50)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    ts = [threading.Thread(target=w, args=(i,)) for i in range(6)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert errors == [] and len(json.loads(p.read_text())) == 50

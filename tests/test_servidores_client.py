@@ -76,3 +76,9 @@ async def test_action_rejects_bad_name_or_verb_before_sending(name, verb):
     with pytest.raises(NodeError) as e:
         await cli(lambda req: sent.append(req) or httpx.Response(200, json={"ok": True})).action(R, name, verb)
     assert e.value.kind == "error" and sent == []
+
+
+async def test_panel_without_the_module_is_notpanel():
+    with pytest.raises(NodeError) as e:
+        await cli(lambda req: httpx.Response(404, json={"detail": "Not Found"})).summary(R)
+    assert e.value.kind == "notpanel"

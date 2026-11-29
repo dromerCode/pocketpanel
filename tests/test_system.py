@@ -92,3 +92,10 @@ def test_cores_and_local_disks():
 def test_cores_missing_is_none():
     r, _ = parse_system(SAMPLE, None)
     assert r["cores"] is None
+
+
+def test_same_device_counts_once_as_local():
+    out = SAMPLE.replace("/dev/sdb 240057409536", "/dev/nvme0n1p8 240057409536")
+    r, _ = parse_system(out, None, ["/srv", "/media/*"])
+    local = {d["mount"]: d["local"] for d in r["disks"]}
+    assert local["/srv"] is True and local["/media/SSD240"] is False

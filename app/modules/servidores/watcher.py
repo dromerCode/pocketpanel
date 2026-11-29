@@ -42,6 +42,10 @@ class Watcher:
 
     async def refresh(self, max_age: float = 4) -> list:
         """Pregunta a todos a la vez. Con un dato de hace menos de `max_age` s no pregunta (varias pantallas)."""
+        # Con un dato reciente, o con otra consulta ya en marcha, se devuelve lo que hay sin esperar: un servidor
+        # apagado tarda el timeout entero y no debe frenar la tarjeta de Estado ni la vista
+        if self.clock() - self._at < max_age or (max_age > 0 and self._lock.locked()):
+            return []
         async with self._lock:
             if self.clock() - self._at < max_age:
                 return []
@@ -56,6 +60,13 @@ class Watcher:
                 self._fails.pop(gone, None)
                 self._down.discard(gone)
             return [n for notes in out for n in notes]
+
+    async def refresh_one(self, rid: str) -> list:
+        """Solo ese servidor (tras tocar uno de sus contenedores): los demás no tienen por qué esperar."""
+        if rid == "local":
+            return await self._one("local", self.local_summary, self.local_name())
+        r = next((x for x in self.remotes.all() if x["id"] == rid), None)
+        return await self._one(rid, lambda: self.client.summary(r), r["name"]) if r else []
 
     async def tick(self, n: int, now: float) -> list:
         return await self.refresh(0)
