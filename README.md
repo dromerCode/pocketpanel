@@ -42,6 +42,7 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | `backups` | Nightly incremental backups (rsync + hardlinks) of a folder to another machine over SSH, restore one app's folder from the container sheet | `rsync` on both ends |
 | `raid` | mdadm RAID state + SMART (local or on another box over SSH) | `mdadm`, `smartctl` |
 | `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list | – |
+| `servidores` | Several pocketpanels in one: totals of every server (CPU weighted by cores, RAM, local disks, containers), a card per server with its containers (start / stop / restart with a "see and touch" key) and a button to open its own panel. Push when one stops answering and when it's back | the other panels must listen on the network (`PANEL_BIND`) |
 | `sites` | Checks that your websites answer and how many days their TLS certificate has left; push alert when one goes down, comes back or is about to expire | – |
 | `ntfy` | Messages from one or more [ntfy](https://ntfy.sh) topics in an Estado widget (filter by topic, priority, links and attachments). Subscribe from the widget itself; the panel polls (no open connection): on opening Estado and every 10 min in the background so nothing expires unseen, or every 30 s with the optional push for each new message. ntfy.sh or your own server, with an access token for protected topics | – |
 | `downloads` | qBittorrent (pause/resume, speeds, ETA), Sonarr/Radarr queue and what airs in the next 7 days; push when a download finishes or *arr reports a problem | qBittorrent / Sonarr / Radarr |
@@ -111,6 +112,26 @@ Open `http://<server>:9300`. Over plain HTTP everything works except push notifi
 app, which browsers only allow over HTTPS: put it behind your reverse proxy (NPM, Caddy, Traefik…, with
 WebSockets on) and set `PANEL_TRUSTED_PROXIES` to the proxy's IP (CIDR allowed, e.g. `172.16.0.0/12` for a
 proxy in Docker) so the panel sees the real client IP for the login limit.
+
+## Several servers in one panel
+
+Install pocketpanel on each machine and turn on the `servidores` module on all of them. One of them (the one you
+open from your phone) becomes the main panel and shows every server: totals, a card per server and a button to
+open each one's own panel.
+
+1. On every **other** server, let the main panel reach it: `PANEL_BIND=0.0.0.0` (or its LAN address) and
+   `PANEL_PORT` in `.env`, then `docker compose up -d --force-recreate`. The module's requirement check warns
+   you if it still listens only on `127.0.0.1`.
+2. On that server: **⧉ Servidores → ⚙ → «Dejar que otro panel vea este»**, name the key and choose *Solo ver*
+   (see only) or *Ver y tocar* (also start / stop / restart containers). The key is shown once: copy it.
+3. On the main panel: **⧉ Servidores → Conectar un servidor** with `http://<its address>:<port>` and the key.
+   «Probar» tells you straight away if it answers. Optionally, a different address for the ↗ button (e.g. its
+   HTTPS / Tailscale name).
+
+A link key only opens `/api/node/*` (a resource summary and container start / stop / restart): no terminal,
+files or settings, and the PIN still protects everything else. Revoke it from the same screen and the main panel
+loses access at once. Over plain HTTP the key travels unencrypted on your LAN: if that network isn't trusted,
+use Tailscale or an HTTPS reverse proxy for the URL.
 
 ## Security notes
 
@@ -188,6 +209,10 @@ Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para 
 - Sin Tailscale: pon `PANEL_BIND=0.0.0.0` y `PANEL_PORT=<puerto>` en el `.env` y
   `docker compose up -d --force-recreate`; se abre en `http://<servidor>:<puerto>`. Los avisos y la app
   instalable necesitan HTTPS (ponlo detrás de tu proxy inverso). Detalles en *Without Tailscale*, arriba.
+- Varios servidores en un panel: instala pocketpanel en cada uno y activa el módulo **Servidores** en todos.
+  En los demás pon `PANEL_BIND` (su IP de la red local) y `PANEL_PORT` en el `.env`, y en su pestaña ⧉ → ⚙ crea
+  una **clave de enlace** (*Solo ver* o *Ver y tocar*). En el principal, ⧉ → **Conectar un servidor** con
+  `http://<ip>:<puerto>` y esa clave. La clave solo deja ver recursos y arrancar/parar/reiniciar contenedores.
 - Ojo: con el PIN se puede usar la terminal y Docker de tu servidor. No lo compartas y no lo expongas a
   internet.
 
