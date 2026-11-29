@@ -37,7 +37,7 @@ function meters(s) {
   const d = localDisks(s);
   const mp = s.mem ? pct(s.mem.used, s.mem.total) : null;
   return el("div", { class: "srv-meters" },
-    meter("CPU", s.cpu == null ? "–" : `${Math.round(s.cpu)} %`, s.load ? `carga ${s.load[0].toFixed(2)}` : null,
+    meter("CPU", s.cpu == null ? "–" : `${Math.round(s.cpu)} %`, s.cores ? plural(s.cores, "núcleo", "núcleos") : null,
       s.cpu == null ? null : Math.round(s.cpu)),
     meter("RAM", mp == null ? "–" : `${mp} %`, s.mem ? `${fmtBytes(s.mem.used)} / ${fmtBytes(s.mem.total)}` : null, mp),
     meter("Disco", d.size ? `${pct(d.used, d.size)} %` : "–",
@@ -154,7 +154,7 @@ function card(srv) {
     return el("article", { class: `srv ${srv.ok === false ? "srv-down" : ""}` }, head,
       problem(srv) || el("p", { class: "muted small" }, "Preguntando…"));
   }
-  const facts = [s.cores ? plural(s.cores, "núcleo", "núcleos") : null, s.load ? `carga ${s.load.map((x) => x.toFixed(2)).join(" ")}` : null].filter(Boolean);
+  const facts = [s.load ? `carga ${s.load.map((x) => x.toFixed(2)).join(" ")}` : null].filter(Boolean);
   return el("article", { class: `srv ${srv.ok === false ? "srv-down" : ""} ${srv.kind === "version" ? "srv-old" : ""}` },
     head,
     problem(srv),
