@@ -97,3 +97,10 @@ async def test_server_removed_while_its_query_runs_does_not_come_back():
     gate.set()
     await job
     assert "a" not in w.state
+
+
+async def test_can_touch_comes_from_the_key_permission():
+    w, _ = make({"a": [{**S, "perm": "ver"}], "b": [{**S, "perm": "tocar"}], "c": [S]})
+    await w.refresh(0)
+    rows = {r["id"]: r["can_touch"] for r in w.view()["servers"]}
+    assert rows == {"local": True, "a": False, "b": True, "c": None}

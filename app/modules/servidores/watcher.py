@@ -60,12 +60,20 @@ class Watcher:
     async def tick(self, n: int, now: float) -> list:
         return await self.refresh(0)
 
+    @staticmethod
+    def _can_touch(st: dict):
+        """Lo dice el propio secundario (el permiso de la clave); un 403 al tocar también lo deja claro."""
+        if st.get("can_touch") is False:
+            return False
+        perm = (st.get("summary") or {}).get("perm")
+        return None if perm is None else perm == "tocar"
+
     def _row(self, rid: str, name: str, open_url, local: bool) -> dict:
         st = self.state.get(rid, {})
         return {"id": rid, "name": name, "open_url": open_url, "local": local, "ok": st.get("ok"),
                 "error": st.get("error"), "kind": st.get("kind"), "seen": st.get("seen"),
                 "checked": st.get("checked"), "summary": st.get("summary"),
-                "can_touch": True if local else st.get("can_touch")}  # None: no se sabe hasta probar una acción
+                "can_touch": True if local else self._can_touch(st)}
 
     def view(self) -> dict:
         rows = [self._row("local", self.local_name(), None, True)]

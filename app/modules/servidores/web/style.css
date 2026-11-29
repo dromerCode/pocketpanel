@@ -69,7 +69,7 @@
 .srv-cts, .srv-disks, .srv-keys, .srv-conn { list-style: none; margin: 0; padding: 0; }
 .srv-ct { display: flex; align-items: center; gap: 8px; min-height: 44px; border-top: 1px solid var(--line); }
 .srv-ct-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
-.srv-ct.is-down .srv-ct-name { color: var(--danger); }
+.srv-ct.is-down .srv-ct-name { color: var(--muted); }
 .srv-ct-num { flex: none; font: 12px var(--mono); color: var(--muted); }
 .srv-ct .icon-btn { font-size: 16px; }
 .srv-ct .icon-btn:disabled { opacity: .5; }
@@ -112,6 +112,8 @@
   .srv-meters { gap: 10px; }
   .srv-meter-value { font-size: 14px; }
   .srv-meter-sub { display: none; }
+  /* En el total hay sitio de sobra a lo alto: una fila por medidor, con su detalle */
+  .srv-meters-total { grid-template-columns: 1fr; gap: 12px; }
   .srv-meters-total .srv-meter-sub { display: block; }
 }
 @media (min-width: 900px) {

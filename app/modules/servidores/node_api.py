@@ -39,9 +39,9 @@ def node_router(ctx, keys) -> APIRouter:
 
     r = APIRouter()
 
-    @r.get("/api/node/summary", dependencies=[Depends(need("ver"))])
-    async def summary():
-        return await build_summary(ctx)
+    @r.get("/api/node/summary")
+    async def summary(key: dict = Depends(need("ver"))):
+        return {**await build_summary(ctx), "perm": key["perm"]}  # el principal sabe si puede tocar
 
     @r.post("/api/node/containers/{name}/{verb}", dependencies=[Depends(need("tocar"))])
     async def action(name: str, verb: str):

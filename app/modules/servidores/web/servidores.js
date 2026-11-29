@@ -14,6 +14,7 @@ const busy = new Set();       // "servidor/contenedor" con una acción en marcha
 const pct = (u, t) => (t ? Math.round((u / t) * 100) : null);
 const hhmm = (ts) => new Date(ts * 1000).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
 const safeUrl = (u) => (/^https?:\/\//i.test(u || "") ? u : null);
+const STATE = { exited: "parado", created: "creado", paused: "en pausa", restarting: "reiniciando", dead: "muerto", removing: "borrándose" };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /* ---------- Piezas ---------- */
@@ -36,7 +37,7 @@ function meters(s) {
   const d = localDisks(s);
   const mp = s.mem ? pct(s.mem.used, s.mem.total) : null;
   return el("div", { class: "srv-meters" },
-    meter("CPU", s.cpu == null ? "–" : `${Math.round(s.cpu)} %`, s.cores ? plural(s.cores, "núcleo", "núcleos") : null,
+    meter("CPU", s.cpu == null ? "–" : `${Math.round(s.cpu)} %`, s.load ? `carga ${s.load[0].toFixed(2)}` : null,
       s.cpu == null ? null : Math.round(s.cpu)),
     meter("RAM", mp == null ? "–" : `${mp} %`, s.mem ? `${fmtBytes(s.mem.used)} / ${fmtBytes(s.mem.total)}` : null, mp),
     meter("Disco", d.size ? `${pct(d.used, d.size)} %` : "–",
@@ -70,7 +71,7 @@ function renderTotal(t, servers) {
       el("span", { class: `badge ${stopped ? "bad" : "ok"}` },
         `${plural(t.containers.total, "contenedor", "contenedores")}${stopped ? ` · ${stopped} parado${stopped === 1 ? "" : "s"}` : ""}`)),
     el("div", { class: "srv-meters srv-meters-total" },
-      meter("CPU media", t.cpu == null ? "–" : `${Math.round(t.cpu)} %`, "ponderada por núcleos", t.cpu == null ? null : Math.round(t.cpu)),
+      meter("CPU", t.cpu == null ? "–" : `${Math.round(t.cpu)} %`, "media ponderada por núcleos", t.cpu == null ? null : Math.round(t.cpu)),
       meter("RAM", mp == null ? "–" : `${mp} %`, t.mem.total ? `${fmtBytes(t.mem.used)} / ${fmtBytes(t.mem.total)}` : null, mp),
       meter("Disco", dp == null ? "–" : `${dp} %`, t.disk.total ? `${fmtBytes(t.disk.used)} / ${fmtBytes(t.disk.total)}` : null, dp)),
     down.length ? el("p", { class: "srv-total-down" }, `Sin respuesta: ${down.map((s) => s.name).join(", ")} (no cuentan en el total)`) : null);
@@ -90,7 +91,7 @@ function containerRow(srv, c, canTouch) {
     el("span", { class: "srv-ct-name", title: c.status || c.state }, c.title || c.name),
     up && c.cpu != null ? el("span", { class: "srv-ct-num" }, `${c.cpu.toFixed(1)} %`) : null,
     up && c.mem != null ? el("span", { class: "srv-ct-num" }, fmtBytes(c.mem)) : null,
-    !up ? el("span", { class: "srv-ct-num" }, c.state) : null,
+    !up ? el("span", { class: "srv-ct-num" }, STATE[c.state] || c.state) : null,
     canTouch ? (up ? [btn("restart", "⟳", "Reiniciar"), btn("stop", "■", "Parar")] : btn("start", "▶", "Arrancar")) : null);
 }
 
@@ -130,10 +131,10 @@ function disks(srv) {
 function problem(srv) {
   if (srv.ok !== false && srv.kind !== "version") return null;
   if (srv.kind === "version") return el("p", { class: "srv-warn" }, "Versión distinta: actualiza este panel para poder tocar nada.");
-  const since = srv.seen ? `sin respuesta desde las ${hhmm(srv.seen)}` : "no ha respondido nunca";
   const keyIssue = srv.kind === "auth";
+  const why = srv.error ? srv.error.charAt(0).toUpperCase() + srv.error.slice(1) : "No responde";
   return el("div", { class: "srv-problem" },
-    el("span", {}, keyIssue ? srv.error : `${since} · ${srv.error}`),
+    el("span", {}, why, srv.seen && !keyIssue ? el("span", { class: "srv-since" }, ` · último dato a las ${hhmm(srv.seen)}`) : null),
     keyIssue && !srv.local ? el("button", { class: "btn btn-sm", type: "button", onclick: () => remoteSheet(srv.id) }, "Cambiar la clave") : null);
 }
 
@@ -153,7 +154,7 @@ function card(srv) {
     return el("article", { class: `srv ${srv.ok === false ? "srv-down" : ""}` }, head,
       problem(srv) || el("p", { class: "muted small" }, "Preguntando…"));
   }
-  const facts = [s.load ? `carga ${s.load[0].toFixed(2)}` : null, s.cores ? plural(s.cores, "núcleo", "núcleos") : null].filter(Boolean);
+  const facts = [s.cores ? plural(s.cores, "núcleo", "núcleos") : null, s.load ? `carga ${s.load.map((x) => x.toFixed(2)).join(" ")}` : null].filter(Boolean);
   return el("article", { class: `srv ${srv.ok === false ? "srv-down" : ""} ${srv.kind === "version" ? "srv-old" : ""}` },
     head,
     problem(srv),
@@ -240,23 +241,28 @@ async function remoteSheet(id) {
     status.className = "srv-test";
     const r = await api("/api/servidores/remotes/test", { method: "POST", body: body() });
     say(r.ok, r.ok ? `✓ Conecta con ${r.name || "el panel"}` : `✕ ${r.error}`);
-    return r.ok;
+    return r;
   }
+  // «Guardar igualmente» solo tiene sentido si el otro panel no contesta (apagado, clave por cambiar…), no si
+  // falta algo en el formulario: eso fallaría igual al guardar
   async function save(forced = false) {
+    force.hidden = true;
     try {
+      if (!forced) {
+        const r = await probe();
+        if (!r.ok) { force.hidden = r.kind === "error"; return; }
+      }
       if (cur) {
-        if (!forced && !(await probe())) { force.hidden = false; return; }
         const { id: _, ...b } = body();
         await api(`/api/servidores/remotes/${cur.id}`, { method: "PUT", body: b });
       } else {
-        await api("/api/servidores/remotes", { method: "POST", body: { ...body(), force: forced } });
+        await api("/api/servidores/remotes", { method: "POST", body: { ...body(), force: true } });
       }
       closeSheet();
       toast(cur ? "Servidor guardado" : "Servidor conectado");
       refresh();
     } catch (e) {
       say(false, `✕ ${e.message}`);
-      force.hidden = false;
     }
   }
   force.onclick = () => save(true);

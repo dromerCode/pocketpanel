@@ -43,7 +43,8 @@ def test_node_summary_needs_key(app):
     assert anon.get("/api/node/summary").status_code == 401
     assert c.get("/api/node/summary").status_code == 401   # la cookie NO vale
     s = bearer(c).get("/api/node/summary").json()
-    assert s["api"] == 1 and s["name"] == "servidor-1" and s["cores"] == 4
+    assert s["api"] == 1 and s["name"] == "servidor-1" and s["cores"] == 4 and s["perm"] == "ver"
+    assert bearer(c, "tocar").get("/api/node/summary").json()["perm"] == "tocar"
     assert s["containers"] == [{"name": "web", "title": "web", "state": "running", "status": "Up", "cpu": 1.0,
                                 "mem": 10}]
 
@@ -178,3 +179,11 @@ async def test_checks_warns_on_localhost(monkeypatch):
     assert (await http_checks({}, None))[0]["ok"] is False
     monkeypatch.setenv("PANEL_BIND", "0.0.0.0")
     assert (await http_checks({}, None))[0]["ok"] is True
+
+
+def test_probe_reports_form_problems_as_error_kind(app):
+    c, _, _ = app
+    r = c.post("/api/servidores/remotes/test", json={"url": "http://10.0.0.30:9300", "key": ""}).json()
+    assert r["ok"] is False and r["kind"] == "error" and "clave" in r["error"]
+    r = c.post("/api/servidores/remotes/test", json={"url": "nope", "key": "pp_x"}).json()
+    assert r["ok"] is False and r["kind"] == "error"

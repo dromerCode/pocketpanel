@@ -37,7 +37,7 @@ def setup(ctx) -> APIRouter:
         except ValueError as e:
             return {"ok": False, "kind": "error", "error": str(e)}
         if not target["key"]:
-            return {"ok": False, "kind": "auth", "error": "falta la clave de enlace"}
+            return {"ok": False, "kind": "error", "error": "falta la clave de enlace"}
         try:
             s = await client.summary(target)
             return {"ok": True, "name": s.get("name")}

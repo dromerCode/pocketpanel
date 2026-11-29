@@ -27,3 +27,10 @@ def test_missing_cores_and_cpu():
     t = totals([srv(None, None, (1, 2), [], []), srv(30.0, None, (1, 2), [], [])], now=1000.0)
     assert t["cpu"] == 30.0
     assert totals([], now=0)["cpu"] is None
+
+
+def test_server_that_just_stopped_answering_is_left_out_even_with_recent_data():
+    t = totals([srv(10.0, 2, (1, 2), [], ["running"]), srv(90.0, 2, (5, 8), [], ["running"], seen=990.0, ok=False)],
+               now=1000.0)
+    assert t["up"] == 1 and t["total"] == 2
+    assert t["cpu"] == 10.0 and t["mem"] == {"used": 1, "total": 2} and t["containers"] == {"up": 1, "total": 1}
