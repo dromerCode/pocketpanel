@@ -58,6 +58,9 @@ modules:
     enabled: false
     roots: ["~"]               # lo único que se puede ver y tocar; p. ej. ["~", "/mnt"]
 
+  servidores:                  # varios pocketpanel en uno: totales, una ficha por servidor y abrir su panel
+    enabled: false             # se configura desde su pestaña (servidores conectados y claves de enlace)
+
   sites:                       # webs que deben responder + días que le quedan al certificado, con avisos
     enabled: false
     urls: []                   # ["https://midominio.com", "http://127.0.0.1:8096"]
