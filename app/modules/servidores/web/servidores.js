@@ -74,7 +74,7 @@ function renderTotal(t, servers) {
       meter("CPU", t.cpu == null ? "–" : `${Math.round(t.cpu)} %`, "media ponderada por núcleos", t.cpu == null ? null : Math.round(t.cpu)),
       meter("RAM", mp == null ? "–" : `${mp} %`, t.mem.total ? `${fmtBytes(t.mem.used)} / ${fmtBytes(t.mem.total)}` : null, mp),
       meter("Disco", dp == null ? "–" : `${dp} %`, t.disk.total ? `${fmtBytes(t.disk.used)} / ${fmtBytes(t.disk.total)}` : null, dp)),
-    down.length ? el("p", { class: "srv-total-down" }, `Sin respuesta: ${down.map((s) => s.name).join(", ")} (no cuentan en el total)`) : null);
+    ...(down.length ? [el("p", { class: "srv-total-down" }, `Sin respuesta: ${down.map((s) => s.name).join(", ")} (no cuentan en el total)`)] : []));
 }
 
 /* ---------- Ficha de cada servidor ---------- */

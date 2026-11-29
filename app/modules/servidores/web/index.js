@@ -4,7 +4,7 @@ import * as view from "./servidores.js";
 
 export default {
   styles: ["style.css"],
-  view: { html: "view.html", tab: { icon: "⧉", label: "Servidores", order: 12 } },
+  view: { html: "view.html", tab: { icon: "⧉", label: "Equipos", order: 12 } },
   cards: [{ slot: "left", html: "card.html", order: 2, size: 2, title: "Servidores", show: view.loadCard, slow: view.loadCard }],
   tour: [{ sel: '.tabbar a[data-tab="servidores"]', title: "Servidores",
     text: "Todos tus pocketpanel juntos: recursos sumados, cada servidor con sus contenedores y un botón para abrir su panel." }],
