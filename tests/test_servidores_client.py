@@ -68,3 +68,11 @@ async def test_action_posts_and_maps_403():
     with pytest.raises(NodeError) as e:
         await c.action(R, "web", "stop")
     assert e.value.kind == "perm"
+
+
+@pytest.mark.parametrize("name,verb", [("../x", "stop"), ("a/b", "stop"), ("", "stop"), ("web", "rm")])
+async def test_action_rejects_bad_name_or_verb_before_sending(name, verb):
+    sent = []
+    with pytest.raises(NodeError) as e:
+        await cli(lambda req: sent.append(req) or httpx.Response(200, json={"ok": True})).action(R, name, verb)
+    assert e.value.kind == "error" and sent == []

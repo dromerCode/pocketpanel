@@ -1,7 +1,11 @@
 """El principal pregunta a otro pocketpanel. Los fallos llegan como NodeError con un texto corto para la ficha."""
+import re
+
 import httpx
 
 API = 1  # versión del protocolo entre paneles
+VERBS = ("start", "stop", "restart")
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")  # nombres de contenedor de Docker
 NOT_PANEL = "no parece un pocketpanel con el módulo Servidores"
 _STATUS = {401: ("auth", "clave incorrecta o revocada"), 403: ("perm", "la clave es solo de lectura"),
            429: ("limit", "demasiados intentos, espera unos minutos")}
@@ -61,4 +65,6 @@ class NodeClient:
         return data
 
     async def action(self, remote: dict, name: str, verb: str) -> None:
+        if verb not in VERBS or not NAME_RE.match(name or ""):
+            raise NodeError("error", "contenedor o acción no válidos")
         await self._req(remote, "POST", f"/api/node/containers/{name}/{verb}")
