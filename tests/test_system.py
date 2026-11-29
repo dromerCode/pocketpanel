@@ -78,3 +78,17 @@ def test_disk_label():
     assert disk_label("/") == "/"
     assert disk_label("/srv") == "srv"
     assert disk_label("/media/SSD240") == "SSD240"
+
+
+def test_cores_and_local_disks():
+    out = SAMPLE + "@cores\n4\n"
+    r, _ = parse_system(out, None, ["/srv", "/media/*"])
+    assert r["cores"] == 4
+    local = {d["mount"]: d["local"] for d in r["disks"]}
+    assert local["/srv"] is True and local["/media/SSD240"] is True
+    assert local["/media/nas/Mi Raid"] is False
+
+
+def test_cores_missing_is_none():
+    r, _ = parse_system(SAMPLE, None)
+    assert r["cores"] is None

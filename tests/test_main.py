@@ -84,3 +84,16 @@ def test_upload_saves_file(client, tmp_path, monkeypatch):
     assert body["path"].startswith(settings.host_dir + "/uploads/") and body["path"].endswith("-mi_foto.png")
     saved = list(tmp_path.iterdir())
     assert len(saved) == 1 and saved[0].read_bytes() == b"PNG"
+
+
+def test_ctx_exposes_services_and_container_action(client):
+    login(client)
+    ctx = client.app.state.ctx
+    calls = []
+
+    async def action(name, verb):
+        calls.append((name, verb))
+    ctx.docker.action = action
+    assert client.post("/api/containers/web/restart").json() == {"ok": True}
+    assert calls == [("web", "restart")]
+    assert ctx.services is not None and callable(ctx.container_action)

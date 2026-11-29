@@ -12,6 +12,7 @@ echo @stat; head -1 /proc/stat
 echo @mem; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo
 echo @up; cat /proc/uptime
 echo @load; cat /proc/loadavg
+echo @cores; nproc 2>/dev/null
 echo @temp; for h in /sys/class/hwmon/hwmon*; do [ -r $h/temp1_input ] && echo "$(cat $h/name) $(cat $h/temp1_input)"; done 2>/dev/null
 true
 """
@@ -67,13 +68,14 @@ def _disks(lines: list, globs: list) -> list:
         except ValueError:
             continue
         pct = round(used * 100 / size) if size else 0
-        disks.append({"mount": mount, "size": size, "used": used, "avail": avail, "pct": pct})
+        disks.append({"mount": mount, "size": size, "used": used, "avail": avail, "pct": pct,
+                      "local": parts[0].startswith("/dev/")})
     return disks
 
 
 def parse_system(out: str, prev_cpu: tuple | None, disks: list | None = None):
     s = _sections(out)
-    r = {"cpu": None, "mem": None, "uptime": None, "load": None, "temp": None, "disks": []}
+    r = {"cpu": None, "mem": None, "uptime": None, "load": None, "cores": None, "temp": None, "disks": []}
     cpu = prev_cpu
     try:
         vals = [int(x) for x in s["stat"][0].split()[1:]]
@@ -95,6 +97,10 @@ def parse_system(out: str, prev_cpu: tuple | None, disks: list | None = None):
         pass
     try:
         r["load"] = [float(x) for x in s["load"][0].split()[:3]]
+    except (KeyError, IndexError, ValueError):
+        pass
+    try:
+        r["cores"] = int(s["cores"][0])
     except (KeyError, IndexError, ValueError):
         pass
     r["temp"] = _temp(s.get("temp", []))

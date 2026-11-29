@@ -228,6 +228,15 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         stats = await ctx.docker.stats([c["Id"] for c in cs if c["State"] == "running"])
         return build_services(cs, stats, cfg.services)
     services_now = Shared(_services)  # una consulta a Docker por contenedor, compartida entre pantallas
+    ctx.services = services_now
+
+    async def container_action(name: str, verb: str) -> None:
+        """Lo mismo desde la app que desde un módulo (servidores): el monitor no avisa de una parada pedida."""
+        if verb in ("stop", "restart"):
+            ctx.monitor.alerts.user_stopped(name, time.time())
+        await ctx.docker.action(name, verb)
+        services_now.invalidate()
+    ctx.container_action = container_action
 
     @app.get("/api/containers", dependencies=authed)
     async def containers():
@@ -240,11 +249,8 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         return out
 
     @app.post("/api/containers/{name}/{verb}", dependencies=authed)
-    async def container_action(name: str, verb: str):
-        if verb in ("stop", "restart"):
-            ctx.monitor.alerts.user_stopped(name, time.time())
-        await ctx.docker.action(name, verb)
-        services_now.invalidate()
+    async def container_route(name: str, verb: str):
+        await ctx.container_action(name, verb)
         return {"ok": True}
 
     @app.get("/api/history", dependencies=authed)
