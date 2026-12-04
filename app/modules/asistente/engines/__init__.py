@@ -1,2 +1,4 @@
 """Los motores disponibles: id → clase (ver base.Engine)."""
-ENGINES: dict = {}
+from .claude import Claude
+
+ENGINES: dict = {"claude": Claude}
