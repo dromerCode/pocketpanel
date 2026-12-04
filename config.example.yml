@@ -37,6 +37,9 @@ modules:
     report_notes: ""           # cosas que Claude debe saber al revisar ("el disco /mnt/viejo al 95% es normal")
     diagnosis: ""              # prompt del botón Diagnóstico; vacío = uno genérico
 
+  asistente:                   # Asistente IA: chat con la IA del servidor (Claude Code…), diagnóstico y resumen diario
+    enabled: false             # se configura desde su pestaña; los motores y el resumen van en su propio bloque
+
   backups:                     # copia incremental diaria (rsync + hardlinks) a otra máquina por SSH
     enabled: false
     source: /srv/appdata       # carpeta del host a copiar; cada subcarpeta se puede restaurar por separado

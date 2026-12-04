@@ -11,6 +11,7 @@ from app.modules import MODULES
 ALL = """
 modules:
   claude: {enabled: true}
+  asistente: {enabled: true}
   backups: {enabled: true, source: /srv/appdata, dest: "bk@nas:/backups"}
   raid: {enabled: true}
   sites: {enabled: true}
