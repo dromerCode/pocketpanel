@@ -59,8 +59,8 @@ class Agy(Engine):
             out = []
             denied = sorted({d.get("display_name") or d.get("action") or "?" for d in r.get("denied_actions") or []})
             if denied:
-                out.append({"t": "text", "d": f"\n\n_(agy no ha podido usar: {', '.join(denied)}. "
-                                              f"En «Solo mirar» no ejecuta comandos.)_"})
+                out.append({"t": "text", "d": f"\n\n_(agy no ha podido usar: {', '.join(denied)}: "
+                                              f"no lo permite el nivel de permisos de este motor.)_"})
             status = r.get("status")
             out.append({"t": "done", "cost": None, "error": None if status == "SUCCESS" else (status or "error")})
             return out
