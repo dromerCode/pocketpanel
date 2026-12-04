@@ -38,6 +38,7 @@ def test_partial_engines_keep_defaults_of_the_rest(tmp_path):
     ("engines: {claude: {bin: 3}}", "modules.asistente.engines.claude.bin: tipo no válido"),
     ("engines: {claude: {color: red}}", "modules.asistente.engines.claude.color: opción desconocida"),
     ("engines: {claude: {model: 'a b'}}", "modules.asistente.engines.claude.model: no válido"),
+    ("engines: {claude: {model: '-x'}}", "modules.asistente.engines.claude.model: no válido"),
     ("engines: {claude: {home: \"/a\\nb\"}}", "modules.asistente.engines.claude.home: no puede tener saltos de línea"),
     ("default_engine: gpt9", "modules.asistente.default_engine: motor desconocido"),
     ("report: {at: '25:00'}", "modules.asistente.report.at: hora no válida"),

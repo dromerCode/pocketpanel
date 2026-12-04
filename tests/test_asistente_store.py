@@ -1,6 +1,8 @@
 import json
 import os
 
+import pytest
+
 from app.modules.asistente.store import ChatStore, title_from
 
 
@@ -47,3 +49,13 @@ def test_rename_delete_and_bad_ids(tmp_path):
     assert st.get("../../etc/passwd") is None and st.rename("nope", "x") is None
     assert st.delete(rec["id"]) is True and st.get(rec["id"]) is None and st.delete(rec["id"]) is False
     assert json.loads(json.dumps(st.list())) == []
+
+
+def test_write_failure_leaves_no_tmp(tmp_path):
+    s = ChatStore(str(tmp_path))
+    rec = s.create("claude", "", "", "read")
+    rec["messages"].append({"t": "user", "d": {1, 2}})  # un set no se serializa
+    with pytest.raises(TypeError):
+        s.save(rec)
+    assert list(tmp_path.glob(".tmp-*")) == []
+    assert s.get(rec["id"])["messages"] == []

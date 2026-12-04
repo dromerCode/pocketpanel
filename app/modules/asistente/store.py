@@ -28,9 +28,13 @@ class ChatStore:
 
     def _write(self, rec: dict) -> None:
         fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".part")
-        with os.fdopen(fd, "w") as f:
-            json.dump(rec, f, ensure_ascii=False)
-        os.replace(tmp, self.dir / f"{rec['id']}.json")
+        try:
+            with os.fdopen(fd, "w") as f:
+                json.dump(rec, f, ensure_ascii=False)
+            os.replace(tmp, self.dir / f"{rec['id']}.json")
+        except BaseException:
+            Path(tmp).unlink(missing_ok=True)
+            raise
 
     def create(self, engine: str, model: str, effort: str, level: str, title: str = "", kind: str = "chat") -> dict:
         now = int(time.time())

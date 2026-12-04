@@ -13,7 +13,7 @@ LEVELS = ("read", "edit", "all")
 CHECKS = ("containers", "disks", "backups", "updates")
 ENGINE_DEFAULT = {"enabled": False, "bin": "", "home": "", "cwd": "", "level": "read", "model": "", "effort": ""}
 REPORT_DEFAULT = {"at": "09:00", "engine": "claude", "model": "", "effort": "", "checks": list(CHECKS), "notes": ""}
-NAME_RE = re.compile(r"^[A-Za-z0-9._:/#@+-]*$")  # modelo y esfuerzo: van como argumento del CLI
+NAME_RE = re.compile(r"^(?!-)[A-Za-z0-9._:/#@+-]*$")  # modelo y esfuerzo: van como argumento del CLI
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # permission_mode del módulo claude viejo → nivel
 PERM_LEVEL = {"": "read", "default": "read", "plan": "read", "acceptEdits": "edit",
