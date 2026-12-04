@@ -109,6 +109,11 @@ def _modules(raw) -> dict:
         for f in REGISTRY[name].fields:
             if f.get("required") and not m[f["key"]]:
                 raise ConfigError(f"modules.{name}.{f['key']}: obligatorio")
+        if REGISTRY[name].validate:
+            try:
+                m = REGISTRY[name].validate(m)
+            except ValueError as e:
+                raise ConfigError(f"modules.{name}.{e}") from e
         out[name] = m
     for name in raw:
         if name not in MODULE_DEFAULTS and name not in RETIRED_MODULES:

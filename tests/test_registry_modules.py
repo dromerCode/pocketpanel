@@ -89,3 +89,29 @@ def test_core_page_has_no_module_markup():
     for gone in ("view-terminal", "view-claude", "view-users", "view-downloads", 'id="raid"', 'id="backup"',
                  "xterm", "marked", "dompurify", "data-module="):
         assert gone not in html, gone
+
+
+def test_module_options_are_validated_by_the_module(tmp_path, monkeypatch):
+    from app import config
+
+    def val(m):
+        if m["opts"].get("n", 1) < 0:
+            raise ValueError("opts.n: no puede ser negativo")
+        return {**m, "opts": {"n": 1, **m["opts"]}}
+
+    mod = Module(icon="x", title="X", desc="d", options={"opts": {"n": 1}}, validate=val, name="xx")
+    assert mod.defaults() == {"enabled": False, "opts": {"n": 1}}
+    monkeypatch.setitem(config.REGISTRY, "xx", mod)
+    monkeypatch.setitem(config.MODULE_DEFAULTS, "xx", mod.defaults())
+    p = tmp_path / "c.yml"
+    env = {"PANEL_DATA": str(tmp_path)}
+    p.write_text("modules: {xx: {enabled: true, opts: {}}}")
+    assert load_config(str(p), env).mod("xx")["opts"] == {"n": 1}
+    p.write_text("modules: {xx: {enabled: true, opts: {n: -1}}}")
+    with pytest.raises(ConfigError, match=r"modules\.xx\.opts\.n: no puede ser negativo"):
+        load_config(str(p), env)
+    p.write_text("modules: {xx: {enabled: true, opts: [1]}}")
+    with pytest.raises(ConfigError, match=r"modules\.xx\.opts: tipo no válido"):
+        load_config(str(p), env)
+    p.write_text("modules: {xx: {enabled: false, opts: {n: -1}}}")  # apagado: no se valida
+    assert not load_config(str(p), env).enabled("xx")

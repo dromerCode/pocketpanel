@@ -39,9 +39,12 @@ class Module:
     order: int = 100          # posición en la tienda y en las pestañas
     after: tuple = ()         # módulos que deben cargarse antes (dejan en ctx algo que este usa al arrancar)
     name: str = ""            # lo pone el registro: el nombre de la carpeta
+    options: dict = dc_field(default_factory=dict)  # opciones sin formulario genérico (diccionarios…): sus valores
+                                                   # por defecto. Las edita la interfaz propia del módulo
+    validate: object = None   # función(valores) -> valores: comprueba y completa sus opciones; ValueError("clave: motivo")
 
     def defaults(self) -> dict:
-        return {"enabled": self.enabled,
+        return {"enabled": self.enabled, **copy.deepcopy(self.options),
                 **{f["key"]: copy.deepcopy(f["default"]) for f in self.fields if f["type"] != "secret"}}
 
     def secret_keys(self) -> set:
