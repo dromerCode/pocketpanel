@@ -7,7 +7,7 @@ from ... import auth
 from .claude import ClaudeManager, ClaudePaths, SessionStore, SftpFS
 from ...monitor import due_daily
 from .report import Report
-from ...ssh import RemoteClaude
+from ...ssh import RemoteProc
 from .uploads import MAX_BYTES, clean_old, safe_name
 
 DIAGNOSIS = """Diagnóstico completo del servidor
@@ -49,7 +49,7 @@ def setup(ctx) -> APIRouter:
         return (await paths.resolve())["sessions"]
 
     store = SessionStore(SftpFS(ctx.ssh), sessions_dir)
-    claude = ctx.claude = ClaudeManager(lambda cmd: RemoteClaude.spawn(ctx.ssh, cmd),
+    claude = ctx.claude = ClaudeManager(lambda cmd: RemoteProc.spawn(ctx.ssh, cmd),
                                         permission_mode=m["permission_mode"], paths=paths)
     report = Report(ctx, claude, notes=m["report_notes"])
     ctx.hooks.append(ClaudeHook(ctx, report, cfg.uploads_dir))

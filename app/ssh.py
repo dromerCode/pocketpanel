@@ -45,8 +45,8 @@ class SSH:
             raise SSHError(str(e)) from e
 
 
-class RemoteClaude:
-    """Proceso de `claude -p` en el host, con el interfaz que espera ClaudeManager."""
+class RemoteProc:
+    """Un proceso de larga duración en el host (un turno de un CLI de IA): líneas de salida, parar y esperar."""
 
     def __init__(self, ssh: SSH, proc):
         self.ssh, self.proc = ssh, proc
@@ -54,8 +54,13 @@ class RemoteClaude:
         self._err = asyncio.create_task(proc.stderr.read())
 
     @classmethod
-    async def spawn(cls, ssh: SSH, cmd: str) -> "RemoteClaude":
-        return cls(ssh, await ssh.process(cmd))
+    async def spawn(cls, ssh: SSH, cmd: str, input: str | None = None) -> "RemoteProc":
+        """`input` se escribe en su stdin y se cierra (secretos: así no salen en la lista de procesos del host)."""
+        proc = await ssh.process(cmd)
+        if input:
+            proc.stdin.write(input)
+        proc.stdin.write_eof()
+        return cls(ssh, proc)
 
     async def lines(self):
         async for line in self.proc.stdout:
