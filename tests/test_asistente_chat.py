@@ -235,3 +235,74 @@ async def test_new_model_and_effort_validated(tmp_path):
     with pytest.raises(ValueError, match="esfuerzo no válido"):
         await chats.start("x", new={"engine": "fake", "model": "m", "effort": "--bad"})
     assert procs == [] and chats.busy() == 0
+
+
+async def test_exception_mid_stream_stops_the_process(tmp_path):
+    chats, procs = make(tmp_path)
+    q = chats.subscribe()
+    cid = await chats.start("x", new={"engine": "fake", "model": "", "effort": ""})
+
+    def boom(rec):
+        raise OSError("disco lleno")
+
+    chats.store.save = boom  # falla al guardar a mitad del turno
+    procs[0].feed({"sid": SID})
+    await settle()
+    assert procs[0].stopped and chats.busy() == 0
+    assert drain(q)[-1]["t"] == "idle" and cid
+
+
+async def test_normal_end_does_not_stop_process(tmp_path):
+    chats, procs = make(tmp_path)
+    await chats.start("x", new={"engine": "fake", "model": "", "effort": ""})
+    procs[0].feed({"end": None})
+    procs[0].finish()
+    await settle()
+    assert not procs[0].stopped
+
+
+async def test_save_failure_in_start_frees_the_chat(tmp_path):
+    chats, procs = make(tmp_path)
+    cid = await chats.start("uno", new={"engine": "fake", "model": "", "effort": ""})
+    procs[0].finish()
+    await settle()
+    chats.store.save = lambda rec: (_ for _ in ()).throw(OSError("sin espacio"))
+    with pytest.raises(RuntimeError, match="no se pudo guardar la conversación"):
+        await chats.start("dos", chat=cid)
+    assert chats.busy() == 0 and len(procs) == 1
+    chats.store.save = type(chats.store).save.__get__(chats.store)
+    await chats.start("tres", chat=cid)  # ya no queda bloqueada
+    assert chats.busy() == 1
+
+
+async def test_cancel_during_spawn_cleans_up(tmp_path):
+    chats, procs = make(tmp_path)
+    gate = asyncio.Event()
+
+    async def slow(cmd, input):
+        await gate.wait()
+
+    chats.spawn = slow
+    t = asyncio.create_task(chats.start("x", new={"engine": "fake", "model": "", "effort": ""}))
+    await settle()
+    assert chats.busy() == 1
+    t.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t
+    assert chats.busy() == 0
+
+
+async def test_final_save_failure_still_emits_idle_and_on_finish(tmp_path):
+    chats, procs = make(tmp_path)
+    q = chats.subscribe()
+    finished = []
+    chats.on_finish = lambda rec, evs: finished.append(rec["id"])
+    cid = await chats.start("x", new={"engine": "fake", "model": "", "effort": ""})
+
+    def boom(rec):
+        raise OSError("fallo")
+
+    chats.store.save = boom
+    procs[0].finish()
+    await settle()
+    assert drain(q)[-1]["t"] == "idle" and finished == [cid] and chats.busy() == 0

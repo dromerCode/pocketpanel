@@ -109,29 +109,45 @@ class Chats:
         model = rec["model"] if rec else str(new.get("model") or "")
         effort = rec["effort"] if rec else str(new.get("effort") or "")
         cmd = engine.build_cmd(text, rec["session"] if rec else None, model, effort, lvl, paths, secrets)
-        if rec is None:
-            rec = self.store.create(engine.id, model, effort, lvl, title=title or title_from(text), kind=kind)
-            self._emit(rec["id"], None, {"t": "chat", "nonce": nonce,
-                                         "meta": {k: v for k, v in rec.items() if k != "messages"}}, keep=False)
-        cid = rec["id"]
-        rec["level"] = lvl
-        self.turns += 1
-        turn = self.running[cid] = Turn(self.turns, len(rec["messages"]))
-        turn.rec = rec
-        self.store.append(rec, {"t": "user", "d": text})
-        self.store.save(rec)
+        try:
+            if rec is None:
+                rec = self.store.create(engine.id, model, effort, lvl, title=title or title_from(text), kind=kind)
+                self._emit(rec["id"], None, {"t": "chat", "nonce": nonce,
+                                             "meta": {k: v for k, v in rec.items() if k != "messages"}}, keep=False)
+            cid = rec["id"]
+            rec["level"] = lvl
+            self.turns += 1
+            turn = self.running[cid] = Turn(self.turns, len(rec["messages"]))
+            turn.rec = rec
+            self.store.append(rec, {"t": "user", "d": text})
+            self.store.save(rec)
+        except OSError as e:
+            self.running.pop(rec["id"] if rec else "", None)
+            raise RuntimeError(f"no se pudo guardar la conversación: {e}") from e
         self._emit(cid, turn, {"t": "user", "d": text})
         stdin = "".join(f"{v}\n" for v in secrets.values()) or None
         try:  # se lanza ya aquí: así el proceso existe cuando start() devuelve
-            turn.proc = await self.spawn(cmd, stdin)
-            failed = None
-        except Exception as e:  # noqa: BLE001
-            failed = e
-        turn.task = asyncio.create_task(self._run(rec, turn, engine, failed))
+            try:
+                turn.proc = await self.spawn(cmd, stdin)
+                failed = None
+            except Exception as e:  # noqa: BLE001
+                failed = e
+            turn.task = asyncio.create_task(self._run(rec, turn, engine, failed))
+        except BaseException:  # p. ej. CancelledError durante el spawn
+            self.running.pop(cid, None)
+            await self._kill(turn)
+            raise
         return cid
 
+    async def _kill(self, turn: Turn) -> None:
+        if turn.proc is not None:
+            try:
+                await turn.proc.stop()
+            except Exception as e:  # noqa: BLE001
+                log.warning("no se pudo parar el proceso: %s", e)
+
     async def _run(self, rec: dict, turn: Turn, engine, failed: Exception | None = None) -> None:
-        cid, done, seen, known = rec["id"], False, 0, 0
+        cid, done, seen, known, ended = rec["id"], False, 0, 0, False
         try:
             if failed:
                 raise failed
@@ -156,6 +172,7 @@ class Chats:
                         self.store.save(rec)
                     self._emit(cid, turn, ev)
             code, err = await turn.proc.wait()
+            ended = True
             if not done and not (code == 0 and known and not turn.stopping):  # salida limpia con texto: vale
                 if turn.stopping:
                     ev = {"t": "stopped"}
@@ -170,9 +187,14 @@ class Chats:
             ev = {"t": "error", "msg": f"{type(e).__name__}: {e}"}
             self.store.append(rec, ev)
             self._emit(cid, turn, ev)
+            if not ended:
+                await self._kill(turn)
         finally:
             self.running.pop(cid, None)
-            self.store.save(rec)
+            try:
+                self.store.save(rec)
+            except Exception as e:  # noqa: BLE001
+                log.warning("no se pudo guardar al acabar el turno: %s", e)
             self._emit(cid, None, {"t": "idle"}, keep=False)
             if self.on_finish:
                 try:
