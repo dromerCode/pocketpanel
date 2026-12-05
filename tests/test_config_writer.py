@@ -79,8 +79,8 @@ def test_writes_in_place(tmp_path):
 
 def test_report_at_null_from_ui(tmp_path):
     p = tmp_path / "config.yml"
-    apply_changes(str(p), env(tmp_path), module="claude", enabled=True, values={"report_at": None})
-    assert load_config(str(p), env(tmp_path)).mod("claude")["report_at"] is None
+    apply_changes(str(p), env(tmp_path), module="asistente", enabled=True, values={"report": {"at": None}})
+    assert load_config(str(p), env(tmp_path)).mod("asistente")["report"]["at"] is None
 
 
 def test_secrets_saved_private_and_loaded(tmp_path):

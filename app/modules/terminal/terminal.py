@@ -2,11 +2,10 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import shlex
 
 from fastapi import WebSocket, WebSocketDisconnect
-
-from ...core import UUID_RE
 
 log = logging.getLogger(__name__)
 
@@ -15,18 +14,18 @@ log = logging.getLogger(__name__)
 UTF8 = "export LANG=C.UTF-8 LC_ALL=C.UTF-8; "
 
 
-def term_command(mode: str, session: str | None, home: str, cwd: str, bin: str) -> str:
-    if mode == "shell":
-        return f"{UTF8}bash -l"
-    if mode == "tmux":
-        inner = f"HOME={shlex.quote(home)} {shlex.quote(bin)}"
-        return f"{UTF8}tmux -u new-session -A -s claude -c {shlex.quote(cwd)} {shlex.quote(inner)}"
-    if mode == "resume":
-        if not session or not UUID_RE.match(session):
-            raise ValueError("id de sesión no válido")
-        inner = f"HOME={shlex.quote(home)} {shlex.quote(bin)} --resume {session}"
-        return f"{UTF8}tmux -u new-session -A -s r-{session[:8]} -c {shlex.quote(cwd)} {shlex.quote(inner)}"
-    raise ValueError("modo no válido")
+TMUX_NAME = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+
+
+def shell_command() -> str:
+    return f"{UTF8}bash -l"
+
+
+def tmux_command(name: str, cwd: str, inner: str) -> str:
+    """`inner` en una sesión de tmux con nombre (si ya existe, se engancha a ella)."""
+    if not TMUX_NAME.match(name):
+        raise ValueError("nombre de sesión no válido")
+    return f"{UTF8}tmux -u new-session -A -s {name} -c {shlex.quote(cwd)} {shlex.quote(inner)}"
 
 
 async def bridge(ws: WebSocket, ssh, cmd: str, cols: int, rows: int) -> None:

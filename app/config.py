@@ -1,5 +1,7 @@
 """Configuración: `.env` (cableado con el host y secretos, lo escribe install.sh) + `config.yml` (lo edita el usuario)."""
 import copy
+import io
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -20,6 +22,9 @@ def _load_auth(data_dir: str) -> dict:
         return {}
 
 
+log = logging.getLogger("pocketpanel.config")
+
+
 class ConfigError(Exception):
     pass
 
@@ -29,7 +34,7 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # Valores por defecto de cada módulo, sacados de su manifiesto (app/modules/<nombre>/__init__.py)
 MODULE_DEFAULTS: dict[str, dict] = {name: m.defaults() for name, m in REGISTRY.items()}
 # Módulos que ya no lo son: un config.yml que aún los tenga tiene que seguir arrancando
-RETIRED_MODULES = {"tailscale"}
+RETIRED_MODULES = {"tailscale", "claude"}
 
 TOP_DEFAULTS = {"name": "servidor", "timezone": "Europe/Madrid", "disks": [], "disk_alert_percent": 90,
                 "host_env": {}, "push_contact": "mailto:admin@example.com", "services": {}}
@@ -121,6 +126,40 @@ def _modules(raw) -> dict:
     return out
 
 
+def migrate_claude(path: Path, raw: dict) -> dict:
+    """config.yml de antes del Asistente IA: modules.claude → modules.asistente. Se hace una vez: reescribe el
+    fichero (conservando comentarios) y deja la copia en <config>.bak-asistente."""
+    mods = raw.get("modules")
+    if not isinstance(mods, dict) or "claude" not in mods:
+        return raw
+    from .modules.asistente import from_claude
+    old = mods.get("claude") if isinstance(mods.get("claude"), dict) else {}
+    new = None if "asistente" in mods else from_claude(old)
+    try:
+        from ruamel.yaml import YAML
+        y = YAML()
+        y.preserve_quotes = True
+        y.indent(mapping=2, sequence=4, offset=2)
+        text = path.read_text()
+        data = y.load(text)
+        m = data["modules"]
+        if new is not None:
+            m.insert(list(m.keys()).index("claude"), "asistente", new)
+        del m["claude"]
+        buf = io.StringIO()
+        y.dump(data, buf)
+        Path(f"{path}.bak-asistente").write_text(text)
+        with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero
+            fh.write(buf.getvalue())
+        log.info("config.yml: modules.claude pasa a modules.asistente (copia en %s.bak-asistente)", path)
+    except Exception as e:  # noqa: BLE001 — sin poder escribir, se migra solo en memoria
+        log.warning("config.yml: no se pudo reescribir para el Asistente IA (%s); migrado solo en memoria", e)
+    mods = {k: v for k, v in mods.items() if k != "claude"}
+    if new is not None:
+        mods["asistente"] = new
+    return {**raw, "modules": mods}
+
+
 def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
     env = os.environ if env is None else env
     path = path or env.get("PANEL_CONFIG", "/config/config.yml")
@@ -133,6 +172,7 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
             raise ConfigError(f"config.yml no es YAML válido: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError("config.yml: tiene que ser un diccionario")
+        raw = migrate_claude(p, raw)
     top = {}
     for k, d in TOP_DEFAULTS.items():
         v = raw.get(k, d)

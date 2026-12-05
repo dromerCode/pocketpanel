@@ -36,7 +36,7 @@ class UnavailableError(Exception):
 class Context:
     """Lo que comparten el núcleo y los módulos.
 
-    Cada módulo deja aquí lo que otros pueden usar (ctx.backup, ctx.updater, ctx.raid, ctx.claude…). Leer algo
+    Cada módulo deja aquí lo que otros pueden usar (ctx.backup, ctx.updater, ctx.raid, ctx.asistente…). Leer algo
     que no ha dejado nadie da None: así un módulo sabe si otro está apagado sin importarlo."""
     cfg: object
     ssh: object

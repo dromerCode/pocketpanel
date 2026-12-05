@@ -56,7 +56,7 @@ def test_logout(client):
     assert client.get("/api/me").status_code == 401
 
 
-@pytest.mark.parametrize("path", ["/ws/term?mode=shell", "/ws/claude", "/ws/logs/jellyfin", "/ws/action/df"])
+@pytest.mark.parametrize("path", ["/ws/term?mode=shell", "/ws/asistente", "/ws/logs/jellyfin", "/ws/action/df"])
 def test_ws_rejects_without_cookie(client, path):
     with pytest.raises(WebSocketDisconnect) as e:
         with client.websocket_connect(path) as ws:
@@ -65,20 +65,20 @@ def test_ws_rejects_without_cookie(client, path):
 
 
 def test_api_requires_auth(client):
-    for p in ["/api/system", "/api/containers", "/api/claude/sessions", "/api/raid", "/api/history", "/api/actions",
+    for p in ["/api/system", "/api/containers", "/api/asistente/chats", "/api/raid", "/api/history", "/api/actions",
               "/api/push/key", "/api/backup", "/api/updates", "/api/updates/x/job", "/api/jfa/users", "/api/jfa/invites"]:
         assert client.get(p).status_code == 401
 
 
 def test_upload_requires_auth(client):
-    assert client.post("/api/claude/upload", files={"file": ("a.txt", b"x")}).status_code == 401
+    assert client.post("/api/asistente/upload", files={"file": ("a.txt", b"x")}).status_code == 401
 
 
 def test_upload_saves_file(client, tmp_path, monkeypatch):
     from app.config import settings
     monkeypatch.setattr(settings, "uploads_dir", str(tmp_path))
     login(client)
-    r = client.post("/api/claude/upload", files={"file": ("../mi foto.png", b"PNG")})
+    r = client.post("/api/asistente/upload", files={"file": ("../mi foto.png", b"PNG")})
     assert r.status_code == 200
     body = r.json()
     assert body["path"].startswith(settings.host_dir + "/uploads/") and body["path"].endswith("-mi_foto.png")

@@ -6,7 +6,7 @@
 // seleccionar con el dedo. Con ratón: seleccionar y Ctrl+C (sin selección sigue siendo ^C), Ctrl+Mayús+C/V o el
 // botón derecho; en tmux con ratón, seleccionar con Mayús pulsada. En el móvil, «Copiar» abre el texto de la sesión
 // en un elemento normal, donde se selecciona como en cualquier web, y «Pegar» da un sitio donde pegar.
-import { copyText, el, toast, wsUrl } from "/js/api.js";
+import { copyText, el, panel, toast, wsUrl } from "/js/api.js";
 
 // El servidor SSH deja 10 canales por conexión (MaxSessions) y el panel también usa algunos para lo suyo
 const MAX = 6;
@@ -63,7 +63,8 @@ function setCtrl(on) {
 
 function label(s) {
   if (s.mode === "tmux") return "tmux claude";
-  if (s.mode === "resume") return `claude ${s.sid.slice(0, 8)}`;
+  if (s.mode === "resume") return `continuar ${s.sid.slice(0, 8)}`;
+  if (s.mode === "login") return `login ${s.sid}`;
   return `${sessions.indexOf(s) + 1} · ${s.title || "shell"}`;
 }
 
@@ -333,6 +334,7 @@ export function init() {
   $("term-split").onclick = split;
   $("term-join").onclick = () => { panes = [active]; layout(); };
   $("term-tmux").onclick = () => open("tmux");
+  if (!panel.terminal?.tmux) $("term-tmux").hidden = true;
   $("term-reconnect").onclick = () => active && connect(active);
   for (const b of document.querySelectorAll("#term-keys button")) {
     // pointerdown + preventDefault: no robar el foco (el teclado del móvil sigue abierto)
@@ -355,6 +357,11 @@ export function show(args = []) {
   if (args[0] === "resume" && args[1]) {
     history.replaceState(null, "", "#terminal");
     open("resume", args[1]);
+    return;
+  }
+  if (args[0] === "login" && args[1]) {
+    history.replaceState(null, "", "#terminal");
+    open("login", args[1]);
     return;
   }
   if (!sessions.length) open();

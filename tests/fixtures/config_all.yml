@@ -1,6 +1,6 @@
 name: prueba
 modules:
-  claude: {enabled: true}
+  asistente: {enabled: true}
   backups: {enabled: true, source: /srv/appdata, dest: "bk@nas:/backups"}
   raid: {enabled: true}
   sites: {enabled: true, urls: ["https://a.example.com"]}

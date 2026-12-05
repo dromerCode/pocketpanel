@@ -177,3 +177,33 @@ def test_needs_login(app_):
     app_.cookies.clear()
     for p in ["/api/asistente/engines", "/api/asistente/chats", "/api/asistente/config"]:
         assert app_.get(p).status_code == 401
+
+
+def term_cmd(app_, query):
+    with app_.websocket_connect(f"/ws/term?{query}") as ws:
+        try:
+            ws.receive_bytes()  # la PTY falsa se cierra enseguida
+        except Exception:  # noqa: BLE001
+            pass
+    return app_.processes[-1]
+
+
+def new_agy_chat(app_):
+    with app_.websocket_connect("/ws/asistente") as ws:
+        ws.send_json({"send": "hola", "new": {"engine": "agy", "model": "", "effort": ""}, "nonce": "n"})
+        while (e := ws.receive_json())["t"] != "idle":
+            cid = e["chat"]
+    return cid
+
+
+def test_terminal_modes_from_asistente(app_):
+    cmd = term_cmd(app_, "mode=login&session=agy")
+    assert "-s login-agy" in cmd and "/home/u/.local/bin/agy; exec bash -l" in cmd
+    cid = new_agy_chat(app_)
+    cmd = term_cmd(app_, f"mode=resume&session={cid}")
+    assert f"-s r-{cid[:8]}" in cmd and f"--conversation {SID}" in cmd
+    assert "-s claude " in term_cmd(app_, "mode=tmux")
+    with app_.websocket_connect("/ws/term?mode=resume&session=11111111-1111-4111-8111-111111111111") as ws:
+        assert "no tiene sesión" in json.loads(ws.receive_text())["error"]
+    with app_.websocket_connect("/ws/term?mode=login&session=nope") as ws:
+        assert "motor desconocido" in json.loads(ws.receive_text())["error"]

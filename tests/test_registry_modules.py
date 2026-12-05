@@ -53,7 +53,8 @@ def test_defaults_come_from_fields():
 
 @pytest.mark.parametrize("yml, err", [
     ("modules: {backups: {enabled: true, dest: 'a@b:/c'}}", "modules.backups.source: obligatorio"),
-    ("modules: {claude: {enabled: true, permission_mode: yolo}}", "modules.claude.permission_mode: tiene que ser uno de"),
+    ("modules: {asistente: {enabled: true, engines: {claude: {level: yolo}}}}",
+     "modules.asistente.engines.claude.level: tiene que ser uno de"),
     ("modules: {updates: {enabled: true, check_at: '25:00'}}", "modules.updates.check_at: hora no válida"),
     ("modules: {sites: {enabled: true, interval: 'cinco'}}", "modules.sites.interval: tipo no válido"),
     ("modules: {raid: {enabled: true, disco: /dev/md0}}", "modules.raid.disco: opción desconocida"),
@@ -67,8 +68,8 @@ def test_validation_comes_from_manifest(tmp_path, yml, err):
 
 def test_nullable_time(tmp_path):
     p = tmp_path / "config.yml"
-    p.write_text("modules: {claude: {enabled: true, report_at: null}}")
-    assert load_config(str(p), {"PANEL_DATA": str(tmp_path)}).mod("claude")["report_at"] is None
+    p.write_text("modules: {asistente: {enabled: true, report: {at: null}}}")
+    assert load_config(str(p), {"PANEL_DATA": str(tmp_path)}).mod("asistente")["report"]["at"] is None
 
 
 def test_web_served_only_for_enabled_modules(tmp_path):

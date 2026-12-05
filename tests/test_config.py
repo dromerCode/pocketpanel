@@ -57,8 +57,8 @@ def test_bad_time(tmp_path):
 
 
 def test_report_at_can_be_null(tmp_path):
-    c = cfg(tmp_path, "modules:\n  claude: {enabled: true, report_at: null}\n")
-    assert c.mod("claude")["report_at"] is None
+    c = cfg(tmp_path, "modules:\n  asistente: {enabled: true, report: {at: null}}\n")
+    assert c.mod("asistente")["report"]["at"] is None
 
 
 def test_unknown_module_key(tmp_path):
@@ -104,8 +104,8 @@ def test_example_config_valid_with_every_module_enabled(tmp_path):
     assert list(c.modules) == MODULES
 
 
-def test_claude_permission_mode_validated(tmp_path):
-    c = cfg(tmp_path, "modules:\n  claude: {enabled: true, permission_mode: auto}\n")
-    assert c.mod("claude")["permission_mode"] == "auto"
-    with pytest.raises(ConfigError, match="modules.claude.permission_mode"):
-        cfg(tmp_path, "modules:\n  claude: {enabled: true, permission_mode: yolo}\n")
+def test_asistente_level_validated(tmp_path):
+    c = cfg(tmp_path, "modules:\n  asistente: {enabled: true, engines: {claude: {level: all}}}\n")
+    assert c.mod("asistente")["engines"]["claude"]["level"] == "all"
+    with pytest.raises(ConfigError, match="modules.asistente.engines.claude.level: tiene que ser uno de"):
+        cfg(tmp_path, "modules:\n  asistente: {enabled: true, engines: {claude: {level: yolo}}}\n")
