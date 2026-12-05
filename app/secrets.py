@@ -13,10 +13,12 @@ def load_secrets(data_dir: str) -> dict:
         return {}
 
 
-def save_secrets(data_dir: str, module: str, values: dict) -> None:
-    """Guarda los valores no vacíos (vacío = dejar el que había)."""
+def save_secrets(data_dir: str, module: str, values: dict, clear=()) -> None:
+    """Guarda los valores no vacíos (vacío = dejar el que había); los de `clear` se quitan."""
     s = load_secrets(data_dir)
     s.setdefault(module, {}).update({k: v for k, v in values.items() if v})
+    for k in clear:
+        s[module].pop(k, None)
     Path(data_dir).mkdir(parents=True, exist_ok=True)
     f = Path(data_dir) / FILE
     fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)

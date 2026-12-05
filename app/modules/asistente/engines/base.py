@@ -1,6 +1,6 @@
 """Lo común a los motores: la interfaz, las rutas en el host y la orden de shell."""
 import shlex
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ....core import UUID_RE
 from .. import LEVELS
@@ -17,6 +17,14 @@ class Paths:
     home: str
     cwd: str
     bin: str
+
+
+def for_record(paths: Paths, rec: dict | None) -> Paths:
+    """Las rutas de una conversación: la carpeta y el HOME de cuando se creó (las de antes no las guardaban: las
+    actuales)."""
+    if not rec:
+        return paths
+    return replace(paths, home=rec.get("home") or paths.home, cwd=rec.get("cwd") or paths.cwd)
 
 
 def wrap(paths: Paths, args: list, secret_names=()) -> str:

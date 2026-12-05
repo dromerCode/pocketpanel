@@ -306,3 +306,102 @@ async def test_final_save_failure_still_emits_idle_and_on_finish(tmp_path):
     procs[0].finish()
     await settle()
     assert drain(q)[-1]["t"] == "idle" and finished == [cid] and chats.busy() == 0
+
+
+async def test_same_chat_from_two_devices_while_resolving_paths(tmp_path):
+    chats, procs = make(tmp_path)
+    cid = await chats.start("uno", new={"engine": "fake", "model": "", "effort": ""})
+    procs[0].finish()
+    await settle()
+    gate = asyncio.Event()
+    orig = chats.paths_for
+
+    async def slow(engine, opts):  # p. ej. SSH con la caché vacía
+        await gate.wait()
+        return await orig(engine, opts)
+
+    chats.paths_for = slow
+    first = asyncio.create_task(chats.start("dos", chat=cid))
+    await settle()
+    with pytest.raises(RuntimeError, match="ya está trabajando"):
+        await asyncio.wait_for(chats.start("tres", chat=cid), 1)  # sin la reserva se quedaría esperando
+    gate.set()
+    await first
+    assert len(procs) == 2
+
+
+async def test_paths_failure_frees_the_reserved_chat(tmp_path):
+    chats, procs = make(tmp_path)
+    cid = await chats.start("uno", new={"engine": "fake", "model": "", "effort": ""})
+    procs[0].finish()
+    await settle()
+    orig = chats.paths_for
+
+    async def boom(engine, opts):
+        raise OSError("sin SSH")
+
+    chats.paths_for = boom
+    with pytest.raises(OSError):
+        await chats.start("dos", chat=cid)
+    assert chats.busy() == 0
+    chats.paths_for = orig
+    await chats.start("tres", chat=cid)
+    assert chats.busy() == 1
+
+
+async def test_continue_uses_folder_and_home_from_creation(tmp_path):
+    chats, procs = make(tmp_path)
+    cid = await chats.start("uno", new={"engine": "fake", "model": "", "effort": ""})
+    procs[0].feed({"sid": SID}, {"end": None})
+    procs[0].finish()
+    await settle()
+    rec = chats.store.get(cid)
+    assert rec["cwd"] == "/srv" and rec["home"] == "/home/u"
+
+    async def moved(engine, opts):  # han cambiado la carpeta y el HOME en ⚙
+        return Paths("/home/otro", "/srv/demo", "/home/u/.local/bin/fake")
+
+    chats.paths_for = moved
+    await chats.start("dos", chat=cid)
+    assert "cd /srv &&" in procs[1].cmd and "HOME=/home/u " in procs[1].cmd
+    procs[1].finish()
+    await settle()
+    old = chats.store.get(cid)  # registros de antes: sin carpeta guardada, la actual
+    old.pop("cwd")
+    old.pop("home")
+    chats.store.save(old)
+    await chats.start("tres", chat=cid)
+    assert "cd /srv/demo &&" in procs[2].cmd and "HOME=/home/otro " in procs[2].cmd
+
+
+async def test_stop_during_spawn_kills_once_the_process_exists(tmp_path):
+    chats, procs = make(tmp_path)
+    gate = asyncio.Event()
+    orig = chats.spawn
+
+    async def slow(cmd, input):
+        await gate.wait()
+        return await orig(cmd, input)
+
+    chats.spawn = slow
+    t = asyncio.create_task(chats.start("x", new={"engine": "fake", "model": "", "effort": ""}))
+    await settle()
+    cid = chats.state()["running"][0]
+    await chats.stop(cid)  # aún no hay proceso
+    gate.set()
+    await t
+    await settle()
+    assert procs[0].stopped and chats.busy() == 0
+    assert chats.store.get(cid)["messages"][-1]["t"] == "stopped"
+
+
+async def test_stop_errors_do_not_escape(tmp_path):
+    chats, procs = make(tmp_path)
+    cid = await chats.start("x", new={"engine": "fake", "model": "", "effort": ""})
+
+    async def boom():
+        raise OSError("SSH caído")
+
+    procs[0].stop = boom
+    await chats.stop(cid)  # no revienta
+    await chats.stop("no-es-un-id")

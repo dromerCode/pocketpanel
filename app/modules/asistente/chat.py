@@ -4,6 +4,7 @@ import json
 import logging
 
 from . import NAME_RE
+from .engines.base import for_record
 from .store import title_from
 
 log = logging.getLogger("pocketpanel.asistente")
@@ -38,6 +39,7 @@ class Turn:
         self.task = None
         self.stopping = False
         self.rec = None  # el registro vivo que se guardará al acabar
+        self.killer = None  # la parada pedida mientras se lanzaba
 
 
 class Chats:
@@ -88,6 +90,7 @@ class Chats:
                     kind: str = "chat", title: str | None = None, nonce: str | None = None) -> str:
         if not str(text).strip():
             raise ValueError("el mensaje está vacío")
+        reserved = None
         if chat:
             rec = self.store.get(chat)
             if rec is None:
@@ -95,6 +98,9 @@ class Chats:
             if chat in self.running:
                 raise RuntimeError("ya está trabajando en esta conversación")
             engine, opts = self.engine_for(rec["engine"])
+            # Se reserva antes del primer await: si llega otro envío a la vez (otro móvil), ya la ve ocupada
+            self.turns += 1
+            reserved = self.running[chat] = Turn(self.turns, len(rec["messages"]))
         else:
             new = new or {}
             if not NAME_RE.match(str(new.get("model") or "")):
@@ -103,27 +109,39 @@ class Chats:
                 raise ValueError("esfuerzo no válido")
             engine, opts = self.engine_for(str(new.get("engine") or ""))
             rec = None
-        lvl = "read" if (rec or {}).get("kind", kind) == "report" else (level or opts["level"])
-        paths = await self.paths_for(engine, opts)
-        secrets = self.secrets_for(engine.id)
-        model = rec["model"] if rec else str(new.get("model") or "")
-        effort = rec["effort"] if rec else str(new.get("effort") or "")
-        cmd = engine.build_cmd(text, rec["session"] if rec else None, model, effort, lvl, paths, secrets)
+        try:
+            lvl = "read" if (rec or {}).get("kind", kind) == "report" else (level or opts["level"])
+            # La carpeta y el HOME son los de cuando se creó: el CLI guarda la sesión según la carpeta
+            paths = for_record(await self.paths_for(engine, opts), rec)
+            secrets = self.secrets_for(engine.id)
+            model = rec["model"] if rec else str(new.get("model") or "")
+            effort = rec["effort"] if rec else str(new.get("effort") or "")
+            cmd = engine.build_cmd(text, rec["session"] if rec else None, model, effort, lvl, paths, secrets)
+        except BaseException:
+            if reserved:
+                self.running.pop(chat, None)
+            raise
         try:
             if rec is None:
                 rec = self.store.create(engine.id, model, effort, lvl, title=title or title_from(text), kind=kind)
+                rec["cwd"], rec["home"] = paths.cwd, paths.home
                 self._emit(rec["id"], None, {"t": "chat", "nonce": nonce,
                                              "meta": {k: v for k, v in rec.items() if k != "messages"}}, keep=False)
             cid = rec["id"]
             rec["level"] = lvl
-            self.turns += 1
-            turn = self.running[cid] = Turn(self.turns, len(rec["messages"]))
+            if reserved:
+                turn = reserved
+            else:
+                self.turns += 1
+                turn = self.running[cid] = Turn(self.turns, len(rec["messages"]))
             turn.rec = rec
             self.store.append(rec, {"t": "user", "d": text})
             self.store.save(rec)
-        except OSError as e:
+        except BaseException as e:
             self.running.pop(rec["id"] if rec else "", None)
-            raise RuntimeError(f"no se pudo guardar la conversación: {e}") from e
+            if isinstance(e, OSError):
+                raise RuntimeError(f"no se pudo guardar la conversación: {e}") from e
+            raise
         self._emit(cid, turn, {"t": "user", "d": text})
         stdin = "".join(f"{v}\n" for v in secrets.values()) or None
         try:  # se lanza ya aquí: así el proceso existe cuando start() devuelve
@@ -133,6 +151,8 @@ class Chats:
             except Exception as e:  # noqa: BLE001
                 failed = e
             turn.task = asyncio.create_task(self._run(rec, turn, engine, failed))
+            if turn.stopping and turn.proc is not None:  # le dieron a parar mientras se lanzaba
+                turn.killer = asyncio.create_task(self._kill(turn))
         except BaseException:  # p. ej. CancelledError durante el spawn
             self.running.pop(cid, None)
             await self._kill(turn)
@@ -213,6 +233,7 @@ class Chats:
 
     async def stop(self, cid: str) -> None:
         t = self.running.get(cid)
-        if t and t.proc:
-            t.stopping = True
-            await t.proc.stop()
+        if not t:
+            return
+        t.stopping = True  # si aún se está lanzando, start() lo para en cuanto exista el proceso
+        await self._kill(t)

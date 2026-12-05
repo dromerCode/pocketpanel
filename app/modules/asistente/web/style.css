@@ -104,6 +104,7 @@
 .as-picker-title { font-weight: 600; margin-bottom: 8px; }
 .as-picker-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .as-picker-row select, .as-picker-row input { flex: 1 1 140px; min-width: 0; }
+.as-refresh { flex: none; border: 1px solid var(--line); background: none; border-radius: 8px; padding: 0 10px; cursor: pointer; color: inherit; }
 .as-level { margin: 8px 0 0; }
 /* ⚙ */
 .as-engine { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--line)); border-radius: 10px; padding: 10px 12px;
@@ -113,3 +114,5 @@
 .as-levels label .help { display: block; }
 .as-login { background: var(--surface); border-radius: 8px; padding: 8px 12px; }
 .as-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.as-inline { display: flex; gap: 8px; align-items: center; }
+.as-inline input { flex: 1; min-width: 0; }

@@ -48,9 +48,12 @@ class SSH:
 class RemoteProc:
     """Un proceso de larga duración en el host (un turno de un CLI de IA): líneas de salida, parar y esperar."""
 
+    PID_WAIT = 10  # segundos que se espera al PID si piden parar antes de que llegue
+
     def __init__(self, ssh: SSH, proc):
         self.ssh, self.proc = ssh, proc
         self.pid: int | None = None
+        self._pid_seen = asyncio.Event()
         self._err = asyncio.create_task(proc.stderr.read())
 
     @classmethod
@@ -66,10 +69,18 @@ class RemoteProc:
         async for line in self.proc.stdout:
             if self.pid is None and line.startswith("PID:"):
                 self.pid = int(line[4:].strip())
+                self._pid_seen.set()
                 continue
             yield line
+        self._pid_seen.set()  # se acabó la salida: ya no llegará
 
     async def stop(self) -> None:
+        if not self.pid:
+            # Sin PID aún: cerrar el canal podría dejar el CLI vivo en el host, así que se espera a que llegue
+            try:
+                await asyncio.wait_for(self._pid_seen.wait(), self.PID_WAIT)
+            except asyncio.TimeoutError:
+                pass
         if self.pid:
             await self.ssh.run(f"kill -INT {self.pid} 2>/dev/null; sleep 3; kill -TERM {self.pid} 2>/dev/null; true")
         else:

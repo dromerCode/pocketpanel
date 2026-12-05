@@ -26,7 +26,8 @@ class Agy(Engine):
         self._tools: set = set()  # step_index de las herramientas ya anunciadas en este turno
 
     def args(self, text, session, model, effort, level):
-        a = ["-p", text, "--output-format", "stream-json", *self.MODES[level]]
+        # El texto va pegado a -p: agy no admite «--» (-p se lo come como mensaje) y así un «-h» no es una opción
+        a = [f"-p={text}", "--output-format", "stream-json", *self.MODES[level]]
         if model:
             a += ["--model", model]
         if session:

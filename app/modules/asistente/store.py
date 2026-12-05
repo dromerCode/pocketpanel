@@ -24,7 +24,7 @@ class ChatStore:
         self.dir.mkdir(parents=True, exist_ok=True)
 
     def _path(self, cid: str) -> Path | None:
-        return self.dir / f"{cid}.json" if UUID_RE.match(cid or "") else None
+        return self.dir / f"{cid}.json" if isinstance(cid, str) and UUID_RE.match(cid) else None
 
     def _write(self, rec: dict) -> None:
         fd, tmp = tempfile.mkstemp(dir=self.dir, prefix=".tmp-", suffix=".part")

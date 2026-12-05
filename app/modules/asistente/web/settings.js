@@ -37,6 +37,21 @@ function engineCard(e) {
   }
   const key = e.key ? el("input", { type: "password", autocomplete: "new-password",
     placeholder: e.key_set ? "•••••• (guardada; escribe para cambiarla)" : "opcional" }) : null;
+  let cleared = false;  // «Quitar clave»: se manda null al guardar
+  const unkey = key && e.key_set ? el("button", { type: "button", class: "btn btn-sm", onclick: () => {
+    cleared = true;
+    key.value = "";
+    key.disabled = true;
+    key.placeholder = "se quitará al guardar";
+    unkey.disabled = true;
+  } }, "Quitar clave") : null;
+  const fillList = (r) => list.replaceChildren(...r.models.map((m) => el("option", { value: m.id }, m.label)));
+  const refresh = el("button", { type: "button", class: "btn btn-sm", title: "Actualizar la lista de modelos",
+    "aria-label": "Actualizar la lista de modelos", onclick: async () => {
+      refresh.disabled = true;
+      fillList(await loadModels(e.id, true));
+      refresh.disabled = false;
+    } }, "↻");
   const adv = { bin: text(e.bin, "autodetectar"), home: text(e.home, "el de tu usuario"), cwd: text(e.cwd, "igual que el HOME") };
 
   async function check() {
@@ -78,7 +93,7 @@ function engineCard(e) {
 
   if (e.enabled) {
     check();
-    loadModels(e.id).then((r) => list.replaceChildren(...r.models.map((m) => el("option", { value: m.id }, m.label))));
+    loadModels(e.id).then(fillList);
   } else {
     state.textContent = "Desactivado";
   }
@@ -88,9 +103,9 @@ function engineCard(e) {
     state, login,
     el("div", {}, el("b", {}, "Permisos"), levels),
     el("div", { class: "form" },
-      el("label", {}, "Modelo por defecto", model, list),
+      el("label", {}, "Modelo por defecto", el("span", { class: "as-inline" }, model, e.enabled ? refresh : null), list),
       effort ? el("label", {}, "Esfuerzo por defecto", effort) : null,
-      key ? el("label", {}, "Clave de API", key, el("span", { class: "help" }, e.key_help)) : null),
+      key ? el("label", {}, "Clave de API", el("span", { class: "as-inline" }, key, unkey), el("span", { class: "help" }, e.key_help)) : null),
     el("details", {}, el("summary", {}, "Avanzado"),
       el("div", { class: "form" }, el("label", {}, "Ruta del programa", adv.bin), el("label", {}, "HOME", adv.home),
         el("label", {}, "Carpeta de trabajo", adv.cwd))),
@@ -98,7 +113,7 @@ function engineCard(e) {
 
   return {
     id: e.id, node,
-    key: () => key?.value.trim() || "",
+    key: () => (cleared ? null : key?.value.trim() || ""),
     get: () => ({ enabled: on.input.checked, level: levels.querySelector("input:checked")?.value || "read",
       model: model.value.trim(), effort: effort?.value || "", bin: adv.bin.value.trim(), home: adv.home.value.trim(),
       cwd: adv.cwd.value.trim() }),
@@ -158,7 +173,7 @@ async function fill(box) {
         .map(([id, e]) => [id, { enabled: e.enabled, bin: e.bin, home: e.home, cwd: e.cwd, level: e.level, model: e.model, effort: e.effort }])),
       ...Object.fromEntries(cards.map((k) => [k.id, k.get()])) },
       report: rep.get(),
-      keys: Object.fromEntries(cards.filter((k) => k.key()).map((k) => [k.id, k.key()])),
+      keys: Object.fromEntries(cards.filter((k) => k.key() !== "").map((k) => [k.id, k.key()])),
     };
     save.disabled = true;
     try {

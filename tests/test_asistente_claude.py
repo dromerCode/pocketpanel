@@ -31,7 +31,7 @@ def test_each_level_sets_its_permission_mode(level, mode):
 def test_text_model_effort_and_resume():
     nasty = "-x '\"; rm -rf / $(whoami)\nsegunda línea"
     a = argv(c.build_cmd(nasty, SID, "opus", "high", "read", P))
-    assert a[0] == P.bin and a[a.index("-p") + 1] == nasty
+    assert a[0] == P.bin and a[1] == "-p" and a[-2:] == ["--", nasty]  # «--»: un texto con «-» no es una opción
     assert a[a.index("--model") + 1] == "opus" and a[a.index("--effort") + 1] == "high"
     assert a[a.index("--resume") + 1] == SID
     assert {"--output-format", "stream-json", "--verbose", "--include-partial-messages"} <= set(a)

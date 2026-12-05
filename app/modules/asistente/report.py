@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ...system import SYSTEM_SCRIPT, parse_system
+from .chat import summary
 
 log = logging.getLogger("pocketpanel.report")
 MAX_DATA = 40000  # caracteres de datos dentro del prompt
@@ -69,6 +70,7 @@ class Report:
 
     def __init__(self, ctx, chats, opts):
         self.ctx, self.chats, self.opts = ctx, chats, opts
+        self._starting = False  # uno a la vez aunque coincidan el manual y el programado
         self.dir = Path(ctx.cfg.data_dir)
         self.state_file = self.dir / "report.json"
 
@@ -115,13 +117,22 @@ class Report:
             out["actualizaciones_comprobadas"] = u.checked_at
         return out
 
-    async def run(self) -> bool:
+    async def run(self, scheduled: bool = False) -> bool:
         """Lanza el resumen. False si el anterior sigue en marcha; ValueError si el motor no vale."""
-        if self.state().get("chat") in self.chats.running:
+        if self._starting or self.state().get("chat") in self.chats.running:
             return False
+        self._starting = True
+        try:
+            return await self._run(scheduled)
+        finally:
+            self._starting = False
+
+    async def _run(self, scheduled: bool) -> bool:
         o = self.opts()
         now = datetime.now(self.ctx.tz)
         today = now.strftime("%Y-%m-%d")
+        if scheduled:  # el día se apunta antes de nada: si algo falla no se reintenta cada 30 s
+            self._save(day=today)
         data = await self.collect(o["checks"])
         path = self.dir / f"informe-{today}.json"
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
@@ -147,9 +158,20 @@ class Report:
         return rec.get("kind") == "report"
 
     async def finished(self, rec: dict, events: list) -> None:
-        summary = extract_summary(report_text(events))
-        self._save(chat=rec["id"], summary=summary, finished=int(time.time()))
-        await self.ctx.push.send(f"Resumen de {self.ctx.cfg.name}", summary, f"/#asistente/{rec['id']}")
+        text = report_text(events)
+        failed = any(e["t"] in ("error", "stopped") or (e["t"] == "done" and e.get("error")) for e in events)
+        if failed or not text.strip():  # un turno fallido no puede llegar como «todo bien»
+            reason = summary(events) if failed else "no ha respondido nada"
+            st = self.state()
+            st.pop("summary", None)
+            self.state_file.write_text(json.dumps({**st, "chat": rec["id"], "error": reason,
+                                                   "finished": int(time.time())}))
+            await self.ctx.push.send(f"Resumen de {self.ctx.cfg.name}", f"No se pudo hacer: {reason}",
+                                     f"/#asistente/{rec['id']}")
+            return
+        text_summary = extract_summary(text)
+        self._save(chat=rec["id"], summary=text_summary, finished=int(time.time()))
+        await self.ctx.push.send(f"Resumen de {self.ctx.cfg.name}", text_summary, f"/#asistente/{rec['id']}")
 
     async def failed(self, msg: str) -> None:
         """No se pudo lanzar (motor desactivado, sin sesión…): se avisa una vez y no se reintenta hasta mañana."""

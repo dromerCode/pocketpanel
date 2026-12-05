@@ -31,26 +31,31 @@ export class Picker {
     this.onchange = null;
   }
 
-  async mount() {
+  // useDefault: empieza por el motor por defecto y no apunta la elección (🩺 Diagnóstico)
+  async mount({ useDefault = false } = {}) {
+    this.useDefault = useDefault;
     if (!this.engines.length) {
       this.box.replaceChildren(el("p", { class: "muted" }, "No hay ningún motor activo: actívalo en ⚙ Módulos → Asistente IA."));
       return;
     }
     let last = null;
-    try { last = JSON.parse(localStorage.getItem(LAST) || "null"); } catch { /* da igual */ }
+    if (!useDefault) try { last = JSON.parse(localStorage.getItem(LAST) || "null"); } catch { /* da igual */ }
     this.eng = el("select", { "aria-label": "Proveedor" }, this.engines.map((e) => el("option", { value: e.id, disabled: !usable(e) },
       `${e.icon} ${e.label}${usable(e) ? "" : e.status?.installed ? " — inicia sesión en ⚙" : " — no instalado"}`)));
     this.model = el("select", { "aria-label": "Modelo" });
     this.custom = el("input", { type: "text", placeholder: "id del modelo", hidden: true, autocapitalize: "off", spellcheck: "false", "aria-label": "Otro modelo" });
     this.effort = el("select", { "aria-label": "Esfuerzo" });
+    this.refresh = el("button", { type: "button", class: "as-refresh", title: "Actualizar la lista de modelos",
+      "aria-label": "Actualizar la lista de modelos" }, "↻");
     this.levelLine = el("p", { class: "muted small as-level" });
     this.box.replaceChildren(el("div", { class: "as-picker-title" }, "¿Con quién hablas?"),
-      el("div", { class: "as-picker-row" }, this.eng, this.model, this.custom, this.effort), this.levelLine);
+      el("div", { class: "as-picker-row" }, this.eng, this.model, this.refresh, this.custom, this.effort), this.levelLine);
     const start = this.engines.find((e) => e.id === last?.engine && usable(e)) || this.engines.find((e) => e.default && usable(e))
       || this.engines.find(usable) || this.engines[0];
     this.eng.value = start.id;
     this.eng.onchange = () => this.fillModels(null);
     this.model.onchange = () => this.fillEfforts(null);
+    this.refresh.onclick = () => this.reloadModels();
     this.custom.oninput = () => this.onchange?.();
     this.effort.onchange = () => this.onchange?.();
     await this.fillModels(last?.engine === start.id ? last : null);
@@ -73,6 +78,17 @@ export class Picker {
       this.model.value = want || "";
     }
     this.fillEfforts(prefer ? prefer.effort : e.effort);
+  }
+
+  async reloadModels() {
+    const v = this.value() || { model: "", effort: "" };
+    this.refresh.disabled = true;
+    try {
+      await loadModels(this.info().id, true);
+      await this.fillModels({ model: v.model, effort: v.effort });  // se queda lo que estaba elegido
+    } finally {
+      this.refresh.disabled = false;
+    }
   }
 
   fillEfforts(want) {
@@ -101,7 +117,7 @@ export class Picker {
 
   remember() {
     const v = this.value();
-    if (v) localStorage.setItem(LAST, JSON.stringify(v));
+    if (v && !this.useDefault) localStorage.setItem(LAST, JSON.stringify(v));
   }
 
   shortLabel() {

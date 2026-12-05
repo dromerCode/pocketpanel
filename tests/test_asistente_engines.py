@@ -141,3 +141,53 @@ async def test_remote_proc_spawn_sends_input_on_stdin_and_closes_it():
     assert ssh.cmd == "cat"
     assert proc.stdin.data == "clave-secreta\n" and proc.stdin.eof is True
     assert rp.proc is proc
+
+
+async def test_remote_proc_stop_before_pid_waits_for_it_and_kills():
+    import asyncio
+    from app.ssh import RemoteProc
+
+    class Out:
+        def __init__(self):
+            self.q = asyncio.Queue()
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            return await self.q.get()
+
+    class FakeStderr:
+        async def read(self):
+            return ""
+
+    class FakeProc:
+        def __init__(self):
+            self.stdout, self.stderr, self.closed = Out(), FakeStderr(), False
+
+        def close(self):
+            self.closed = True
+
+    class FakeSSH:
+        def __init__(self):
+            self.ran = []
+
+        async def run(self, cmd, **kw):
+            self.ran.append(cmd)
+            return ""
+
+    ssh, proc = FakeSSH(), FakeProc()
+    rp = RemoteProc(ssh, proc)
+    reader = asyncio.create_task(anext(rp.lines()))
+    stop = asyncio.create_task(rp.stop())
+    await asyncio.sleep(0.05)
+    assert ssh.ran == [] and not proc.closed  # aún sin PID: no se cierra a ciegas
+    proc.stdout.q.put_nowait("PID:4242\n")
+    proc.stdout.q.put_nowait('{"x":1}\n')
+    await stop
+    assert any("kill -INT 4242" in c for c in ssh.ran)
+    assert await reader == '{"x":1}\n'
+    reader2 = RemoteProc(ssh, FakeProc())  # nunca llega el PID: se cierra el canal
+    reader2.PID_WAIT = 0.05
+    await reader2.stop()
+    assert reader2.proc.closed

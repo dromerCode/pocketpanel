@@ -47,7 +47,7 @@ class Claude(Engine):
                   "all": "Puede ejecutar cualquier comando sin preguntarte."}
 
     def args(self, text, session, model, effort, level):
-        a = ["-p", text, "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+        a = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
              "--permission-mode", self.PERMS[level]]
         if model:
             a += ["--model", model]
@@ -55,7 +55,7 @@ class Claude(Engine):
             a += ["--effort", effort]
         if session:
             a += ["--resume", session]
-        return a
+        return [*a, "--", text]  # tras «--»: un mensaje que empiece por «-» no se toma por una opción
 
     def parse(self, o: dict) -> list:
         if o.get("parent_tool_use_id"):

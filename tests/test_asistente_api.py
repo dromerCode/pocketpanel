@@ -207,3 +207,64 @@ def test_terminal_modes_from_asistente(app_):
         assert "no tiene sesión" in json.loads(ws.receive_text())["error"]
     with app_.websocket_connect("/ws/term?mode=login&session=nope") as ws:
         assert "motor desconocido" in json.loads(ws.receive_text())["error"]
+
+
+def test_scheduled_report_any_error_warns_once(app_):
+    ctx = app_.app.state.ctx
+    from app.modules.asistente.api import Hook
+    hook = next(h for h in ctx.hooks if isinstance(h, Hook))
+    sent = []
+
+    async def send(title, body, url):
+        sent.append(body)
+
+    async def boom(checks):
+        raise OSError("disco lleno")
+
+    ctx.push.send = send
+    ctx.asistente.report.collect = boom
+    asyncio.run(hook._run_report())
+    st = ctx.asistente.report.state()
+    assert st["day"] and "disco lleno" in st["error"] and len(sent) == 1 and sent[0].startswith("No se pudo hacer:")
+
+
+def test_report_now_unexpected_error_is_a_clean_http_error(app_):
+    async def boom(checks):
+        raise OSError("disco lleno")
+
+    app_.app.state.ctx.asistente.report.collect = boom
+    r = app_.post("/api/report")
+    assert r.status_code == 500 and "disco lleno" in r.json()["detail"]
+
+
+def test_agy_key_can_be_removed(app_):
+    from app.secrets import load_secrets
+    data = app_.app.state.cfg.data_dir
+    assert app_.put("/api/asistente/config", json={"keys": {"agy": "AIza-secreta"}}).json()["engines"]["agy"]["key_set"]
+    r = app_.put("/api/asistente/config", json={"keys": {"agy": ""}})  # vacío: se deja la que había
+    assert r.json()["engines"]["agy"]["key_set"] is True
+    r = app_.put("/api/asistente/config", json={"keys": {"agy": None}})  # null: se quita
+    assert r.status_code == 200 and r.json()["engines"]["agy"]["key_set"] is False
+    assert "agy_api_key" not in load_secrets(data).get("asistente", {}) and "AIza" not in r.text
+
+
+def test_ws_bad_types_and_failing_stop_dont_kill_the_socket(app_):
+    import time
+    from app.ssh import SSHError
+    chats = app_.app.state.ctx.asistente.chats
+
+    async def slow_fail(cid):
+        await asyncio.sleep(1.5)
+        raise SSHError("no llega")
+
+    chats.stop = slow_fail
+    with app_.websocket_connect("/ws/asistente") as ws:
+        ws.send_json({"send": "x", "chat": 123})
+        assert "ya no existe" in ws.receive_json()["msg"]
+        t0 = time.monotonic()
+        ws.send_json({"stop": "11111111-1111-4111-8111-111111111111"})
+        ws.send_json({"attach": None})
+        assert ws.receive_json()["t"] == "state" and time.monotonic() - t0 < 1  # parar no bloquea el resto
+        time.sleep(1.7)  # el fallo del stop tampoco cierra el socket
+        ws.send_json({"attach": None})
+        assert ws.receive_json()["t"] == "state"

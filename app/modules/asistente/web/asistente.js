@@ -350,7 +350,7 @@ async function openChat(id) {
   attach(id);
 }
 
-async function newChat() {
+async function newChat({ useDefault = false } = {}) {
   showScreen(true);
   chat = null;
   meta = null;
@@ -362,7 +362,7 @@ async function newChat() {
   if (!engines.length) await loadEngines();
   picker = new Picker($("as-picker"), engines);
   picker.onchange = () => { $("as-input").placeholder = `Escribe a ${picker.shortLabel()}…`; };
-  await picker.mount();
+  await picker.mount({ useDefault });
   updateRunningUi();
   $("as-input").focus();
 }
@@ -447,7 +447,7 @@ export function init() {
   });
   $("as-new").onclick = newChat;
   $("as-diag").onclick = async () => {
-    await newChat();
+    await newChat({ useDefault: true });  // el diagnóstico va con el motor por defecto, no con el último usado
     if (!picker?.value()) return;
     $("as-input").value = panel.asistente.diagnosis;
     sendMessage();

@@ -135,3 +135,61 @@ async def test_summary_ignores_engine_permission_notes(tmp_path):
     await r.finished(rec, [{"t": "text", "d": "RESUMEN: ⚠️ Mirar disco"}, {"t": "tool", "id": "a", "name": "x"},
                            {"t": "text", "d": "cierre sin marca"}])
     assert r.state()["summary"] == "⚠️ Mirar disco"
+
+
+REC = {"id": "11111111-1111-4111-8111-111111111111", "kind": "report"}
+
+
+@pytest.mark.parametrize("events, reason", [
+    ([{"t": "text", "d": "Empiezo"}, {"t": "error", "msg": "sin cuota"}], "Error: sin cuota"),
+    ([{"t": "done", "error": "QUOTA", "cost": None}], "Error: QUOTA"),
+    ([{"t": "text", "d": "RESUMEN: ✅ a medias"}, {"t": "stopped"}], "Parado"),
+    ([{"t": "text", "d": "_(agy no ha podido usar: Bash)_", "note": True}, {"t": "done", "error": None}],
+     "no ha respondido nada"),
+    ([], "no ha respondido nada"),
+])
+async def test_failed_turn_warns_instead_of_ok(tmp_path, events, reason):
+    r = make(tmp_path, Chats())
+    r._save(day="2026-12-05", chat=REC["id"], error=None)
+    await r.finished(REC, events)
+    assert r.ctx.push.sent == [("Resumen de casa", f"No se pudo hacer: {reason}", f"/#asistente/{REC['id']}")]
+    st = r.state()
+    assert st["error"] == reason and "summary" not in st and st["finished"]
+
+
+async def test_scheduled_run_saves_the_day_before_collecting(tmp_path):
+    r = make(tmp_path, Chats())
+
+    async def hangs():
+        raise OSError("socket de Docker colgado")
+
+    r.ctx.docker.containers = hangs
+    with pytest.raises(OSError):
+        await r.run(scheduled=True)
+    assert r.state()["day"]
+    (tmp_path / "manual").mkdir()
+    r2 = make(tmp_path / "manual", Chats())
+    r2.ctx.docker.containers = hangs
+    with pytest.raises(OSError):
+        await r2.run()
+    assert "day" not in r2.state()  # el manual no se come el programado
+
+
+async def test_two_runs_at_once_only_one_starts(tmp_path):
+    import asyncio
+    ch = Chats()
+    r = make(tmp_path, ch)
+    gate = asyncio.Event()
+    orig = r.collect
+
+    async def slow(checks):
+        await gate.wait()
+        return await orig(checks)
+
+    r.collect = slow
+    first = asyncio.create_task(r.run())
+    for _ in range(5):
+        await asyncio.sleep(0)
+    assert await asyncio.wait_for(r.run(), 1) is False
+    gate.set()
+    assert await first is True and len(ch.started) == 1

@@ -15,7 +15,7 @@ from ...ssh import RemoteProc, SSHError
 from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY
 from .chat import Chats, summary
 from .engines import ENGINES
-from .engines.base import Resolver, parse_status
+from .engines.base import Resolver, for_record, parse_status
 from .models import ModelCache
 from .report import Report
 from .store import ChatStore
@@ -35,6 +35,11 @@ Revisa, por este orden:
 5. Red: DNS, Tailscale y salida a internet.
 
 Termina con una tabla ✅/⚠️/❌ por apartado y una lista corta de lo que recomiendas arreglar, de más a menos urgente."""
+
+
+def error_text(e: Exception) -> str:
+    """Los errores previstos tal cual; los demás, con su tipo (para saber qué ha pasado)."""
+    return str(e) if isinstance(e, (ValueError, RuntimeError, SSHError)) else f"{type(e).__name__}: {e}"
 
 
 class Asistente:
@@ -93,7 +98,7 @@ class Asistente:
             if not rec or not rec.get("session"):
                 raise ValueError("esa conversación aún no tiene sesión en el CLI")
             engine, o = self.engine(rec["engine"], need_enabled=False)
-            p = await self.paths(engine, o)
+            p = for_record(await self.paths(engine, o), rec)
             return f"r-{rec['id'][:8]}", p.cwd, engine.resume_cmd(p, rec["session"])
         if mode == "login":
             engine, o = self.engine(arg or "", need_enabled=False)
@@ -124,9 +129,13 @@ class Hook:
 
     async def _run_report(self):
         try:
-            await self.a.report.run()
-        except (ValueError, RuntimeError, SSHError) as e:
-            await self.a.report.failed(str(e))
+            await self.a.report.run(scheduled=True)
+        except Exception as e:  # noqa: BLE001 — cualquier fallo: se avisa una vez y hasta mañana
+            log.warning("resumen diario: %s", e)
+            try:
+                await self.a.report.failed(error_text(e))
+            except Exception as e2:  # noqa: BLE001
+                log.warning("no se pudo avisar del fallo del resumen: %s", e2)
 
     async def tick(self, n, now):
         from datetime import datetime
@@ -216,10 +225,12 @@ def setup(ctx) -> APIRouter:
             apply_changes(cfg.config_path, {"PANEL_DATA": cfg.data_dir}, module="asistente", values=values)
         except ConfigError as e:
             raise HTTPException(400, str(e))
-        keys = {f"{eid}_api_key": str(v).strip() for eid, v in (b["keys"] if isinstance(b.get("keys"), dict) else {}).items()
-                if eid in ENGINES and ENGINES[eid].key_env and str(v or "").strip()}
-        if keys:
-            save_secrets(cfg.data_dir, "asistente", keys)
+        given = {eid: v for eid, v in (b["keys"] if isinstance(b.get("keys"), dict) else {}).items()
+                 if eid in ENGINES and ENGINES[eid].key_env}
+        keys = {f"{eid}_api_key": str(v).strip() for eid, v in given.items() if str(v or "").strip()}
+        clear = [f"{eid}_api_key" for eid, v in given.items() if v is None]  # null = quitar la clave
+        if keys or clear:
+            save_secrets(cfg.data_dir, "asistente", keys, clear=clear)
         a.reload()
         ctx.info["asistente"]["report"] = a.opts()["report"]["at"] is not None
         return a.config_view()
@@ -254,7 +265,7 @@ def setup(ctx) -> APIRouter:
         if rec.get("session") and rec["engine"] in ENGINES:
             try:
                 engine, o = a.engine(rec["engine"], need_enabled=False)
-                await ctx.ssh.run(engine.delete_script(await a.paths(engine, o), rec["session"]))
+                await ctx.ssh.run(engine.delete_script(for_record(await a.paths(engine, o), rec), rec["session"]))
             except (SSHError, ValueError) as e:
                 warning = f"Borrada del panel, pero no del CLI: {e}"
         a.store.delete(cid)
@@ -282,11 +293,21 @@ def setup(ctx) -> APIRouter:
     @r.post("/api/report", dependencies=authed)
     async def report_now():
         try:
-            if not await a.report.run():
-                raise HTTPException(409, "el resumen anterior sigue en marcha; prueba en un rato")
+            started = await a.report.run()
         except (ValueError, RuntimeError, SSHError) as e:
             raise HTTPException(400, str(e))
+        except Exception as e:  # noqa: BLE001
+            log.warning("resumen manual: %s", e)
+            raise HTTPException(500, f"no se pudo lanzar el resumen: {error_text(e)}")
+        if not started:
+            raise HTTPException(409, "el resumen anterior sigue en marcha; prueba en un rato")
         return {"started": True}
+
+    async def stop_quietly(cid: str) -> None:
+        try:
+            await a.chats.stop(cid)
+        except Exception as e:  # noqa: BLE001
+            log.warning("no se pudo parar %s: %s", cid, e)
 
     @r.websocket("/ws/asistente")
     async def ws_asistente(ws: WebSocket):
@@ -301,6 +322,7 @@ def setup(ctx) -> APIRouter:
                 await ws.send_json(await q.get())
 
         pusher = asyncio.create_task(push())
+        stops: set = set()  # parar tarda (espera en el host): va aparte para no bloquear el resto de mensajes
         try:
             while True:
                 msg = await ws.receive_json()
@@ -312,14 +334,20 @@ def setup(ctx) -> APIRouter:
                     for ev in a.chats.snapshot(str(msg["attach"] or "")):
                         q.put_nowait({**ev, "replay": True})
                 elif "send" in msg:
+                    chat = str(msg["chat"]) if msg.get("chat") else None
                     try:
                         new = msg.get("new") if isinstance(msg.get("new"), dict) else None
-                        await a.chats.start(str(msg["send"]), chat=None if new else msg.get("chat"), new=new,
+                        await a.chats.start(str(msg["send"]), chat=None if new else chat, new=new,
                                             nonce=msg.get("nonce"))
-                    except (RuntimeError, ValueError, SSHError) as e:
-                        q.put_nowait({"t": "error", "msg": str(e), "chat": msg.get("chat"), "nonce": msg.get("nonce")})
+                    except Exception as e:  # noqa: BLE001 — un envío que falla no cierra el socket
+                        if not isinstance(e, (RuntimeError, ValueError, SSHError)):
+                            log.warning("envío al asistente: %s", e)
+                        q.put_nowait({"t": "error", "msg": str(e) or type(e).__name__, "chat": chat,
+                                      "nonce": msg.get("nonce")})
                 elif msg.get("stop"):
-                    await a.chats.stop(str(msg["stop"]))
+                    t = asyncio.create_task(stop_quietly(str(msg["stop"])))
+                    stops.add(t)
+                    t.add_done_callback(stops.discard)
                 elif "visible" in msg:
                     ctx.visible[id(ws)] = bool(msg["visible"])
         except (WebSocketDisconnect, RuntimeError, ValueError):

@@ -43,7 +43,8 @@ def test_text_model_effort_resume_and_key():
     cmd = Agy().build_cmd(nasty, CID, "gemini-4-neon-high", "high", "read", P, secrets={"GEMINI_API_KEY": "sk-test-SECRETO-123"})
     assert cmd.startswith("IFS= read -r GEMINI_API_KEY; export GEMINI_API_KEY; ")
     a = argv(cmd)
-    assert a[a.index("-p") + 1] == nasty and a[a.index("--output-format") + 1] == "stream-json"
+    assert f"-p={nasty}" in a and "-p" not in a  # pegado a -p: agy no admite «--»
+    assert a[a.index("--output-format") + 1] == "stream-json"
     assert a[a.index("--model") + 1] == "gemini-4-neon-high" and a[a.index("--conversation") + 1] == CID
     assert "--effort" not in a  # en agy el esfuerzo va en el modelo
     assert "sk-test-SECRETO-123" not in cmd
