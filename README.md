@@ -8,7 +8,7 @@ only what you use.
 > 🇪🇸 La interfaz está en español. [Instrucciones en español más abajo](#en-español).
 
 <p align="center">
-  <img src="docs/screenshots/phone.png" alt="pocketpanel on a phone: status, containers, Claude Code chat and terminal" width="100%">
+  <img src="docs/screenshots/phone.png" alt="pocketpanel on a phone: status, containers, AI assistant chat and terminal" width="100%">
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | `actions` (on) | One-tap buttons that run your own commands (`actions.yml`) | – |
 | `updates` (on) | Daily check for newer images, one-tap update with automatic rollback if the new container doesn't come up | – |
 | `packages` | System packages (apt) waiting for an update, with security ones and a pending reboot flagged; check and upgrade from Estado. The upgrade runs detached on the host, so it survives the panel restarting (e.g. when Docker itself is upgraded) | passwordless `sudo apt update` and `sudo apt upgrade -y` (`user ALL=(root) NOPASSWD: /usr/bin/apt update, /usr/bin/apt upgrade -y`) |
-| `claude` | Chat with [Claude Code](https://claude.com/claude-code) running on the server, attach files, daily health report by push | `claude` installed and logged in |
+| `asistente` | Chat with the AI on your server: [Claude Code](https://claude.com/claude-code) or Google Antigravity's `agy` (OpenCode and Codex coming), several conversations at once, attach files, a 🩺 diagnosis button and a daily health report by push | at least one of them installed on the server (you log in from the panel) |
 | `backups` | Nightly incremental backups (rsync + hardlinks) of a folder to another machine over SSH, restore one app's folder from the container sheet | `rsync` on both ends |
 | `raid` | mdadm RAID state + SMART (local or on another box over SSH) | `mdadm`, `smartctl` |
 | `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list | – |
@@ -157,7 +157,7 @@ module means adding a folder. See [Writing a module](docs/modules.md).
 ## En español
 
 **pocketpanel** es una app para el móvil (PWA) con la que controlas tu servidor casero: estado, contenedores,
-terminal, avisos push y, si quieres, Claude Code, backups, RAID y usuarios de Jellyfin. Va en un solo contenedor,
+terminal, avisos push y, si quieres, un asistente IA (Claude Code o agy), backups, RAID y usuarios de Jellyfin. Va en un solo contenedor,
 escucha solo en `127.0.0.1` y se abre desde el móvil por Tailscale.
 
 ### Instalación rápida
@@ -188,15 +188,17 @@ Si no te sale el QR, abre la dirección que te enseña y mete el **código de in
 Para tenerla como una app: menú del navegador → **"Instalar aplicación"** / "Añadir a pantalla de inicio".
 
 **2. Cambiar cosas más tarde** (opcional): en la app, **Estado → ⚙**. Es una "tienda" con todos los módulos (backups,
-RAID, Claude, usuarios de Jellyfin…): tocas uno, lo activas, rellenas sus opciones, pulsas **Comprobar requisitos**
+RAID, asistente IA, usuarios de Jellyfin…): tocas uno, lo activas, rellenas sus opciones, pulsas **Comprobar requisitos**
 (mira en el servidor si tienes lo necesario) y **Guardar y reiniciar**. El panel se reinicia solo en un par de
 segundos. En "Ajustes generales" cambias el nombre del servidor, los discos que se ven, etc.
 
-**Con Claude Code** (si ya lo tienes instalado y con sesión iniciada en el servidor): actívalo en ⚙ y en
-**Permisos** elige `auto` (o `bypassPermissions`); si no, el chat no puede ejecutar comandos. El HOME y la carpeta
-de trabajo se detectan solos. Aparece la pestaña Claude (chat con adjuntos, botón de diagnóstico y resumen diario
-por push) y el modo "tmux claude" en la terminal. Si instalaste `claude` con npm, pon su ruta en **Ruta de claude**
-(la ves con `which claude`).
+**Con el Asistente IA** (Claude Code o `agy`, la CLI de Google Antigravity, instalados en el servidor): actívalo en
+⚙ y, en su ficha, enciende los motores que tengas. Si alguno no tiene la sesión iniciada, «Iniciar sesión» te abre
+la Terminal con los pasos. Cada motor tiene sus permisos (🔒 solo mirar, ✏️ editar archivos o ⚠️ todo) porque el chat
+no puede preguntarte antes de hacer algo. En la pestaña ✦ Asistente eliges con quién hablas (proveedor, modelo y
+esfuerzo), puedes tener varias conversaciones a la vez y hay un resumen diario por push que configuras en la misma
+ficha (a qué hora, qué revisa y con qué motor). Si tenías el módulo de Claude, tu `config.yml` se pasa solo al
+nuevo (deja una copia en `config.yml.bak-asistente`).
 
 Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para editarlo a mano y aplicar con
 `docker compose up -d --force-recreate`. Los botones de acciones rápidas se editan en `actions.yml`.

@@ -12,7 +12,7 @@ function steps() {
     { sel: "#st-edit", title: "Organizar", text: "Mueve, ensancha u oculta cada recuadro de esta pantalla. Se guarda en el servidor: el móvil y el PC lo ven igual." },
     { sel: "#push-btn", title: "Avisos", text: "Actívalos aquí y te llegará una notificación si algo se para, se llena un disco o falla un backup.",
       action: ["Activar avisos", () => $("push-btn").click()] },
-    { sel: 'a[href="#modules"]', title: "Módulos", text: "Aquí activas o configuras lo que quieras (backups, Claude, descargas…) y cambias el nombre del servidor. También puedes repetir este tutorial." },
+    { sel: 'a[href="#modules"]', title: "Módulos", text: "Aquí activas o configuras lo que quieras (backups, el asistente IA, descargas…) y cambias el nombre del servidor. También puedes repetir este tutorial." },
     { sel: tab("services"), title: "Servicios", text: "Todos tus contenedores: arrancar, parar, reiniciar, ver logs y actualizarlos." },
     ...tourSteps(),  // los de los módulos activos, en el orden de sus pestañas
     { sel: null, title: "¡Ya está!", text: "Eso es todo. Si algún día te pierdes, lo tienes en ⚙ Módulos → «Ver el tutorial»." },
