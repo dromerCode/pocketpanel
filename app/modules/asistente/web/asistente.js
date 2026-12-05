@@ -57,6 +57,7 @@ function handle(ev) {
     running = new Set(ev.running);
     syncing = false;
     updateRunningUi();
+    renderChats();
     return;
   }
   if (ev.t === "chat") {
@@ -76,10 +77,14 @@ function handle(ev) {
     if (!chat) showPicker(true);
     return;
   }
-  if (ev.t === "user") running.add(ev.chat);
+  if (ev.t === "user" && !running.has(ev.chat)) {
+    running.add(ev.chat);
+    renderChats();  // solo cuando cambia quién está en marcha: así no se cierra el menú ⋯ abierto
+  }
   if (ev.t === "idle") {
     running.delete(ev.chat);
     updateRunningUi();
+    renderChats();
     loadChats();  // en pantalla ancha la lista está siempre a la vista
     return;
   }
@@ -203,7 +208,6 @@ function updateRunningUi() {
     working.remove();
     working = null;
   }
-  renderChats();
 }
 
 /* ---------- Lista ---------- */
