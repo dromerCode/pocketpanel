@@ -1,7 +1,7 @@
 // Asistente IA: chat con la IA del servidor (Claude Code, agy…). Varias conversaciones a la vez: los eventos del
 // WS llevan `chat` y solo se pinta la abierta. marked y DOMPurify (en vendor/) llegan al abrir la pestaña.
 import { api, el, fmtAgo, panel, toast, wsUrl } from "/js/api.js";
-import { engineChip, LEVEL_ICON, modelLabel, Picker } from "./picker.js";
+import { engineChip, LEVEL_ICON, loadModels, modelLabel, Picker } from "./picker.js";
 
 const $ = (id) => document.getElementById(id);
 let ws = null;
@@ -228,6 +228,9 @@ async function loadEngines() {
     if (e.message !== "no autenticado") toast(`Asistente: ${e.message}`, true);
   }
   renderFilters();
+  // Los nombres bonitos de los modelos (si no, se vería el id): en segundo plano, con la caché compartida
+  Promise.all(engines.filter((e) => e.enabled && e.status?.installed && e.status?.logged_in).map((e) => loadModels(e.id)))
+    .then(() => { renderChats(); showBadge(); });
 }
 
 function renderFilters() {
@@ -249,7 +252,7 @@ function reportCard() {
 }
 
 function sub(c) {
-  return [engineChip(info(c.engine)), [modelLabel(c.engine, c.model), c.effort].filter(Boolean).join(" · "), fmtAgo(c.updated)];
+  return [engineChip(info(c.engine)), [modelLabel(c.engine, c.model), c.effort, fmtAgo(c.updated)].filter(Boolean).join(" · ")];
 }
 
 function renderChats() {

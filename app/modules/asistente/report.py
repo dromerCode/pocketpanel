@@ -6,7 +6,6 @@ from datetime import datetime
 from pathlib import Path
 
 from ...system import SYSTEM_SCRIPT, parse_system
-from .chat import last_text
 
 log = logging.getLogger("pocketpanel.report")
 MAX_DATA = 40000  # caracteres de datos dentro del prompt
@@ -23,8 +22,9 @@ CHECK_TEXT = {
 PROMPT = """Revisión diaria del servidor (te la pide pocketpanel de forma automática).
 
 Reglas: SOLO LECTURA. No reinicies, no actualices, no borres ni cambies nada; si algo necesita arreglo, dilo y ya
-lo decidirá el administrador. Si puedes ejecutar comandos de solo lectura (docker ps/logs/inspect, df…), úsalos para
-entender lo que veas; si no, quédate con los datos de abajo. No hagas un plan: responde directamente.
+lo decidirá el administrador. Los datos ya van abajo, así que ejecutar comandos es opcional: si puedes lanzar comandos
+de solo lectura (docker ps/logs/inspect, df…), úsalos para entender mejor lo que veas; si no te dejan o no puedes,
+no insistas y responde igualmente con los datos de abajo. No hagas un plan: responde directamente.
 
 Revisa:
 {checks}
@@ -44,6 +44,24 @@ def extract_summary(text: str) -> str:
     part = re.sub(r"[*_`#>]+", "", part).strip()
     part = "\n".join(l.strip() for l in part.splitlines() if l.strip())
     return part[:300] + ("…" if len(part) > 300 else "") or "Revisión hecha"
+
+
+def report_text(events) -> str:
+    """Respuesta real del modelo: el último texto con 'RESUMEN:' de cualquier bloque del turno; si no hay, el último
+    bloque de texto que no sea una nota del motor (p. ej. «no ha podido usar…»)."""
+    blocks, cur = [], ""
+    for e in events:
+        if e["t"] == "text" and not e.get("note"):
+            cur += e["d"]
+        elif e["t"] in ("tool", "user"):
+            blocks.append(cur)
+            cur = ""
+    blocks.append(cur)
+    blocks = [b for b in blocks if b.strip()]
+    for b in reversed(blocks):
+        if "RESUMEN:" in b:
+            return b
+    return blocks[-1] if blocks else ""
 
 
 class Report:
@@ -117,7 +135,11 @@ class Report:
             data=inline[:MAX_DATA] + ("…" if len(inline) > MAX_DATA else ""))
         cid = await self.chats.start(prompt, new={"engine": o["engine"], "model": o["model"], "effort": o["effort"]},
                                      level="read", kind="report", title=f"Resumen {now.strftime('%d/%m')}")
-        self._save(day=today, started=int(time.time()), chat=cid, error=None)
+        st = self.state()  # lo del informe anterior se borra: el nuevo aún no tiene resumen ni fin
+        st.pop("summary", None)
+        st.pop("finished", None)
+        self.state_file.write_text(json.dumps({**st, "day": today, "started": int(time.time()), "chat": cid,
+                                               "error": None}))
         log.info("resumen diario lanzado con %s", o["engine"])
         return True
 
@@ -125,7 +147,7 @@ class Report:
         return rec.get("kind") == "report"
 
     async def finished(self, rec: dict, events: list) -> None:
-        summary = extract_summary(last_text(events))
+        summary = extract_summary(report_text(events))
         self._save(chat=rec["id"], summary=summary, finished=int(time.time()))
         await self.ctx.push.send(f"Resumen de {self.ctx.cfg.name}", summary, f"/#asistente/{rec['id']}")
 

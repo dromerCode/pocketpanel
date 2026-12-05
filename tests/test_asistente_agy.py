@@ -65,6 +65,7 @@ def test_parse_denied_actions_are_explained():
     evs = events("agy_denied.jsonl")
     assert any(e["t"] == "text" and "no ha podido usar: Bash" in e["d"] for e in evs)
     assert any(e["t"] == "text" and "no lo permite el nivel de permisos de este motor" in e["d"] for e in evs)
+    assert any(e.get("note") for e in evs if e["t"] == "text" and "no ha podido usar" in e["d"])
     assert evs[-1]["t"] == "done" and evs[-1]["error"] is None
 
 

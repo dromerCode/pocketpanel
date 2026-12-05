@@ -52,7 +52,7 @@ function engineCard(e) {
     state.replaceChildren(
       s.installed ? `✅ instalado (${s.version})` : `❌ no está instalado${s.detail ? `: ${s.detail}` : ""}`, " · ",
       s.logged_in ? "✅ sesión iniciada" : "❌ sin sesión",
-      !s.logged_in && s.installed ? el("button", { type: "button", class: "btn btn-sm", onclick: openLogin }, "Iniciar sesión") : null);
+      ...(!s.logged_in && s.installed ? [" ", el("button", { type: "button", class: "btn btn-sm", onclick: openLogin }, "Iniciar sesión")] : []));
   }
 
   async function openLogin() {

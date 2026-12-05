@@ -110,3 +110,28 @@ def test_extract_summary():
     assert extract_summary("bla\nRESUMEN: **⚠️ Disco** al 91%\n") == "⚠️ Disco al 91%"
     assert extract_summary("sin marca\n\nÚltimo párrafo") == "Último párrafo"
     assert extract_summary("RESUMEN: " + "x" * 400).endswith("…")
+
+
+async def test_new_run_clears_previous_summary_and_finished(tmp_path):
+    ch = Chats()
+    r = make(tmp_path, ch)
+    r._save(chat="old", summary="✅ ayer", finished=123)
+    await r.run()
+    st = r.state()
+    assert "summary" not in st and "finished" not in st and st["chat"] != "old"
+
+
+async def test_summary_ignores_engine_permission_notes(tmp_path):
+    r = make(tmp_path, Chats())
+    rec = {"id": "11111111-1111-4111-8111-111111111111", "kind": "report"}
+    note = {"t": "text", "d": "\n\n_(agy no ha podido usar: Bash: no lo permite el nivel.)_", "note": True}
+    # con RESUMEN: gana el último, aunque la nota vaya después
+    await r.finished(rec, [{"t": "text", "d": "Va bien.\nRESUMEN: ✅ Todo bien"}, note])
+    assert r.state()["summary"] == "✅ Todo bien"
+    # sin RESUMEN: el último texto del modelo que no sea una nota
+    await r.finished(rec, [{"t": "text", "d": "Sin problemas en los datos."}, note])
+    assert r.state()["summary"] == "Sin problemas en los datos."
+    # RESUMEN: en un texto anterior a una herramienta
+    await r.finished(rec, [{"t": "text", "d": "RESUMEN: ⚠️ Mirar disco"}, {"t": "tool", "id": "a", "name": "x"},
+                           {"t": "text", "d": "cierre sin marca"}])
+    assert r.state()["summary"] == "⚠️ Mirar disco"
