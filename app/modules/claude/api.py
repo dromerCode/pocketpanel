@@ -8,7 +8,7 @@ from .claude import ClaudeManager, ClaudePaths, SessionStore, SftpFS
 from ...monitor import due_daily
 from .report import Report
 from ...ssh import RemoteProc
-from .uploads import MAX_BYTES, clean_old, safe_name
+from ..asistente.uploads import MAX_BYTES, clean_old, safe_name
 
 DIAGNOSIS = """Diagnóstico completo del servidor
 

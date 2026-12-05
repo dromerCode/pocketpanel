@@ -1,5 +1,332 @@
-from fastapi import APIRouter
+import asyncio
+import logging
+import shlex
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
+
+from ... import auth
+from ...config import ConfigError, load_config
+from ...config_writer import apply_changes
+from ...core import json_body
+from ...monitor import due_daily
+from ...secrets import load_secrets, save_secrets
+from ...ssh import RemoteProc, SSHError
+from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY
+from .chat import Chats, summary
+from .engines import ENGINES
+from .engines.base import Resolver, parse_status
+from .models import ModelCache
+from .report import Report
+from .store import ChatStore
+from .uploads import MAX_BYTES, clean_old, safe_name
+
+log = logging.getLogger("pocketpanel.asistente")
+
+DIAGNOSIS = """Diagnóstico completo del servidor
+
+Comprueba que todo funciona. NO cambies nada sin preguntarme: si algo está roto, explícame qué pasa y propón el arreglo.
+
+Revisa, por este orden:
+1. Contenedores: que estén todos en marcha, reinicios recientes (RestartCount), healthchecks y errores en los últimos logs.
+2. Que cada servicio web responde: curl a http://127.0.0.1:<puerto> de cada puerto publicado.
+3. Discos: espacio, SMART si está disponible y RAID si lo hay.
+4. Backups y montajes de red, si los hay.
+5. Red: DNS, Tailscale y salida a internet.
+
+Termina con una tabla ✅/⚠️/❌ por apartado y una lista corta de lo que recomiendas arreglar, de más a menos urgente."""
+
+
+class Asistente:
+    """Lo que el módulo deja en ctx.asistente (la Terminal lo usa para tmux, continuar y login)."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        cfg = ctx.cfg
+        data = Path(cfg.data_dir) / "asistente"
+        self.store = ChatStore(str(data / "chats"))
+        self.models = ModelCache(str(data / "models.json"))
+        self.resolver = Resolver(ctx.ssh.run, env_home=cfg.claude_home, env_cwd=cfg.claude_cwd)
+        self.chats = Chats(self.store, lambda cmd, inp: RemoteProc.spawn(ctx.ssh, cmd, inp),
+                           self.engine, self.paths, self.secrets)
+        self.report = Report(ctx, self.chats, lambda: self.opts()["report"])
+
+    def opts(self) -> dict:
+        return self.ctx.cfg.mod("asistente")
+
+    def engine(self, eid: str, need_enabled: bool = True):
+        if eid not in ENGINES:
+            raise ValueError(f"motor desconocido: {eid}")
+        o = self.opts()["engines"][eid]
+        if need_enabled and not o["enabled"]:
+            raise ValueError(f"{ENGINES[eid].label} está desactivado en ⚙")
+        return ENGINES[eid](), o
+
+    async def paths(self, engine, opts):
+        return await self.resolver.paths(engine, opts)
+
+    def secrets(self, eid: str) -> dict:
+        e = ENGINES.get(eid)
+        if not e or not e.key_env:
+            return {}
+        k = load_secrets(self.ctx.cfg.data_dir).get("asistente", {}).get(f"{eid}_api_key")
+        return {e.key_env: k} if k else {}
+
+    async def status(self, eid: str) -> dict:
+        engine, o = self.engine(eid, need_enabled=False)
+        try:
+            p = await self.paths(engine, o)
+            out = await self.ctx.ssh.run(engine.status_script(p), timeout=20)
+        except SSHError as e:
+            return {"installed": False, "version": "", "logged_in": False, "detail": str(e)}
+        return {**parse_status(out, has_key=bool(self.secrets(eid))), "bin": p.bin, "home": p.home, "cwd": p.cwd,
+                "detail": ""}
+
+    async def terminal(self, mode: str, arg: str | None):
+        """(sesión de tmux, carpeta, orden) para la pestaña Terminal."""
+        if mode == "tmux":
+            engine, o = self.engine("claude")
+            p = await self.paths(engine, o)
+            return "claude", p.cwd, f"HOME={shlex.quote(p.home)} {shlex.quote(p.bin)}"
+        if mode == "resume":
+            rec = self.store.get(arg or "")
+            if not rec or not rec.get("session"):
+                raise ValueError("esa conversación aún no tiene sesión en el CLI")
+            engine, o = self.engine(rec["engine"], need_enabled=False)
+            p = await self.paths(engine, o)
+            return f"r-{rec['id'][:8]}", p.cwd, engine.resume_cmd(p, rec["session"])
+        if mode == "login":
+            engine, o = self.engine(arg or "", need_enabled=False)
+            p = await self.paths(engine, o)
+            return f"login-{engine.id}", p.cwd, engine.login_cmd(p)
+        raise ValueError("modo no válido")
+
+    def reload(self) -> None:
+        cfg = self.ctx.cfg
+        cfg.modules["asistente"] = load_config(cfg.config_path, {"PANEL_DATA": cfg.data_dir}).mod("asistente")
+        self.resolver.clear()
+
+    def config_view(self) -> dict:
+        o = self.opts()
+        keys = load_secrets(self.ctx.cfg.data_dir).get("asistente", {})
+        engines = {}
+        for eid, e in o["engines"].items():
+            info = ENGINES[eid]().info() if eid in ENGINES else {"id": eid, "label": eid}
+            engines[eid] = {**e, **info, "ready": eid in READY, "key_set": bool(keys.get(f"{eid}_api_key"))}
+        return {"default_engine": o["default_engine"], "engines": engines, "report": o["report"],
+                "checks": list(CHECKS), "levels": list(LEVELS), "ready": list(READY)}
+
+
+class Hook:
+    def __init__(self, ctx, a: Asistente, uploads_dir: str):
+        self.ctx, self.a, self.uploads_dir = ctx, a, uploads_dir
+        self._task = None
+
+    async def _run_report(self):
+        try:
+            await self.a.report.run()
+        except (ValueError, RuntimeError, SSHError) as e:
+            await self.a.report.failed(str(e))
+
+    async def tick(self, n, now):
+        from datetime import datetime
+        at = self.a.opts()["report"]["at"]
+        st = self.a.report.state()
+        if due_daily(datetime.now(self.ctx.tz), at, st.get("day")) and not (self._task and not self._task.done()):
+            self._task = asyncio.create_task(self._run_report())
+        if n % 120 == 0:
+            clean_old(self.uploads_dir)
+        return []
 
 
 def setup(ctx) -> APIRouter:
-    return APIRouter()
+    cfg = ctx.cfg
+    Path(cfg.uploads_dir).mkdir(parents=True, exist_ok=True)
+    a = ctx.asistente = Asistente(ctx)
+    ctx.hooks.append(Hook(ctx, a, cfg.uploads_dir))
+    ctx.busy_checks.append(lambda: (f"El asistente está trabajando en {a.chats.busy()} "
+                                    f"conversación{'es' if a.chats.busy() > 1 else ''}") if a.chats.busy() else None)
+    ctx.info["asistente"] = {"diagnosis": a.opts()["diagnosis"] or DIAGNOSIS,
+                             "report": a.opts()["report"]["at"] is not None}
+
+    def finished(rec, events):
+        if a.report.is_report(rec):  # el resumen se avisa siempre
+            asyncio.create_task(a.report.finished(rec, events))
+        elif not any(ctx.visible.values()):  # solo si nadie está mirando la app
+            label = ENGINES[rec["engine"]].label if rec["engine"] in ENGINES else "El asistente"
+            asyncio.create_task(ctx.push.send(f"{label} ha terminado", summary(events), f"/#asistente/{rec['id']}"))
+
+    a.chats.on_finish = finished
+    authed = [Depends(auth.require_auth)]
+    r = APIRouter()
+
+    def known(eid: str):
+        if eid not in ENGINES or eid not in READY:
+            raise HTTPException(404, "motor desconocido")
+
+    @r.get("/api/asistente/engines", dependencies=authed)
+    async def engines():
+        o = a.opts()
+        ids = [e for e in READY if e in ENGINES]
+        st = await asyncio.gather(*[a.status(e) if o["engines"][e]["enabled"] else asyncio.sleep(0, None) for e in ids])
+        return [{**ENGINES[e]().info(), **{k: o["engines"][e][k] for k in ("enabled", "level", "model", "effort")},
+                 "default": e == o["default_engine"], "status": s} for e, s in zip(ids, st)]
+
+    @r.get("/api/asistente/engines/{eid}/status", dependencies=authed)
+    async def engine_status(eid: str):
+        known(eid)
+        return await a.status(eid)
+
+    async def cfg_run(cmd, timeout=15, input=None):
+        return await ctx.ssh.run(cmd, timeout=timeout, input=input)
+
+    @r.get("/api/asistente/engines/{eid}/models", dependencies=authed)
+    async def engine_models(eid: str, refresh: int = 0):
+        known(eid)
+        engine, o = a.engine(eid, need_enabled=False)
+
+        async def fetch():
+            return await engine.models(cfg_run, await a.paths(engine, o))
+
+        return await a.models.get(eid, fetch, refresh=bool(refresh))
+
+    @r.get("/api/asistente/engines/{eid}/login", dependencies=authed)
+    async def engine_login(eid: str):
+        known(eid)
+        engine, o = a.engine(eid, need_enabled=False)
+        try:
+            cmd = engine.login_cmd(await a.paths(engine, o))
+        except SSHError as e:
+            raise HTTPException(503, str(e))
+        return {"cmd": cmd, "steps": list(engine.login_steps), "terminal": f"#terminal/login/{eid}",
+                "key": bool(engine.key_env), "key_help": engine.key_help}
+
+    @r.get("/api/asistente/config", dependencies=authed)
+    async def get_config():
+        return a.config_view()
+
+    @r.put("/api/asistente/config", dependencies=authed)
+    async def put_config(request: Request):
+        b = await json_body(request)
+        values = {k: b[k] for k in ("default_engine", "engines", "report") if k in b}
+        if "engines" in values and isinstance(values["engines"], dict):  # solo lo que va en config.yml
+            values["engines"] = {eid: {k: v for k, v in (e or {}).items() if k in ENGINE_DEFAULT}
+                                 if isinstance(e, dict) else e for eid, e in values["engines"].items()}
+        try:
+            apply_changes(cfg.config_path, {"PANEL_DATA": cfg.data_dir}, module="asistente", values=values)
+        except ConfigError as e:
+            raise HTTPException(400, str(e))
+        keys = {f"{eid}_api_key": str(v).strip() for eid, v in (b["keys"] if isinstance(b.get("keys"), dict) else {}).items()
+                if eid in ENGINES and ENGINES[eid].key_env and str(v or "").strip()}
+        if keys:
+            save_secrets(cfg.data_dir, "asistente", keys)
+        a.reload()
+        ctx.info["asistente"]["report"] = a.opts()["report"]["at"] is not None
+        return a.config_view()
+
+    @r.get("/api/asistente/chats", dependencies=authed)
+    async def chats():
+        return [{**c, "running": c["id"] in a.chats.running} for c in a.store.list()]
+
+    @r.get("/api/asistente/chats/{cid}", dependencies=authed)
+    async def chat(cid: str):
+        rec = a.chats.history(cid)
+        if rec is None:
+            raise HTTPException(404, "no existe")
+        return rec
+
+    @r.patch("/api/asistente/chats/{cid}", dependencies=authed)
+    async def rename(cid: str, request: Request):
+        rec = a.chats.rename(cid, str((await json_body(request)).get("title") or ""))
+        if rec is None:
+            raise HTTPException(404, "no existe")
+        rec.pop("messages", None)
+        return rec
+
+    @r.delete("/api/asistente/chats/{cid}", dependencies=authed)
+    async def delete(cid: str):
+        rec = a.store.get(cid)
+        if rec is None:
+            raise HTTPException(404, "no existe")
+        if cid in a.chats.running:
+            raise HTTPException(409, "está trabajando: páralo primero")
+        warning = None
+        if rec.get("session") and rec["engine"] in ENGINES:
+            try:
+                engine, o = a.engine(rec["engine"], need_enabled=False)
+                await ctx.ssh.run(engine.delete_script(await a.paths(engine, o), rec["session"]))
+            except (SSHError, ValueError) as e:
+                warning = f"Borrada del panel, pero no del CLI: {e}"
+        a.store.delete(cid)
+        return {"deleted": True, "warning": warning}
+
+    @r.post("/api/asistente/upload", dependencies=authed)
+    async def upload(file: UploadFile):
+        name = safe_name(file.filename)
+        dest = Path(cfg.uploads_dir) / name
+        size = 0
+        with dest.open("wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    f.close()
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(413, "máximo 25 MB por archivo")
+                f.write(chunk)
+        return {"name": file.filename, "path": f"{cfg.host_dir}/uploads/{name}"}
+
+    @r.get("/api/report", dependencies=authed)
+    async def report_state():
+        return a.report.state()
+
+    @r.post("/api/report", dependencies=authed)
+    async def report_now():
+        try:
+            if not await a.report.run():
+                raise HTTPException(409, "el resumen anterior sigue en marcha; prueba en un rato")
+        except (ValueError, RuntimeError, SSHError) as e:
+            raise HTTPException(400, str(e))
+        return {"started": True}
+
+    @r.websocket("/ws/asistente")
+    async def ws_asistente(ws: WebSocket):
+        if not await auth.ws_authed(ws):
+            return
+        await ws.accept()
+        q = a.chats.subscribe()
+        ctx.visible[id(ws)] = True
+
+        async def push():
+            while True:
+                await ws.send_json(await q.get())
+
+        pusher = asyncio.create_task(push())
+        try:
+            while True:
+                msg = await ws.receive_json()
+                if not isinstance(msg, dict):
+                    continue
+                if "attach" in msg:
+                    # Por la misma cola y sin await de por medio: el orden con el directo queda garantizado
+                    q.put_nowait(a.chats.state())
+                    for ev in a.chats.snapshot(str(msg["attach"] or "")):
+                        q.put_nowait({**ev, "replay": True})
+                elif "send" in msg:
+                    try:
+                        new = msg.get("new") if isinstance(msg.get("new"), dict) else None
+                        await a.chats.start(str(msg["send"]), chat=None if new else msg.get("chat"), new=new,
+                                            nonce=msg.get("nonce"))
+                    except (RuntimeError, ValueError, SSHError) as e:
+                        q.put_nowait({"t": "error", "msg": str(e), "chat": msg.get("chat"), "nonce": msg.get("nonce")})
+                elif msg.get("stop"):
+                    await a.chats.stop(str(msg["stop"]))
+                elif "visible" in msg:
+                    ctx.visible[id(ws)] = bool(msg["visible"])
+        except (WebSocketDisconnect, RuntimeError, ValueError):
+            pass
+        finally:
+            a.chats.unsubscribe(q)
+            ctx.visible.pop(id(ws), None)
+            pusher.cancel()
+
+    return r
