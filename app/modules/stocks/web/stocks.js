@@ -11,11 +11,13 @@ let discover = null;  // lo último que encontró «Descubrir» (se reaprovecha 
 let discLimit = 10;
 let cryptoTop = null;  // lo último del «Top cripto»
 let cryLimit = 10;
-let filter = "all";  // Todo / Acciones / Cripto (se recuerda)
+let etfTop = null;  // lo último del «Top ETFs»
+let etfLimit = 10;
+let filter = "all";  // Todo / Acciones / ETFs / Cripto (se recuerda)
 
 try { range = localStorage.getItem("stocks-range") || range; } catch { /* sin almacenamiento */ }
 try { filter = localStorage.getItem("stocks-filter") || filter; } catch { /* sin almacenamiento */ }
-if (!["all", "stock", "crypto"].includes(filter)) filter = "all";
+if (!["all", "stock", "etf", "crypto"].includes(filter)) filter = "all";
 
 const money = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { style: "currency", currency: "EUR" }));
 // Un precio: con céntimos desde 1 €; por debajo, con 4 cifras significativas (0,7315 €, 0,00000306 €)
@@ -26,7 +28,10 @@ const price = (v) => (v == null || Math.abs(v) >= 1 || v === 0 ? money(v)
 const PAIR = /^[A-Z0-9]+-(EUR|USD|USDT|GBP|BTC|ETH)$/;
 const isCrypto = (x) => (x.asset || x.market?.asset || (PAIR.test(x.ticker || "") ? "crypto" : "stock")) === "crypto";
 const sym = (x) => (isCrypto(x) ? (x.market?.symbol || x.ticker.split("-")[0].replace(/([A-Z])\d+$/, "$1")) : x.ticker);
-const shows = (x) => filter === "all" || (filter === "crypto") === isCrypto(x);
+// Un ETF: lo apuntado al guardarlo o lo que dice Yahoo (lo guardado antes, como el ETF «BTC», no lleva «asset»)
+const isEtf = (x) => !isCrypto(x) && ((x.asset || x.market?.asset) === "etf" || x.market?.instrument === "ETF");
+const kindOf = (x) => (isCrypto(x) ? "crypto" : isEtf(x) ? "etf" : "stock");
+const shows = (x) => filter === "all" || kindOf(x) === filter;
 
 // El logotipo de cada moneda va con el panel (coins/, ver LICENSE.txt); la que no esté sale con su inicial
 const ICONS = new Set(("BTC ETH XRP BNB SOL TRX DOGE HYPE ADA XMR LINK XLM BCH LTC AVAX UNI SUI HBAR SHIB AAVE DOT ICP ETC " +
@@ -37,9 +42,20 @@ function coin(s) {
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return el("span", { class: "stk-coin", style: `--coin-h:${h}`, "aria-hidden": "true" }, s.slice(0, 1));
 }
+// El icono de los ETF (una cesta de valores en un cuadrado redondeado): propio, va con el panel
+const etfIcon = () => el("img", { class: "stk-coin stk-etf-icon", src: "/modules/stocks/etf.svg", alt: "" });
 const KIND = { ETF: "ETF", MUTUALFUND: "Fondo", INDEX: "Índice" };
-// Solo se etiqueta lo que no es una acción ni una cripto (ETF, fondo…): esas ya se distinguen por la tarjeta
-const tag = (x) => (!isCrypto(x) && KIND[x.market?.instrument] ? el("span", { class: "stk-tag" }, KIND[x.market.instrument]) : null);
+// Solo se etiqueta lo raro (fondo, índice): acciones, ETF y cripto ya se distinguen por la tarjeta
+const tag = (x) => (!isCrypto(x) && !isEtf(x) && KIND[x.market?.instrument] ? el("span", { class: "stk-tag" }, KIND[x.market.instrument]) : null);
+// La línea de las tarjetas de ETF: sus principales empresas y su peso
+const topLine = (an) => (an?.holdings?.length
+  ? el("p", { class: "stk-etf-top small muted" }, an.holdings.slice(0, 4).map((h) => `${shortName(h.name)} ${h.weight.toLocaleString("es-ES", { maximumFractionDigits: 1 })} %`).join(" · "),
+    ` — ${an.n} primeras: ${Math.round(an.covered)} % del fondo`)
+  : el("p", { class: "stk-etf-top small muted" }, an ? "Yahoo no da su composición: solo técnico."
+    : "Sus principales empresas aún se están mirando: salen en un momento."));
+// «Taiwan Semiconductor Manufacturing Co Ltd» → «Taiwan Semiconductor»: para que quepan cuatro en una línea
+const shortName = (n) => n.replace(/\b(Inc|Corp|Corporation|Co|Ltd|PLC|AG|SE|SA|NV|N\.V\.|Holdings?|Group|Class [A-Z]|Ordinary Shares.*|Registered Shares.*|ADR|\.com)\b\.?/gi, "")
+  .replace(/[,.]/g, " ").replace(/\s+/g, " ").trim().split(" ").slice(0, 2).join(" ");
 // Cantidades: hasta 8 decimales (satoshis), sin ceros de relleno
 const qty = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { maximumFractionDigits: 8 }));
 // Capitalización: siempre en millones o en miles de millones, para poder comparar de un vistazo
@@ -136,17 +152,20 @@ function card(item, { rank, extra, actions, zone } = {}) {
   const change = el("span", { class: `stk-chg ${(m.change_pct || 0) >= 0 ? "up" : "down"}` }, m.change_pct != null ? pct(m.change_pct) : "");
   const slot = el("div", { class: "stk-chart", "data-ticker": item.ticker });
   slot._opts = { zone, price: priceEl, change, buy: item.bought_at };
-  const cry = isCrypto(item);
-  return el("article", { class: `stk-card${cry ? " is-crypto" : ""}` },
+  const kind = kindOf(item);
+  // Un ETF europeo: «VWCE» y la bolsa en pequeño (.DE), que es lo que lo diferencia de otro con el mismo nombre
+  const [base, mkt] = kind === "etf" && item.ticker.includes(".") ? item.ticker.split(/(?=\.)/) : [sym(item), ""];
+  return el("article", { class: `stk-card${kind === "stock" ? "" : ` is-${kind}`}` },
     el("div", { class: "stk-head" },
-      cry ? coin(sym(item)) : null,
+      kind === "crypto" ? coin(sym(item)) : kind === "etf" ? etfIcon() : null,
       el("div", { class: "stk-name" },
-        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, sym(item), rank ? null : [" ", tag(item) || ""]),
+        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, base, mkt ? el("span", { class: "muted stk-mkt" }, mkt) : null,
+          rank ? null : [" ", tag(item) || ""]),
         el("span", { class: "muted small ellipsis" }, item.name || m.name || "")),
       el("span", { class: `badge ${conf(rec.confidence)}` }, rec.verdict || "—",
         rec.confidence && rec.confidence !== "N/A" ? ` · ${rec.confidence}` : "")),
     el("div", { class: "stk-price-row" }, priceEl, change),
-    twin(item), slot, extra, reasons(rec), actions);
+    kind === "etf" ? topLine(item.etf) : null, twin(item), slot, extra, reasons(rec), actions);
 }
 
 // «BTC» de bolsa es un ETF, no Bitcoin. Lo guardado así no se cambia solo: se avisa y se ofrece seguir la cripto
@@ -228,6 +247,11 @@ function cryptoCard(c) {
     c.market_cap_eur ? el("span", {}, "Capitalización ", el("b", {}, bigMoney(c.market_cap_eur))) : null,
     el("span", {}, "RSI ", el("b", {}, m.coarse ? "—" : m.rsi14 ?? "—")),
     m.change_5d_pct != null ? el("span", { class: m.change_5d_pct >= 0 ? "up" : "down" }, "7 días ", el("b", {}, pct(m.change_5d_pct, 1))) : null);
+  return card(c, { rank: c.rank, extra, actions: el("div", { class: "btn-row" }, followBtn(c)) });
+}
+
+// «+ Seguir» de los tops (cripto y ETFs), que enseñan también lo que ya tienes o sigues
+function followBtn(c) {
   const add = el("button", { class: "btn btn-sm", disabled: !!c.status, onclick: async () => {
     add.disabled = true;
     add.textContent = "Añadiendo…";
@@ -242,7 +266,17 @@ function cryptoCard(c) {
       toast(e.message, true);
     }
   } }, { held: "✓ En cartera", watched: "✓ En seguimiento" }[c.status] || "+ Seguir");
-  return card(c, { rank: c.rank, extra, actions: el("div", { class: "btn-row" }, add) });
+  return add;
+}
+
+function etfCard(e) {
+  const m = e.market || {}, an = e.etf;
+  const byHoldings = an?.basis === "holdings" && an.n_data;
+  const extra = el("div", { class: "stk-kv small" },
+    byHoldings ? el("span", { class: an.fav_share >= 50 ? "up" : an.unfav_share >= 50 ? "down" : "" },
+      "A favor ", el("b", {}, `${an.fav} de ${an.n_data}`), ` (${an.fav_share} % del peso)`) : el("span", {}, el("b", {}, "Solo técnico")),
+    el("span", {}, "RSI ", el("b", {}, m.rsi14 ?? "—")));
+  return card(e, { rank: e.rank, extra, actions: el("div", { class: "btn-row" }, followBtn(e)) });
 }
 
 /* ---------- Pintar ---------- */
@@ -266,9 +300,10 @@ function render() {
   const anyCrypto = d.crypto_positions || d.watchlist.some(isCrypto);
   const stockCount = `${d.stock_positions ?? d.holdings.length}/${d.max_positions}`;
   const cryCount = `cripto ${d.crypto_positions ?? 0}/${d.max_crypto ?? 0}`;
-  $("stk-pos-count").textContent = filter === "stock" ? stockCount : filter === "crypto" ? cryCount
-    : stockCount + (anyCrypto ? ` · ${cryCount}` : "");
-  const what = { all: "", stock: " de acciones", crypto: " de cripto" }[filter];
+  // Los ETF cuentan en el mismo máximo que las acciones (se compran igual, en el bróker)
+  $("stk-pos-count").textContent = filter === "stock" || filter === "etf" ? `${stockCount} (acciones y ETF)`
+    : filter === "crypto" ? cryCount : stockCount + (anyCrypto ? ` · ${cryCount}` : "");
+  const what = { all: "", stock: " de acciones", etf: " de ETF", crypto: " de cripto" }[filter];
   const holdings = d.holdings.filter(shows), watch = d.watchlist.filter(shows), sold = d.sold.filter(shows);
   $("stk-holdings").replaceChildren(...(holdings.length ? holdings.map(holdingCard)
     : [el("p", { class: "muted small" }, `Sin posiciones${what}.`)]));
@@ -281,19 +316,53 @@ function render() {
   }));
   if (!sold.length) $("stk-sold").append(el("li", { class: "muted small" }, "Nada todavía."));
   renderDiscover();
+  renderEtfs();
   renderCrypto();
 }
 
-// El filtro Todo / Acciones / Cripto: qué tarjetas y qué secciones se ven. Lo oculto ni se pide al servidor
+function renderEtfs() {
+  if (!etfTop || (filter !== "all" && filter !== "etf")) return;
+  if (data) {  // lo que acabas de seguir o comprar, sin volver a preguntar
+    const held = new Set(data.holdings.map((h) => h.ticker)), watched = new Set(data.watchlist.map((w) => w.ticker));
+    for (const e of etfTop.etfs) e.status = held.has(e.ticker) ? "held" : watched.has(e.ticker) ? "watched" : null;
+  }
+  $("stk-etfs").replaceChildren(...(etfTop.etfs.length ? etfTop.etfs.map(etfCard)
+    : [el("p", { class: "muted small" }, "Sin datos de ETFs ahora mismo.")]));
+  const more = $("stk-etf-more");
+  more.hidden = etfTop.pool <= 10;
+  more.textContent = etfLimit > 10 ? "Top 10" : `Todos (${etfTop.pool})`;
+  charts(etfTop.etfs.map((e) => e.ticker));
+}
+
+async function scanEtfs(limit) {
+  etfLimit = limit;
+  const btn = $("stk-etf-btn");
+  btn.disabled = true;
+  $("stk-etfs").replaceChildren(el("p", { class: "muted small" }, "Mirando los ETFs y sus principales empresas… (la primera vez, unos segundos)"));
+  try {
+    etfTop = await api(`/api/stocks/etfs?limit=${limit}`);
+    renderEtfs();
+    // Con esto ya están analizados los de la lista: los de tu cartera que salieron sin análisis, ahora con él
+    if (data && [...data.holdings, ...data.watchlist].some((x) => isEtf(x) && !x.etf)) load();
+  } catch (e) {
+    $("stk-etfs").replaceChildren(el("p", { class: "form-error" }, e.message));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Refrescar";
+  }
+}
+
+// El filtro Todo / Acciones / ETFs / Cripto: qué tarjetas y qué secciones se ven. Lo oculto ni se pide al servidor
 function applyFilter() {
   for (const b of document.querySelectorAll("#stk-filter .seg-btn")) b.classList.toggle("active", b.dataset.filter === filter);
-  $("stk-sec-disc").hidden = filter === "crypto";
-  $("stk-sec-cry").hidden = filter === "stock";
+  $("stk-sec-disc").hidden = filter !== "all" && filter !== "stock";
+  $("stk-sec-etf").hidden = filter !== "all" && filter !== "etf";
+  $("stk-sec-cry").hidden = filter !== "all" && filter !== "crypto";
   $("view-stocks").dataset.filter = filter;
 }
 
 function renderCrypto() {
-  if (!cryptoTop || filter === "stock") return;
+  if (!cryptoTop || (filter !== "all" && filter !== "crypto")) return;
   if (data) {  // lo que acabas de seguir, comprar o vender, sin volver a preguntar a Yahoo
     const held = new Set(data.holdings.map((h) => h.ticker)), watched = new Set(data.watchlist.map((w) => w.ticker));
     for (const c of cryptoTop.coins) c.status = held.has(c.ticker) ? "held" : watched.has(c.ticker) ? "watched" : null;
@@ -308,7 +377,7 @@ function renderCrypto() {
 
 function renderDiscover() {
   const box = $("stk-discover");
-  if (!discover || filter === "crypto") return;
+  if (!discover || (filter !== "all" && filter !== "stock")) return;
   box.replaceChildren(...(discover.picks.length ? discover.picks.map(discoverCard)
     : [el("p", { class: "muted small" }, `Nada en zona de compra ni de entrada ahora mismo (${discover.scanned} revisadas).`)]));
   const more = $("stk-disc-more");
@@ -442,7 +511,7 @@ function options(res, q) {
     const status = { held: "En cartera", watched: "Ya la sigues" }[o.status];
     return el("button", { type: "button", class: `stk-option${o.asset === "crypto" ? " is-crypto" : ""}`, disabled: !!status,
       onclick: () => follow(o.ticker) },
-      o.asset === "crypto" ? coin(o.symbol) : null,
+      o.asset === "crypto" ? coin(o.symbol) : o.asset === "etf" ? etfIcon() : null,
       el("span", { class: "stk-option-main" },
         el("b", {}, o.symbol, " ", el("span", { class: `stk-tag${o.asset === "crypto" ? " stk-tag-crypto" : ""}` }, o.kind)),
         el("span", { class: "muted small ellipsis" }, o.name + (o.exchange ? ` · ${o.exchange}` : "") + (o.ticker !== o.symbol ? ` · ${o.ticker}` : ""))),
@@ -466,6 +535,8 @@ export function init() {
   $("stk-disc-btn").onclick = () => scan(discLimit);
   $("stk-disc-more").onclick = () => scan(discLimit >= 20 ? 10 : 20);
   $("stk-cry-btn").onclick = () => scanCrypto(cryLimit);
+  $("stk-etf-btn").onclick = () => scanEtfs(etfLimit);
+  $("stk-etf-more").onclick = () => scanEtfs(etfLimit > 10 ? 10 : 99);
   $("stk-cry-more").onclick = () => scanCrypto(cryLimit >= 20 ? 10 : 20);
   for (const b of document.querySelectorAll("#stk-filter .seg-btn")) {
     b.onclick = () => {
@@ -512,8 +583,10 @@ export function init() {
 
 // «Descubrir» y el top cripto se piden la primera vez que se ven (con el filtro, solo el que toca)
 function scanVisible() {
-  if (!discover && filter !== "crypto") scan(discLimit);
-  if (!cryptoTop && filter !== "stock") scanCrypto(cryLimit);
+  const on = (k) => filter === "all" || filter === k;
+  if (!discover && on("stock")) scan(discLimit);
+  if (!etfTop && on("etf")) scanEtfs(etfLimit);
+  if (!cryptoTop && on("crypto")) scanCrypto(cryLimit);
 }
 
 export function show() {

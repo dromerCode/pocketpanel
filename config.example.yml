@@ -91,7 +91,7 @@ modules:
   stocks:                      # cartera de bolsa y cripto: recomendaciones por reglas, seguimiento y avisos por Telegram
     enabled: false             # al activarlo descarga curl_cffi (~38 MB, en data/deps); al apagarlo se borra
     broker: Trade Republic
-    max_positions: 3           # en acciones
+    max_positions: 3           # en acciones y ETFs
     max_crypto: 2              # en cripto, aparte (0: no deja apuntar compras de cripto)
     commission: "1"            # € por operación: se descuenta del efectivo
     alerts: true               # avisar cuando cambie una recomendación

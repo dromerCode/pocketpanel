@@ -83,6 +83,17 @@ class Stocks:
     async def market(self, t: str) -> dict:
         return await E.market_data(self.y, t)
 
+    async def etf(self, t: str, wait: float | None = 8.0) -> dict | None:
+        """Lo que dicen las empresas de un ETF (caché de 6 h). La primera vez son decenas de peticiones: si tarda más de
+        `wait` s, la cartera se pinta sin ello y el cálculo sigue solo; a la siguiente recarga ya está."""
+        try:
+            return await asyncio.wait_for(E.etf_analysis(self.y, t), wait)
+        except asyncio.TimeoutError:
+            return None
+        except Exception as e:  # noqa: BLE001 — sin composición, el ETF se valora solo por su técnica
+            log.warning("composición de %s: %s", t, e)
+            return None
+
     # ---------- Cartera ----------
 
     async def portfolio(self) -> dict:
@@ -92,12 +103,16 @@ class Stocks:
         watch = [w for w in ws["watchlist"] if w["ticker"] not in held]
         markets = await asyncio.gather(*(self.market(t) for t in held + [w["ticker"] for w in watch]))
         mk = dict(zip(held + [w["ticker"] for w in watch], markets))
+        etfs = [t for t, m in mk.items() if m.get("asset") == "etf"]
+        an = dict(zip(etfs, await asyncio.gather(*(self.etf(t) for t in etfs))))
 
         holdings, value = [], 0.0
         for h in hs["holdings"]:
             m = mk[h["ticker"]]
             rec = E.recommend_holding(h, self.store.tracking(h["ticker"]), m)
-            row = {**h, "market": m, "recommendation": rec}
+            if h["ticker"] in an:
+                rec = E.with_holdings(rec, an[h["ticker"]])
+            row = {**h, "market": m, "recommendation": rec, "etf": an.get(h["ticker"])}
             if "error" not in m:
                 # En euros, con el cambio de hoy: lo que de verdad ganas o pierdes (antes solo se miraba en USD)
                 row["value_eur"] = round(h["approx_shares"] * m["price"] / m["rate"], 2)
@@ -110,8 +125,10 @@ class Stocks:
         watchlist = []
         for w in watch:
             m = mk[w["ticker"]]
-            watchlist.append({**w, "market": m,
-                              "recommendation": E.recommend_watchlist(w, m, free[E.is_crypto(w, m)])})
+            rec = E.recommend_watchlist(w, m, free[E.is_crypto(w, m)])
+            if w["ticker"] in an:
+                rec = E.with_holdings(rec, an[w["ticker"]])
+            watchlist.append({**w, "market": m, "recommendation": rec, "etf": an.get(w["ticker"])})
         sold = [{**s, "realized_pl_eur": round(self._proceeds(s) - s.get("invested_eur", 0), 2)} for s in hs["sold"]]
         realized = sum(s["realized_pl_eur"] for s in sold)
         open_ = any(m.get("market_state") == "open" for m in markets)
@@ -153,8 +170,8 @@ class Stocks:
             crypto = m.get("asset") == "crypto"
             entry = {"ticker": t, "name": m["name"], "current_price": m["price"], "notes": (notes or "").strip()[:500],
                      "added": now_iso()}
-            if crypto:
-                entry["asset"] = "crypto"  # las acciones no lo llevan: así siguen como los JSON de antes
+            if m.get("asset") in ("crypto", "etf"):
+                entry["asset"] = m["asset"]  # las acciones no lo llevan: así siguen como los JSON de antes
             if low not in (None, "") and high not in (None, ""):
                 # La zona se escribe en euros y se guarda en la moneda del valor (como todo lo demás)
                 lo, hi = _num(low, "la zona") * m["rate"], _num(high, "la zona") * m["rate"]
@@ -214,8 +231,8 @@ class Stocks:
                  "approx_entry_price_eur": E.rp(entry_eur, crypto), "approx_entry_price_usd": E.rp(entry_native, crypto),
                  "currency": m["currency"], "usd_eur_rate": round(m["rate"], 4), "type": "buy", "bought_at": at,
                  "thesis": w.get("notes") or f"Comprado desde seguimiento ({w.get('zone_source') or 'sin zona'})."}
-            if crypto:
-                h["asset"] = "crypto"
+            if m.get("asset") in ("crypto", "etf"):
+                h["asset"] = m["asset"]
             hs["holdings"].append(h)
             hs["total_invested_eur"] = round(sum(x["invested_eur"] for x in hs["holdings"]), 2)
             hs["cash_eur"] = round(hs.get("cash_eur", 0) - amount - self.commission(), 2)  # la comisión también sale
@@ -302,24 +319,26 @@ class Stocks:
 
     async def search(self, q: str) -> dict:
         """Lo que puede querer decir lo escrito en «Seguir»: BTC es Bitcoin pero también un ETF de bolsa, así que salen
-        las dos, la cripto primero y cada una con su etiqueta. «bitcoin» encuentra la moneda por su nombre."""
+        las dos, la cripto primero y cada una con su etiqueta. «bitcoin» encuentra la moneda por su nombre; «VWCE», «world»
+        o «s&p» los ETFs de la lista."""
         q = (q or "").strip()[:40]
         if not q:
             return {"options": [], "ambiguous": False}
         up = q.upper()
         opts: list[dict] = []
+        etfs = E.etf_matches(q)
         if E.looks_crypto(up):  # ya viene el par (BTC-EUR): no hay duda
             cry = [up]
         else:
             cry = E.crypto_matches(q)[:4]
-            if not cry and E.TICKER_RE.match(up) and len(up) <= 10:
+            if not cry and not etfs and E.TICKER_RE.match(up) and len(up) <= 10:
                 # Una moneda fuera del top: se prueba el par en euros y, si no, en dólares
                 for pair in (f"{up}-EUR", f"{up}-USD"):
                     meta = await self._probe(pair)
                     if meta and meta.get("instrumentType") == "CRYPTOCURRENCY":
                         cry = [pair]
                         break
-        stock = up if E.TICKER_RE.match(up) and not E.looks_crypto(up) else None
+        stock = up if E.TICKER_RE.match(up) and not E.looks_crypto(up) and up not in etfs else None
         # Las del top ya se conocen: solo se pregunta por las demás y por el ticker de bolsa (en caché 5 min)
         metas = await asyncio.gather(*(self._probe(t) if t not in E.CRYPTO_POOL else asyncio.sleep(0) for t in cry),
                                      self._probe(stock) if stock else asyncio.sleep(0))
@@ -328,10 +347,21 @@ class Stocks:
                 name = E.CRYPTO_POOL.get(t) or re.sub(r"\s+(EUR|USD)$", "", meta.get("shortName") or t)
                 opts.append({"ticker": t, "symbol": E.symbol(t), "name": name, "asset": "crypto", "kind": "Cripto",
                              "exchange": ""})
+        if not etfs and stock and not metas[-1] and "." not in up and len(up) <= 6:
+            # No existe tal cual: quizá un ETF europeo escrito sin la bolsa (VUSA → VUSA.AS). Se prueba Xetra y Ámsterdam
+            for t, meta in zip((f"{up}.DE", f"{up}.AS"), await asyncio.gather(self._probe(f"{up}.DE"), self._probe(f"{up}.AS"))):
+                if meta and meta.get("instrumentType") == "ETF":
+                    etfs = [t]
+                    break
+        for t in etfs[:6]:
+            name = E.ETF_POOL[t][0] if t in E.ETF_POOL else ((await self._probe(t)) or {}).get("longName") or t
+            opts.append({"ticker": t, "symbol": t.split(".")[0], "name": name, "asset": "etf", "kind": "ETF",
+                         "exchange": {"DE": "Xetra", "AS": "Ámsterdam", "PA": "París", "MI": "Milán", "L": "Londres"}.get(
+                             t.split(".")[-1], "") if "." in t else ""})
         meta = metas[-1]
         if stock and meta and meta.get("instrumentType") != "CRYPTOCURRENCY":
             kind = {"ETF": "ETF", "MUTUALFUND": "Fondo", "INDEX": "Índice"}.get(meta.get("instrumentType"), "Acción")
-            opts.append({"ticker": stock, "symbol": stock, "asset": "stock", "kind": kind,
+            opts.append({"ticker": stock, "symbol": stock, "asset": "etf" if kind == "ETF" else "stock", "kind": kind,
                          "name": meta.get("longName") or meta.get("shortName") or stock,
                          "exchange": meta.get("fullExchangeName") or meta.get("exchangeName") or ""})
         held = {h["ticker"] for h in self.store.holdings()["holdings"]}
@@ -340,6 +370,28 @@ class Stocks:
             o["status"] = "held" if o["ticker"] in held else "watched" if o["ticker"] in watched else None
         symbols = [o["symbol"] for o in opts]
         return {"options": opts, "ambiguous": len(opts) > 1 and len(set(symbols)) < len(symbols)}
+
+    # ---------- Top ETFs ----------
+
+    async def etf_top(self, limit: int = 10) -> dict:
+        """Los ETFs de la lista, de mejor a peor momento de entrada según su técnica y la de sus principales empresas.
+        Salen también los que ya tienes o sigues. La primera vez tarda (las empresas de 16 fondos); luego, caché de 6 h."""
+        limit = max(1, min(len(E.ETF_POOL), limit))
+        pool = list(E.ETF_POOL)
+        markets, analyses = await asyncio.gather(asyncio.gather(*(self.market(t) for t in pool)),
+                                                 asyncio.gather(*(self.etf(t, None) for t in pool)))
+        held = {h["ticker"] for h in self.store.holdings()["holdings"]}
+        watched = {w["ticker"] for w in self.store.watchlist()["watchlist"]}
+        rows = []
+        for t, m, an in zip(pool, markets, analyses):
+            rec = E.etf_verdict(m, an)
+            rows.append({"ticker": t, "name": E.ETF_POOL[t][0], "market": m, "recommendation": rec, "etf": an,
+                         "score": E.etf_score(rec, an),
+                         "status": "held" if t in held else "watched" if t in watched else None})
+        rows.sort(key=lambda r: r["score"], reverse=True)
+        for i, r in enumerate(rows, 1):
+            r["rank"] = i
+        return {"etfs": rows[:limit], "pool": len(pool)}
 
     # ---------- Top cripto ----------
 
@@ -474,13 +526,17 @@ class Stocks:
         free = self._free(hs["holdings"])
         for h in hs["holdings"]:
             m = await self.market(h["ticker"])
-            yield f"holding:{h['ticker']}", h["ticker"], E.recommend_holding(h, self.store.tracking(h["ticker"]), m), \
-                m, None, h.get("approx_entry_price_usd")
+            rec = E.recommend_holding(h, self.store.tracking(h["ticker"]), m)
+            if m.get("asset") == "etf":  # en segundo plano no se analizan sus empresas: solo lo que ya esté en caché
+                rec = E.with_holdings(rec, await E.etf_analysis(self.y, h["ticker"], cached_only=True))
+            yield f"holding:{h['ticker']}", h["ticker"], rec, m, None, h.get("approx_entry_price_usd")
         for w in ws["watchlist"]:
             if w["ticker"] not in held:
                 m = await self.market(w["ticker"])
-                yield f"watch:{w['ticker']}", w["ticker"], E.recommend_watchlist(w, m, free[E.is_crypto(w, m)]), m, \
-                    w.get("entry_zone"), None
+                rec = E.recommend_watchlist(w, m, free[E.is_crypto(w, m)])
+                if m.get("asset") == "etf":
+                    rec = E.with_holdings(rec, await E.etf_analysis(self.y, w["ticker"], cached_only=True))
+                yield f"watch:{w['ticker']}", w["ticker"], rec, m, w.get("entry_zone"), None
 
     async def check_changes(self) -> list[tuple[str, str]]:
         """Avisa solo cuando cambia el veredicto de algo desde la última vez. Devuelve los avisos para el push."""

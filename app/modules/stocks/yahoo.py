@@ -176,6 +176,10 @@ class Yahoo:
         """Unidades de `currency` por 1 €."""
         if not currency or currency == "EUR":
             return 1.0
+        # Londres cotiza en peniques (GBp), Johannesburgo en centavos (ZAc), Tel Aviv en agorot (ILA)
+        sub = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}.get(currency)
+        if sub:
+            return 100 * await self.eur_rate(sub)
         d = await self.chart(f"EUR{currency}=X", "5d", "1d")
         rate = d["meta"].get("regularMarketPrice") or (d["c"][-1] if d["c"] else None)
         if not rate:

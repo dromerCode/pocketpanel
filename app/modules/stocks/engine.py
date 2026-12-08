@@ -43,6 +43,27 @@ CRYPTO_POOL = {
     "HBAR-EUR": "Hedera", "SHIB-EUR": "Shiba Inu", "AAVE-EUR": "Aave", "DOT-EUR": "Polkadot",
     "ICP-EUR": "Internet Computer", "ETC-EUR": "Ethereum Classic", "ATOM-EUR": "Cosmos",
 }
+# ETFs UCITS (los que se pueden comprar desde España, p. ej. en Trade Republic), en euros, en Xetra/Ámsterdam/París.
+# Nombre corto y palabras con las que encontrarlos en «Seguir» (world, s&p, nasdaq, emergentes…). Comprobados en Yahoo.
+ETF_POOL = {
+    "VWCE.DE": ("Vanguard FTSE All-World", "all world mundo global acc"),
+    "IWDA.AS": ("iShares Core MSCI World", "msci world mundo eunl"),
+    "IUSQ.DE": ("iShares MSCI ACWI", "acwi all country world mundo"),
+    "SXR8.DE": ("iShares Core S&P 500", "s&p 500 sp500 sp 500 sandp estados unidos eeuu usa cspx"),
+    "SXRV.DE": ("iShares Nasdaq 100", "nasdaq 100 nasdaq100 cndx tecnologia"),
+    "IS3N.DE": ("iShares Core MSCI EM IMI", "emergentes emerging markets em"),
+    "MEUD.PA": ("Amundi Core Stoxx Europe 600", "europa europe stoxx 600"),
+    "SXRT.DE": ("iShares Core EURO STOXX 50", "euro stoxx 50 eurozona europa"),
+    "IUSN.DE": ("iShares MSCI World Small Cap", "small cap pequeñas world mundo"),
+    "VHYL.AS": ("Vanguard FTSE All-World High Dividend", "dividendos dividend high yield world mundo"),
+    "QDVE.DE": ("iShares S&P 500 Information Technology", "tecnologia technology it sector s&p 500"),
+    "VVSM.DE": ("VanEck Semiconductor", "semiconductores semiconductor chips smh"),
+    "QDVG.DE": ("iShares S&P 500 Health Care", "salud sanidad healthcare health care sector s&p 500"),
+    "IQQH.DE": ("iShares Global Clean Energy Transition", "energia limpia renovables clean energy"),
+    "DFEN.DE": ("VanEck Defense", "defensa defense armamento"),
+    "QDV5.DE": ("iShares MSCI India", "india"),
+}
+
 # Siguen al dólar o al euro: medias, RSI o stops no significan nada en ellas
 STABLECOINS = {"USDT", "USDC", "DAI", "FDUSD", "USDE", "USDS", "PYUSD", "TUSD", "BUSD", "USDP", "GUSD", "FRAX",
                "LUSD", "EURC", "EURT", "EURS", "EURI", "USD1", "RLUSD", "USDD", "USDG", "USDX", "USDB"}
@@ -93,6 +114,23 @@ def crypto_matches(q: str) -> list[str]:
                and (_norm(CRYPTO_POOL[t]).startswith(name) or (len(name) >= 4 and name in _norm(CRYPTO_POOL[t])))]
     by_name.sort(key=lambda t: not _norm(CRYPTO_POOL[t]).startswith(name))
     return by_name
+
+
+def etf_matches(q: str) -> list[str]:
+    """ETFs de la lista que encajan: el ticker sin la bolsa (VWCE → VWCE.DE, EUNL → IWDA.AS por su alias) o palabras
+    del nombre (world, s&p, nasdaq, emergentes…). Todas las palabras escritas tienen que aparecer."""
+    up, words = q.strip().upper(), _norm(q).split()
+    if not words:
+        return []
+    by_sym = [t for t in ETF_POOL if t.split(".")[0] == up or t == up]
+    if by_sym:
+        return by_sym
+    out = []
+    for t, (name, aliases) in ETF_POOL.items():
+        hay = _norm(f"{t.split('.')[0]} {name} {aliases}").split()
+        if all(any(h.startswith(w) for h in hay) for w in words) and (len(q.strip()) >= 3 or _norm(q) in hay):
+            out.append(t)
+    return out
 
 
 def is_stable(ticker: str) -> bool:
@@ -159,6 +197,155 @@ async def valuation(y: Yahoo, ticker: str) -> dict | None:
             "analysts": raw(fd, "numberOfAnalystOpinions")}
 
 
+# ---------- ETFs: lo que llevan dentro ----------
+
+FAVORABLE = {"ZONA DE COMPRA", "POSIBLE ENTRADA", "MOMENTUM ALCISTA"}
+UNFAVORABLE = {"MOMENTUM BAJISTA", "SOBRECALENTADO"}
+ETF_TTL = 6 * 3600       # el análisis de las empresas de un ETF: con mirarlo cada 6 h sobra
+HOLDINGS_TTL = 24 * 3600  # la composición la publican con retraso y cambia poco
+LOW_COVER = 0.10          # si lo analizado no llega al 10 % del fondo, solo cuenta la técnica del propio ETF
+
+
+async def etf_holdings(y: Yahoo, ticker: str) -> dict | None:
+    """Las principales posiciones y su peso según Yahoo (quoteSummary topHoldings, también para UCITS: suelen ser las
+    10 primeras). Lo que Yahoo no da no se inventa: None."""
+    try:
+        s = await y.summary(ticker, "topHoldings", HOLDINGS_TTL)
+    except (YahooError, Exception):  # noqa: BLE001
+        return None
+    hs = []
+    for h in (s.get("topHoldings") or {}).get("holdings") or []:
+        w = ind.finite(raw(h, "holdingPercent"))
+        if w and w > 0:
+            hs.append({"symbol": (h.get("symbol") or "").strip().upper(), "name": h.get("holdingName") or h.get("symbol") or "?",
+                       "weight": w})
+    if not hs:
+        return None
+    return {"holdings": hs, "covered": sum(h["weight"] for h in hs)}
+
+
+async def etf_analysis(y: Yahoo, ticker: str, cached_only: bool = False) -> dict | None:
+    """Mira cada una de las principales empresas del ETF con las mismas reglas que «Descubrir» (técnica y, si está en su
+    zona, valoración y analistas) y lo pondera por su peso. Caché de 6 h. `cached_only`: solo lo que ya esté calculado
+    (los avisos en segundo plano no lanzan esto, que son decenas de peticiones)."""
+    key = f"etf:{ticker}"
+    if cached_only:
+        hit = y._cache.get(key)
+        return hit[1] if hit and time.time() - hit[0] < ETF_TTL else None
+
+    async def compute():
+        comp = await etf_holdings(y, ticker)
+        if not comp:
+            return {"basis": "technical", "holdings": [], "covered": 0.0,
+                    "note": "Yahoo no da la composición de este ETF: la recomendación es solo técnica."}
+        usable = [h for h in comp["holdings"] if h["symbol"] and TICKER_RE.match(h["symbol"])]
+        ms = dict(zip([h["symbol"] for h in usable],
+                      await asyncio.gather(*(market_data(y, h["symbol"], light=True) for h in usable))))
+        in_zone = [t for t, m in ms.items() if "error" not in m and (z := auto_zone(m)) and z[0] <= m["price"] <= z[1]]
+        vals = dict(zip(in_zone, await asyncio.gather(*(valuation(y, t) for t in in_zone))))
+        rows, fav_w, unfav_w, data_w, fav, unfav = [], 0.0, 0.0, 0.0, 0, 0
+        for h in comp["holdings"]:
+            m = ms.get(h["symbol"])
+            verdict = None
+            if m and "error" not in m:
+                verdict = discover_verdict(m, vals.get(h["symbol"]))["verdict"]
+                data_w += h["weight"]
+                if verdict in FAVORABLE:
+                    fav, fav_w = fav + 1, fav_w + h["weight"]
+                elif verdict in UNFAVORABLE:
+                    unfav, unfav_w = unfav + 1, unfav_w + h["weight"]
+            rows.append({**h, "weight": round(h["weight"] * 100, 2), "verdict": verdict,
+                         "signal": None if verdict is None else "fav" if verdict in FAVORABLE
+                         else "unfav" if verdict in UNFAVORABLE else "neutral"})
+        n_data = sum(1 for r in rows if r["verdict"])
+        out = {"holdings": rows, "covered": round(comp["covered"] * 100, 1), "analyzed": round(data_w * 100, 1),
+               "n": len(rows), "n_data": n_data, "fav": fav, "unfav": unfav,
+               "fav_share": round(fav_w / data_w * 100) if data_w else None,
+               "unfav_share": round(unfav_w / data_w * 100) if data_w else None}
+        if data_w < LOW_COVER:
+            out["basis"] = "technical"
+            out["note"] = (f"Sus {len(rows)} principales posiciones con datos solo suman el {data_w * 100:.0f} % del fondo: "
+                           "demasiado poco para opinar por las empresas. La recomendación es solo técnica.")
+        else:
+            out["basis"] = "holdings"
+            out["note"] = ("Las principales posiciones cubren poco del fondo: tómalo como una pista."
+                           if data_w < 0.25 else "")
+        return out
+    return await y.cached(key, ETF_TTL, compute)
+
+
+def holdings_line(an: dict | None) -> list[str]:
+    """En qué se basa, para el desplegable de la tarjeta (y el aviso de Telegram no lo lleva: sería larguísimo)."""
+    if not an:
+        return ["Composición aún sin analizar: de momento, solo la técnica del ETF."]
+    if not an.get("holdings"):
+        return [an["note"]]
+    tops = " · ".join(f"{h['name']} " + f"{h['weight']:.1f} %".replace(".", ",") for h in an["holdings"][:5])
+    lines = [f"Principales posiciones: {tops}{' …' if len(an['holdings']) > 5 else ''}",
+             f"Las {an['n']} primeras son el {an['covered']:.0f} % del fondo; con datos, el {an['analyzed']:.0f} %."]
+    if an.get("n_data"):
+        lines.append(f"Señal favorable en {an['fav']} de {an['n_data']} ({an['fav_share']} % de ese peso); "
+                     f"desfavorable en {an['unfav']} ({an['unfav_share']} %).")
+    if an.get("note"):
+        lines.append(an["note"])
+    return lines
+
+
+def etf_verdict(m: dict, an: dict | None) -> dict:
+    """La técnica del propio ETF (las reglas de «Descubrir», sin valoración: un ETF no tiene PER ni analistas) y, en
+    vez de los analistas, lo que dicen sus principales empresas ponderadas por peso. ZONA DE COMPRA solo si las dos
+    cosas acompañan; si las empresas no cubren lo bastante del fondo, se queda en lo técnico y lo dice."""
+    rec = discover_verdict(m, None)
+    if "error" in m:
+        return rec
+    why = holdings_line(an) + [d for d in rec.get("detail", [])]
+    by_holdings = bool(an and an.get("basis") == "holdings" and an.get("n_data"))
+    fav, unfav = (an or {}).get("fav_share") or 0, (an or {}).get("unfav_share") or 0
+    zone, price = auto_zone(m), m["price"]
+    in_zone = bool(zone and zone[0] <= price <= zone[1])
+    if by_holdings and (in_zone or rec.get("candidate")) and fav >= 50 and unfav < 30:
+        return {"verdict": "ZONA DE COMPRA", "candidate": True, "detail": why,
+                "reason": f"El ETF está en su zona técnica y sus principales empresas acompañan ({fav} % del peso analizado con señal favorable).",
+                "confidence": "ALTA" if oversold(m) and m.get("macd_bullish") else "MEDIA"}
+    if in_zone and not rec.get("candidate"):
+        rec = {"verdict": "POSIBLE ENTRADA", "candidate": True, "confidence": "MEDIA",
+               "reason": "Precio dentro de la zona técnica (entre la media de 200 y la de 50 sesiones)."}
+    extra = ""
+    if by_holdings:
+        extra = f" Sus empresas: {fav} % del peso con señal favorable, {unfav} % desfavorable."
+        if rec["verdict"] == "POSIBLE ENTRADA" and unfav >= 50:
+            rec = {**rec, "confidence": "BAJA"}
+    else:
+        extra = " Solo técnica: sin datos suficientes de sus empresas."
+    reason = rec["reason"].replace(" La valoración no lo confirma: más débil que una zona de compra.", "")
+    return {**rec, "reason": reason + extra, "detail": why}
+
+
+def with_holdings(rec: dict, an: dict | None) -> dict:
+    """Un ETF en seguimiento o en cartera: el veredicto de siempre (zona, stops), con lo que dicen sus empresas en el
+    desplegable. Si está en zona de compra pero la mayoría del peso analizado va en contra, baja la confianza."""
+    if rec.get("verdict") in ("SIN DATOS",):
+        return rec
+    rec = {**rec, "detail": holdings_line(an) + list(rec.get("detail") or [])}
+    if an and an.get("basis") == "holdings" and an.get("n_data") and rec["verdict"] == "ZONA DE COMPRA":
+        fav, unfav = an.get("fav_share") or 0, an.get("unfav_share") or 0
+        if unfav >= 50:
+            rec.update(confidence="BAJA", reason=rec["reason"] + f" Pero sus principales empresas van en contra ({unfav} % del peso).")
+        elif fav >= 50:
+            rec.update(reason=rec["reason"] + f" Sus principales empresas acompañan ({fav} % del peso).")
+    return rec
+
+
+def etf_score(rec: dict, an: dict | None) -> float:
+    """Para ordenar el «Top ETFs»: primero las mejores entradas, y a igualdad, las que tienen más empresas a favor."""
+    base = {"ZONA DE COMPRA": 300, "POSIBLE ENTRADA": 200, "MOMENTUM ALCISTA": 100, "SOBREVENTA": 50,
+            "NEUTRAL": 40, "SOBRECALENTADO": 20, "MOMENTUM BAJISTA": 0}.get(rec.get("verdict"), -100)
+    base += {"ALTA": 20, "MEDIA": 10}.get(rec.get("confidence"), 0)
+    if an and an.get("basis") == "holdings":
+        base += ((an.get("fav_share") or 0) - (an.get("unfav_share") or 0)) / 10
+    return round(base, 1)
+
+
 async def crypto_caps(y: Yahoo) -> dict[str, float]:
     """Capitalización en € de cada moneda del pool, para ordenar el «Top cripto» (caché de 1 h: el orden de las
     grandes cambia poco). Si Yahoo no la da, {} y se queda el orden fijo del pool."""
@@ -182,8 +369,16 @@ def _r(x, n=2):
     return round(x, n) if x is not None else None
 
 
-async def market_data(y: Yahoo, ticker: str) -> dict:
-    """Precio e indicadores de tendencia de un valor (caché de 5 min)."""
+async def market_data(y: Yahoo, ticker: str, light: bool = False) -> dict:
+    """Precio e indicadores de tendencia de un valor (caché de 5 min).
+
+    `light`: sin la fecha de resultados ni la segunda fuente (CNBC), para mirar de golpe las empresas de un ETF. Si ya
+    está la versión completa en caché, se usa esa."""
+    if light:
+        hit = y._cache.get(f"market:{ticker}")
+        if hit and time.time() - hit[0] < 300:
+            return hit[1]
+
     async def compute():
         try:
             d = await y.chart(ticker, "1y", "1d")
@@ -199,6 +394,7 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
         except YahooError as e:
             return {"error": str(e)}
         crypto = meta.get("instrumentType") == "CRYPTOCURRENCY"
+        etf = meta.get("instrumentType") == "ETF"
         price = ind.finite(meta.get("regularMarketPrice")) or closes[-1]
         prev = closes[-2] if len(closes) >= 2 else closes[-1]
         sma50, sma200 = ind.sma(closes, 50), ind.sma(closes, 200)
@@ -209,9 +405,10 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
         week, year = (7, 365) if crypto else (5, 252)
         ref5 = closes[-week - 1] if len(closes) > week else None
         # La cripto no presenta resultados ni sale en CNBC: ni se pregunta (dos peticiones menos por moneda)
+        # Un ETF tampoco presenta resultados
         cross, earn = await asyncio.gather(
-            cnbc_price(y, ticker) if currency == "USD" and "." not in ticker and not crypto else asyncio.sleep(0),
-            earnings(y, ticker) if not crypto else asyncio.sleep(0))
+            cnbc_price(y, ticker) if currency == "USD" and "." not in ticker and not crypto and not light else asyncio.sleep(0),
+            earnings(y, ticker) if not (crypto or etf or light) else asyncio.sleep(0))
         bb = ind.bollinger_pct(closes, price)
         # Yahoo guarda el histórico de las monedas diminutas (SHIB, PEPE…) redondeado a 0,000001: 0,000003 € un día y
         # 0,000004 € otro, sin nada en medio. Con eso las medias, el RSI o el ATR son ruido. Se nota en que muchos
@@ -222,12 +419,14 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
         name = meta.get("shortName") or meta.get("longName") or ticker
         if crypto:
             name = re.sub(rf"\s+{re.escape(currency)}$", "", name)  # «Bitcoin EUR» → «Bitcoin»
+        elif ticker in ETF_POOL:
+            name = ETF_POOL[ticker][0]  # «iShares Core S&P 500», no «iShares Core S&P 500 UCITS ETF USD (Acc)»
         p = (lambda x: rp(x, crypto))
         return {
             "ticker": ticker,
             "name": name,
             "exchange": meta.get("fullExchangeName") or meta.get("exchangeName") or "",
-            "asset": "crypto" if crypto else "stock",
+            "asset": "crypto" if crypto else "etf" if etf else "stock",
             "instrument": meta.get("instrumentType") or "",  # EQUITY, ETF, CRYPTOCURRENCY…: para la etiqueta
             "symbol": symbol(ticker) if crypto else ticker,
             # Un «BTC» de bolsa (ETF) que se puede confundir con la cripto: la interfaz lo avisa, no lo cambia sola
@@ -254,7 +453,7 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
             "atr_stop_pct": round(-min(max(atr_pct * 3, 8), 35), 1) if atr_pct else None,
             "fetched_at": time.time(),
         }
-    return await y.cached(f"market:{ticker}", 300, compute)
+    return await y.cached(f"market{'-lite' if light else ''}:{ticker}", 300, compute)
 
 
 # ---------- Reglas ----------

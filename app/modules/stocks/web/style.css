@@ -70,3 +70,10 @@
 img.stk-coin { background: none; box-shadow: none; }
 .stk-option .stk-coin { width: 28px; height: 28px; font-size: 13px; }
 .stk-option-main { display: grid; flex: 1; min-width: 0; }
+
+/* ETF: degradado azul suave y su icono (cesta de valores) en el hueco del logotipo; una línea con sus principales empresas */
+#view-stocks { --stk-etf: #4f8cff; }
+.stk-card.is-etf { background: linear-gradient(160deg, color-mix(in srgb, var(--stk-etf) 10%, var(--surface)), var(--surface) 60%); }
+img.stk-etf-icon { border-radius: 9px; }
+.stk-mkt { font-weight: 500; font-size: .8em; }
+.stk-etf-top { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

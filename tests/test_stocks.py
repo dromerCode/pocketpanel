@@ -30,10 +30,11 @@ class NoNet:
 class FakeYahoo(Yahoo):
     """Series inventadas: `prices[ticker]` es la lista de cierres diarios (la última es el precio de ahora).
     Los «XXX-EUR»/«XXX-USD» son cripto, como en Yahoo: instrumentType CRYPTOCURRENCY y la moneda del par."""
-    def __init__(self, prices, currency=None, rate=1.10, caps=None, step=DAY, kinds=None):
+    def __init__(self, prices, currency=None, rate=1.10, caps=None, step=DAY, kinds=None, holdings=None):
         super().__init__(session=NoNet())
         self.prices, self.currency, self.rate, self.caps, self.step = prices, currency or {}, rate, caps, step
         self.kinds = kinds or {}  # instrumentType de las que no son cripto (ETF…); sin él, como antes, ninguno
+        self.holdings = holdings or {}  # ETF → [(símbolo, nombre, peso 0-1)], lo que daría topHoldings
         self.summaries = []
 
     async def chart(self, ticker, range_, interval, ttl=0):
@@ -62,6 +63,11 @@ class FakeYahoo(Yahoo):
 
     async def summary(self, ticker, modules, ttl):
         self.summaries.append(ticker)
+        if "topHoldings" in modules:
+            if ticker not in self.holdings:
+                raise YahooError("sin fundamentales")
+            return {"topHoldings": {"holdings": [{"symbol": s_, "holdingName": n, "holdingPercent": {"raw": w}}
+                                                 for s_, n, w in self.holdings[ticker]]}}
         if "calendarEvents" in modules:
             return {"calendarEvents": {"earnings": {"earningsDate": []}}}
         return {"financialData": {"recommendationKey": "buy", "targetMeanPrice": {"raw": 200}},
@@ -426,7 +432,7 @@ def test_search_finds_crypto_by_symbol_and_name(tmp_path):
     st = stocks(tmp_path, {"BTC": rising(), "AAA": rising(), "BTC-EUR": rising(), "XYZ-EUR": rising()},
                 kinds={"BTC": "ETF", "AAA": "EQUITY"})
     r = asyncio.run(st.search("btc"))
-    assert [(o["ticker"], o["asset"], o["kind"]) for o in r["options"]] == [("BTC-EUR", "crypto", "Cripto"), ("BTC", "stock", "ETF")]
+    assert [(o["ticker"], o["asset"], o["kind"]) for o in r["options"]] == [("BTC-EUR", "crypto", "Cripto"), ("BTC", "etf", "ETF")]
     assert r["ambiguous"] and r["options"][0]["name"] == "Bitcoin" and r["options"][1]["name"] == "BTC Inc."
     r = asyncio.run(st.search("Bitcoin"))  # por nombre: Bitcoin antes que Bitcoin Cash, y no es ambiguo (otro símbolo)
     assert [o["ticker"] for o in r["options"]] == ["BTC-EUR", "BCH-EUR"] and not r["ambiguous"]
@@ -444,7 +450,7 @@ def test_stock_with_a_crypto_symbol_is_flagged_not_converted(tmp_path):
     # Lo apuntado con el panel de antes como «BTC» (el ETF) sigue siendo eso: se avisa y se puede quitar sin venta
     st = stocks(tmp_path, {"BTC": rising(), "AAA": rising()}, kinds={"BTC": "ETF"})
     m = asyncio.run(st.market("BTC"))
-    assert m["asset"] == "stock" and m["instrument"] == "ETF" and m["crypto_twin"] == "BTC-EUR"
+    assert m["asset"] == "etf" and m["instrument"] == "ETF" and m["crypto_twin"] == "BTC-EUR"
     assert asyncio.run(st.market("AAA"))["crypto_twin"] is None
     assert E.crypto_twin("BTC-EUR") is None and E.crypto_twin("UNI") == "UNI7083-EUR"
     asyncio.run(st.set_cash(100))
@@ -458,6 +464,123 @@ def test_stock_with_a_crypto_symbol_is_flagged_not_converted(tmp_path):
     assert asyncio.run(st.portfolio())["realized_pl_eur"] == 0
     with pytest.raises(P.StocksError, match="no está en cartera"):
         asyncio.run(st.remove_holding("BTC"))
+
+
+# ---------- ETFs ----------
+
+def etf_yahoo(**kw):
+    """Un ETF del pool (VWCE.DE) que sube y cae a su zona, con dos empresas: una en zona de compra (A, a favor), otra
+    sobrecalentada (B, en contra), y una que Yahoo no tiene (C)."""
+    prices = {"VWCE.DE": falling_then(), "SXR8.DE": rising(), "A": falling_then(), "B": rising(), **kw.pop("prices", {})}
+    kinds = {t: "ETF" for t in ("VWCE.DE", "SXR8.DE", "VUSA.AS")}
+    holdings = {"VWCE.DE": [("A", "Alpha Corp", 0.20), ("B", "Beta Inc", 0.05), ("C", "Gamma Ltd", 0.03)], **kw.pop("holdings", {})}
+    return FakeYahoo(prices, kinds=kinds, holdings=holdings, **kw)
+
+
+def test_etf_market_data_and_pool():
+    assert all(t.endswith((".DE", ".AS", ".PA")) for t in E.ETF_POOL) and len(E.ETF_POOL) >= 12
+    assert all(E.TICKER_RE.match(t) and not E.looks_crypto(t) for t in E.ETF_POOL)
+    y = etf_yahoo()
+    m = asyncio.run(E.market_data(y, "VWCE.DE"))
+    assert m["asset"] == "etf" and m["name"] == "Vanguard FTSE All-World" and m["earnings"] is None
+    assert "VWCE.DE" not in y.summaries  # un ETF no presenta resultados: ni se pregunta
+
+
+def test_etf_matches():
+    assert E.etf_matches("vwce") == ["VWCE.DE"] and E.etf_matches("SXR8.DE") == ["SXR8.DE"]
+    assert E.etf_matches("eunl") == ["IWDA.AS"] and E.etf_matches("cspx") == ["SXR8.DE"]  # por alias
+    assert {"VWCE.DE", "IWDA.AS", "IUSQ.DE"} <= set(E.etf_matches("world"))
+    assert E.etf_matches("s&p")[0] == "SXR8.DE" and "SXRV.DE" in E.etf_matches("nasdaq")
+    assert E.etf_matches("Emergentes") == ["IS3N.DE"] and E.etf_matches("msci world") == ["IWDA.AS", "IUSQ.DE", "IUSN.DE"]
+    assert E.etf_matches("apple") == [] and E.etf_matches("") == []
+
+
+def test_etf_analysis_weights_its_companies():
+    y = etf_yahoo()
+    an = asyncio.run(E.etf_analysis(y, "VWCE.DE"))
+    assert an["basis"] == "holdings" and an["covered"] == 28 and an["analyzed"] == 25 and (an["n"], an["n_data"]) == (3, 2)
+    assert (an["fav"], an["unfav"], an["fav_share"], an["unfav_share"]) == (1, 1, 80, 20)
+    assert [h["signal"] for h in an["holdings"]] == ["fav", "unfav", None]  # C: sin datos, no se inventa
+    a = an["holdings"][0]
+    assert (a["symbol"], a["name"], a["weight"], a["signal"]) == ("A", "Alpha Corp", 20.0, "fav") and a["verdict"] in E.FAVORABLE
+    calls = len(y.summaries)
+    assert asyncio.run(E.etf_analysis(y, "VWCE.DE")) == an and len(y.summaries) == calls  # caché de 6 h
+    assert asyncio.run(E.etf_analysis(y, "SXR8.DE", cached_only=True)) is None  # en segundo plano no se calcula
+    # Sin composición en Yahoo: solo técnico, y dicho
+    none = asyncio.run(E.etf_analysis(y, "SXR8.DE"))
+    assert none["basis"] == "technical" and "no da la composición" in none["note"]
+    # Las 10 primeras cubren muy poco (small caps): solo técnico, y dicho
+    y2 = etf_yahoo(holdings={"VWCE.DE": [("A", "Alpha", 0.01), ("B", "Beta", 0.005)]})
+    low = asyncio.run(E.etf_analysis(y2, "VWCE.DE"))
+    assert low["basis"] == "technical" and "solo suman el 2 %" in low["note"]
+    assert "solo técnica" in E.etf_verdict(asyncio.run(E.market_data(y2, "VWCE.DE")), low)["reason"].lower()
+
+
+def test_etf_verdict_combines_technique_and_companies():
+    m = market(asset="etf")  # en su zona automática (90-110)
+    fav = {"basis": "holdings", "n": 10, "n_data": 10, "fav": 7, "unfav": 1, "fav_share": 70, "unfav_share": 10,
+           "covered": 30, "analyzed": 30, "holdings": [{"name": "Alpha Corp", "weight": 5.0}], "note": ""}
+    rec = E.etf_verdict(m, fav)
+    assert rec["verdict"] == "ZONA DE COMPRA" and "70 %" in rec["reason"]
+    assert any(d.startswith("Principales posiciones: Alpha Corp 5,0 %") for d in rec["detail"])
+    against = {**fav, "fav": 1, "unfav": 6, "fav_share": 10, "unfav_share": 60}
+    rec = E.etf_verdict(m, against)
+    assert rec["verdict"] == "POSIBLE ENTRADA" and rec["confidence"] == "BAJA" and "60 % desfavorable" in rec["reason"]
+    rec = E.etf_verdict(m, None)  # sin análisis: nunca zona de compra
+    assert rec["verdict"] == "POSIBLE ENTRADA" and "Solo técnica" in rec["reason"]
+    assert E.etf_verdict(market(asset="etf", price=130, rsi14=80), fav)["verdict"] == "SOBRECALENTADO"
+    assert E.etf_score(E.etf_verdict(m, fav), fav) > E.etf_score(E.etf_verdict(m, against), against)
+    # En seguimiento: la zona manda, pero si sus empresas van en contra la confianza baja
+    w = E.with_holdings(E.recommend_watchlist({"entry_zone": [90, 105]}, m, True), against)
+    assert w["verdict"] == "ZONA DE COMPRA" and w["confidence"] == "BAJA" and w["detail"][0].startswith("Principales")
+
+
+def test_etf_top_portfolio_and_limits(tmp_path):
+    y = etf_yahoo(prices={t: rising() for t in E.ETF_POOL if t not in ("VWCE.DE", "SXR8.DE")})
+    st = P.Stocks({"max_positions": 1}, str(tmp_path), {}, yahoo=y)
+    top = asyncio.run(st.etf_top(3))
+    assert top["pool"] == len(E.ETF_POOL) and len(top["etfs"]) == 3
+    assert top["etfs"][0]["ticker"] == "VWCE.DE" and top["etfs"][0]["rank"] == 1  # el único en zona: primero
+    assert top["etfs"][0]["etf"]["fav"] == 1 and top["etfs"][0]["name"] == "Vanguard FTSE All-World"
+    e = asyncio.run(st.add_watch("vwce.de"))
+    assert e["asset"] == "etf"
+    p = asyncio.run(st.portfolio())
+    w = p["watchlist"][0]
+    assert w["etf"]["n_data"] == 2 and w["recommendation"]["detail"][0].startswith("Principales posiciones")
+    # Un ETF ocupa sitio en el máximo de las acciones (se compra igual, en el bróker); la cripto va aparte
+    asyncio.run(st.buy("VWCE.DE", 100))
+    assert asyncio.run(st.portfolio())["stock_positions"] == 1 and st.store.holdings()["holdings"][0]["asset"] == "etf"
+    asyncio.run(st.add_watch("SXR8.DE"))
+    with pytest.raises(P.StocksError, match="ya tienes 1 posiciones"):
+        asyncio.run(st.buy("SXR8.DE", 10))
+
+
+def test_background_alerts_do_not_analyse_etfs(tmp_path):
+    y = etf_yahoo()
+    st = P.Stocks({"max_positions": 3}, str(tmp_path), {}, yahoo=y)
+    asyncio.run(st.add_watch("SXR8.DE"))
+    y.summaries.clear()
+    asyncio.run(st.check_changes())
+    assert y.summaries == []  # ni la composición ni las empresas: solo lo que ya hubiera en caché
+
+
+def test_search_finds_etfs(tmp_path):
+    y = etf_yahoo(prices={"VUSA.AS": rising(), "BTC-EUR": rising(), "BTC": rising()})
+    y.kinds["BTC"] = "ETF"
+    st = P.Stocks({}, str(tmp_path), {}, yahoo=y)
+    assert [(o["ticker"], o["asset"]) for o in asyncio.run(st.search("VWCE"))["options"]] == [("VWCE.DE", "etf")]
+    assert [o["ticker"] for o in asyncio.run(st.search("s&p"))["options"]][0] == "SXR8.DE"
+    assert "IWDA.AS" in [o["ticker"] for o in asyncio.run(st.search("world"))["options"]]
+    assert [o["ticker"] for o in asyncio.run(st.search("vusa"))["options"]] == ["VUSA.AS"]  # fuera de la lista: Ámsterdam
+    r = asyncio.run(st.search("BTC"))  # el ETF «BTC» sigue saliendo aparte de Bitcoin, y la cripto primero
+    assert [(o["ticker"], o["kind"]) for o in r["options"]] == [("BTC-EUR", "Cripto"), ("BTC", "ETF")] and r["ambiguous"]
+
+
+def test_eur_rate_handles_pence():
+    y = FakeYahoo({}, rate=0.85)
+    y.eur_rate = Yahoo.eur_rate.__get__(y)  # la de verdad, con el cambio de la falsa
+    y.chart = lambda t, *a, **k: FakeYahoo.chart(y, t, *a, **k)
+    assert asyncio.run(y.eur_rate("GBp")) == pytest.approx(85.0)  # 1 € = 0,85 £ = 85 peniques
 
 
 def test_yahoo_quotes_uses_crumb():
@@ -530,6 +653,8 @@ def test_api_crypto(api):
     assert [o["ticker"] for o in api.get("/api/stocks/search?q=bitcoin").json()["options"]] == ["BTC-EUR", "BCH-EUR"]
     assert api.delete("/api/stocks/holdings/BTC-EUR").json()["ticker"] == "BTC-EUR"
     assert api.delete("/api/stocks/holdings/BTC-EUR").status_code == 400
+    top = api.get("/api/stocks/etfs?limit=2").json()
+    assert top["pool"] == len(E.ETF_POOL) and len(top["etfs"]) == 2
 
 
 def test_api_needs_login(api):
