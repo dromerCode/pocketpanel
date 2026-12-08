@@ -157,6 +157,21 @@ class Yahoo:
             raise YahooError("sin fundamentales")
         return await self.cached(f"summary:{ticker}:{modules}", ttl, compute)
 
+    async def quotes(self, symbols: list[str], ttl: float) -> dict[str, dict]:
+        """Cotización resumida de varios a la vez, en una sola petición (p. ej. la capitalización de todo el
+        «Top cripto»). Necesita el «crumb», como los fundamentales."""
+        async def compute():
+            for renew in (False, True):
+                crumb = await self._crumb(renew)
+                j = await self._get(f"{Q}/v7/finance/quote", {"symbols": ",".join(symbols), "crumb": crumb})
+                res = (j.get("quoteResponse") or {}).get("result")
+                if res is not None:
+                    return {r["symbol"]: r for r in res if r.get("symbol")}
+                if "Unauthorized" not in str(j) and "Invalid Crumb" not in str(j):
+                    break
+            raise YahooError("sin cotizaciones")
+        return await self.cached(f"quotes:{','.join(symbols)}", ttl, compute)
+
     async def eur_rate(self, currency: str) -> float:
         """Unidades de `currency` por 1 €."""
         if not currency or currency == "EUR":

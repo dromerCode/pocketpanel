@@ -59,6 +59,20 @@ class Stocks:
     def max_positions(self) -> int:
         return self.opts.get("max_positions") or 3
 
+    @property
+    def max_crypto(self) -> int:
+        v = self.opts.get("max_crypto")
+        return 2 if v is None else max(0, v)
+
+    def _limit(self, crypto: bool) -> int:
+        """La cripto tiene su propio máximo: las acciones de siempre no le quitan sitio (ni al revés)."""
+        return self.max_crypto if crypto else self.max_positions
+
+    def _free(self, holdings: list[dict]) -> dict[bool, bool]:
+        """¿Cabe otra posición? Por clase: {False: acciones, True: cripto}."""
+        n = {c: sum(1 for h in holdings if E.is_crypto(h) == c) for c in (False, True)}
+        return {c: n[c] < self._limit(c) for c in (False, True)}
+
     def commission(self) -> float:
         try:
             return float(str(self.opts.get("commission") or 0).replace(",", "."))
@@ -73,7 +87,7 @@ class Stocks:
     async def portfolio(self) -> dict:
         hs, ws = self.store.holdings(), self.store.watchlist()
         held = [h["ticker"] for h in hs["holdings"]]
-        free = len(held) < self.max_positions
+        free = self._free(hs["holdings"])
         watch = [w for w in ws["watchlist"] if w["ticker"] not in held]
         markets = await asyncio.gather(*(self.market(t) for t in held + [w["ticker"] for w in watch]))
         mk = dict(zip(held + [w["ticker"] for w in watch], markets))
@@ -92,16 +106,22 @@ class Stocks:
             else:
                 value += h["invested_eur"]
             holdings.append(row)
-        watchlist = [{**w, "market": mk[w["ticker"]], "recommendation": E.recommend_watchlist(w, mk[w["ticker"]], free)}
-                     for w in watch]
+        watchlist = []
+        for w in watch:
+            m = mk[w["ticker"]]
+            watchlist.append({**w, "market": m,
+                              "recommendation": E.recommend_watchlist(w, m, free[E.is_crypto(w, m)])})
         sold = [{**s, "realized_pl_eur": round(self._proceeds(s) - s.get("invested_eur", 0), 2)} for s in hs["sold"]]
         realized = sum(s["realized_pl_eur"] for s in sold)
         open_ = any(m.get("market_state") == "open" for m in markets)
+        n_crypto = sum(1 for h in hs["holdings"] if E.is_crypto(h))
         return {"holdings": holdings, "watchlist": watchlist, "sold": sold[::-1],
                 "cash_eur": round(hs.get("cash_eur", 0), 2), "value_eur": round(value, 2),
                 "invested_eur": round(sum(h["invested_eur"] for h in hs["holdings"]), 2),
                 "realized_pl_eur": round(realized, 2), "max_positions": self.max_positions,
-                "positions_free": free, "market_open": open_, "broker": self.opts.get("broker") or ""}
+                "positions_free": free[False], "stock_positions": len(held) - n_crypto,
+                "crypto_positions": n_crypto, "max_crypto": self.max_crypto, "crypto_free": free[True],
+                "market_open": open_, "broker": self.opts.get("broker") or ""}
 
     @staticmethod
     def _proceeds(s: dict) -> float:
@@ -129,12 +149,15 @@ class Stocks:
             m = await self.market(t)
             if "error" in m:
                 raise StocksError(f"«{t}» no parece un ticker válido ({m['error']})")
+            crypto = m.get("asset") == "crypto"
             entry = {"ticker": t, "name": m["name"], "current_price": m["price"], "notes": (notes or "").strip()[:500],
                      "added": now_iso()}
+            if crypto:
+                entry["asset"] = "crypto"  # las acciones no lo llevan: así siguen como los JSON de antes
             if low not in (None, "") and high not in (None, ""):
                 # La zona se escribe en euros y se guarda en la moneda del valor (como todo lo demás)
                 lo, hi = _num(low, "la zona") * m["rate"], _num(high, "la zona") * m["rate"]
-                entry.update(entry_zone=sorted([round(lo, 2), round(hi, 2)]), zone_source="manual")
+                entry.update(entry_zone=sorted([E.rp(lo, crypto), E.rp(hi, crypto)]), zone_source="manual")
             elif zone := E.auto_zone(m):
                 entry.update(entry_zone=zone, zone_source="auto (SMA200-SMA50)")
             ws["watchlist"].append(entry)
@@ -153,27 +176,45 @@ class Stocks:
             ws["removed"].append({"ticker": t, "reason": "Quitado desde el panel", "removed": now_iso()})
             self.store.write("watchlist.json", ws)
 
-    async def buy(self, ticker: str, invested_eur) -> dict:
-        """Apunta una compra que ya has hecho en tu bróker: aquí no se ejecuta ninguna orden."""
+    async def buy(self, ticker: str, invested_eur, quantity=None) -> dict:
+        """Apunta una compra que ya has hecho en tu bróker: aquí no se ejecuta ninguna orden.
+
+        `quantity` (opcional): lo que de verdad recibiste (0,00062 BTC, 3,5 acciones…). Con ella el precio de entrada
+        sale de lo que pagaste, con comisiones y diferencial dentro; sin ella se estima con el precio de ahora."""
         t, amount = ticker_of(ticker), _num(invested_eur, "lo invertido")
         if amount <= 0:
             raise StocksError("lo invertido tiene que ser mayor que 0")
+        qty = None
+        if quantity not in (None, ""):
+            qty = _num(str(quantity).replace(",", "."), "la cantidad")
+            if qty <= 0:
+                raise StocksError("la cantidad tiene que ser mayor que 0")
         async with self.lock:
             hs, ws = self.store.holdings(), self.store.watchlist()
             w = next((x for x in ws["watchlist"] if x["ticker"] == t), None)
             if not w:
                 raise StocksError(f"{t} no está en seguimiento")
-            if len(hs["holdings"]) >= self.max_positions:
-                raise StocksError(f"ya tienes {self.max_positions} posiciones: vende algo antes de comprar {t}")
             m = await self.market(t)
+            crypto = E.is_crypto(w, m)
+            if not self._free(hs["holdings"])[crypto]:
+                n, kind = self._limit(crypto), "posiciones en cripto" if crypto else "posiciones"
+                raise StocksError(f"ya tienes {n} {kind}: vende algo antes de comprar {t}")
             if "error" in m:
                 raise StocksError(m["error"])
             at = now_iso()
+            if qty:
+                shares, entry_eur = qty, amount / qty
+                entry_native = entry_eur * m["rate"]
+            else:
+                shares, entry_eur, entry_native = amount * m["rate"] / m["price"], m["price_eur"], m["price"]
             h = {"ticker": t, "name": w.get("name") or m["name"], "exchange": m["exchange"],
-                 "invested_eur": round(amount, 2), "approx_shares": round(amount * m["rate"] / m["price"], 4),
-                 "approx_entry_price_eur": m["price_eur"], "approx_entry_price_usd": m["price"],
+                 # Cripto: hasta el satoshi (8 decimales); acciones: como siempre, salvo que digas la cantidad
+                 "invested_eur": round(amount, 2), "approx_shares": round(shares, 8 if crypto or qty else 4),
+                 "approx_entry_price_eur": E.rp(entry_eur, crypto), "approx_entry_price_usd": E.rp(entry_native, crypto),
                  "currency": m["currency"], "usd_eur_rate": round(m["rate"], 4), "type": "buy", "bought_at": at,
                  "thesis": w.get("notes") or f"Comprado desde seguimiento ({w.get('zone_source') or 'sin zona'})."}
+            if crypto:
+                h["asset"] = "crypto"
             hs["holdings"].append(h)
             hs["total_invested_eur"] = round(sum(x["invested_eur"] for x in hs["holdings"]), 2)
             hs["cash_eur"] = round(hs.get("cash_eur", 0) - amount - self.commission(), 2)  # la comisión también sale
@@ -231,6 +272,26 @@ class Stocks:
         picks.sort(key=lambda p: p["score"], reverse=True)
         return {"picks": picks[:max(1, min(20, limit))], "scanned": len(pool), "total_candidates": len(picks)}
 
+    # ---------- Top cripto ----------
+
+    async def crypto_top(self, limit: int = 10) -> dict:
+        """Las mayores criptomonedas (sin estables) con su precio y veredicto técnico. Al contrario que «Descubrir»,
+        salen también las que ya tienes o sigues: es un top, no una lista de candidatas."""
+        limit = max(1, min(20, limit))
+        caps = await E.crypto_caps(self.y)  # una sola petición para todo el pool
+        pool = sorted(E.CRYPTO_POOL, key=lambda t: -caps.get(t, 0)) if caps else list(E.CRYPTO_POOL)
+        top = pool[:limit]  # solo se piden las velas de las que se van a enseñar
+        markets = await asyncio.gather(*(self.market(t) for t in top))
+        held = {h["ticker"] for h in self.store.holdings()["holdings"]}
+        watched = {w["ticker"] for w in self.store.watchlist()["watchlist"]}
+        coins = []
+        for i, (t, m) in enumerate(zip(top, markets), 1):
+            rec = E.discover_verdict(m, None)
+            coins.append({"ticker": t, "name": E.CRYPTO_POOL[t], "rank": i, "market": m, "recommendation": rec,
+                          "market_cap_eur": round(caps[t]) if t in caps else None,
+                          "status": "held" if t in held else "watched" if t in watched else None})
+        return {"coins": coins, "pool": len(pool), "by_cap": bool(caps)}
+
     # ---------- Gráficas ----------
 
     async def series(self, t: str, range_: str) -> tuple[list[int], list[float], dict]:
@@ -238,9 +299,13 @@ class Stocks:
         d = await self.y.chart(t, period, interval)
         ts, cs = d["t"], d["c"]
         if last_day and ts:
-            off = d["meta"].get("gmtoffset") or 0
-            day = (ts[-1] + off) // 86400  # la última sesión, en la hora de ese mercado
-            keep = [i for i, x in enumerate(ts) if (x + off) // 86400 == day]
+            if d["meta"].get("instrumentType") == "CRYPTOCURRENCY":
+                # Sin sesiones: «Día» son las últimas 24 h (a las 00:30 la «sesión» de hoy tendría media hora)
+                keep = [i for i, x in enumerate(ts) if x > ts[-1] - 86400]
+            else:
+                off = d["meta"].get("gmtoffset") or 0
+                day = (ts[-1] + off) // 86400  # la última sesión, en la hora de ese mercado
+                keep = [i for i, x in enumerate(ts) if (x + off) // 86400 == day]
             ts, cs = [ts[i] for i in keep], [cs[i] for i in keep]
         return ts, cs, d["meta"]
 
@@ -251,18 +316,21 @@ class Stocks:
                 rate = await self.y.eur_rate(meta.get("currency") or "USD")
             except YahooError:
                 return t, {"labels": [], "prices": []}
-            return t, {"labels": [_iso(x) for x in ts], "prices": [round(c / rate, 4) for c in cs]}
+            # 4 decimales bastan para una acción; una moneda de 0,000003 € necesita cifras significativas
+            r = (lambda v: round(v, 4)) if meta.get("instrumentType") != "CRYPTOCURRENCY" else (lambda v: float(f"{v:.6g}"))
+            return t, {"labels": [_iso(x) for x in ts], "prices": [r(c / rate) for c in cs]}
         return dict(await asyncio.gather(*(one(t) for t in tickers)))
 
     async def history(self, range_: str) -> dict:
         """Lo que valían tus posiciones actuales a lo largo del rango, en euros (con el cambio de cada momento)."""
         hs = self.store.holdings()["holdings"]
-        lines = []
+        lines, crypto = [], False
         for h in hs:
             try:
                 ts, cs, meta = await self.series(h["ticker"], range_)
             except YahooError:
                 continue
+            crypto |= meta.get("instrumentType") == "CRYPTOCURRENCY"
             cur = meta.get("currency") or "USD"
             if cur != "EUR" and ts:
                 try:
@@ -279,6 +347,10 @@ class Stocks:
         if not lines:
             return {"labels": [], "values_eur": [], "buy_dates": []}
         stamps = sorted({x for ts, _ in lines for x in ts})
+        if crypto and RANGES[range_][2]:
+            # «Día» con cripto: las últimas 24 h. Un sábado, la sesión del viernes de las acciones quedaría delante
+            # con un hueco enorme; así las acciones van planas con su último cierre y la cripto se mueve
+            stamps = [s for s in stamps if s > stamps[-1] - 86400]
         total = [0.0] * len(stamps)
         for ts, vs in lines:  # cada valor arrastra su último precio donde no tiene vela (y el primero al inicio)
             j = 0
@@ -330,7 +402,7 @@ class Stocks:
         """(clave, ticker, recomendación, mercado, zona, precio de compra) de cada posición y cada seguido."""
         hs, ws = self.store.holdings(), self.store.watchlist()
         held = {h["ticker"] for h in hs["holdings"]}
-        free = len(held) < self.max_positions
+        free = self._free(hs["holdings"])
         for h in hs["holdings"]:
             m = await self.market(h["ticker"])
             yield f"holding:{h['ticker']}", h["ticker"], E.recommend_holding(h, self.store.tracking(h["ticker"]), m), \
@@ -338,7 +410,8 @@ class Stocks:
         for w in ws["watchlist"]:
             if w["ticker"] not in held:
                 m = await self.market(w["ticker"])
-                yield f"watch:{w['ticker']}", w["ticker"], E.recommend_watchlist(w, m, free), m, w.get("entry_zone"), None
+                yield f"watch:{w['ticker']}", w["ticker"], E.recommend_watchlist(w, m, free[E.is_crypto(w, m)]), m, \
+                    w.get("entry_zone"), None
 
     async def check_changes(self) -> list[tuple[str, str]]:
         """Avisa solo cuando cambia el veredicto de algo desde la última vez. Devuelve los avisos para el push."""

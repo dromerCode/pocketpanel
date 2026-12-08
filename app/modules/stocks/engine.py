@@ -2,6 +2,7 @@
 
 Los precios van en la moneda del valor (USD casi siempre); `rate` es cuántas unidades de esa moneda vale 1 €."""
 import asyncio
+import math
 import re
 import time
 from datetime import date, datetime, timezone
@@ -30,11 +31,67 @@ DISCOVERY_POOL = {
     "CAT": "Caterpillar",
 }
 
+# Las principales criptomonedas (sin monedas estables): de aquí sale el «Top cripto», ordenado por capitalización
+# cuando Yahoo la da (si no, en este orden). En euros siempre que Yahoo tiene el par; si no, en dólares (se pasan a €).
+# Los números son el identificador de Yahoo para nombres repetidos (UNI7083 es Uniswap, no otra «UNI»).
+CRYPTO_POOL = {
+    "BTC-EUR": "Bitcoin", "ETH-EUR": "Ethereum", "XRP-EUR": "XRP", "BNB-EUR": "BNB", "SOL-EUR": "Solana",
+    "TRX-EUR": "TRON", "DOGE-EUR": "Dogecoin", "HYPE32196-USD": "Hyperliquid", "ADA-EUR": "Cardano",
+    "XMR-EUR": "Monero", "LINK-EUR": "Chainlink", "XLM-EUR": "Stellar", "BCH-EUR": "Bitcoin Cash",
+    "LTC-EUR": "Litecoin", "AVAX-EUR": "Avalanche", "UNI7083-EUR": "Uniswap", "SUI20947-USD": "Sui",
+    "HBAR-EUR": "Hedera", "SHIB-EUR": "Shiba Inu", "AAVE-EUR": "Aave", "DOT-EUR": "Polkadot",
+    "ICP-EUR": "Internet Computer", "ETC-EUR": "Ethereum Classic", "ATOM-EUR": "Cosmos",
+}
+# Siguen al dólar o al euro: medias, RSI o stops no significan nada en ellas
+STABLECOINS = {"USDT", "USDC", "DAI", "FDUSD", "USDE", "USDS", "PYUSD", "TUSD", "BUSD", "USDP", "GUSD", "FRAX",
+               "LUSD", "EURC", "EURT", "EURS", "EURI", "USD1", "RLUSD", "USDD", "USDG", "USDX", "USDB"}
+
 TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-=^]{0,14}$")
+CRYPTO_RE = re.compile(r"^([A-Z0-9]+)-(EUR|USD|USDT|GBP|BTC|ETH)$")
+
+
+def symbol(ticker: str) -> str:
+    """BTC-EUR → BTC, UNI7083-EUR → UNI: lo que se enseña de una cripto. Una acción se queda igual."""
+    m = CRYPTO_RE.match(ticker)
+    return re.sub(r"(?<=[A-Z])\d+$", "", m.group(1)) if m else ticker
+
+
+def looks_crypto(ticker: str) -> bool:
+    """Sin preguntar a Yahoo (p. ej. para contar posiciones de algo guardado antes): par «XXX-EUR» o «XXX-USD».
+    Las acciones con guion de Yahoo (BRK-B) no encajan: la parte de la moneda tiene 3 letras como mínimo."""
+    return bool(CRYPTO_RE.match(ticker))
+
+
+def is_crypto(entry: dict, m: dict | None = None) -> bool:
+    """Una posición o un seguido: lo que se apuntó al añadirlo, lo que dice Yahoo o, si no hay nada, el ticker."""
+    if entry.get("asset"):
+        return entry["asset"] == "crypto"
+    if m and m.get("asset"):
+        return m["asset"] == "crypto"
+    return looks_crypto(entry.get("ticker", ""))
+
+
+def is_stable(ticker: str) -> bool:
+    m = CRYPTO_RE.match(ticker)
+    return bool(m) and (m.group(1) in STABLECOINS or symbol(ticker) in STABLECOINS)
+
+
+def rp(x, crypto: bool = False):
+    """Redondeo de un precio. Acciones: a céntimos, como siempre. Cripto: 6 cifras significativas, para que una
+    moneda de 0,000003 € no se quede en 0 (y Bitcoin conserve los céntimos)."""
+    x = ind.finite(x)
+    if x is None:
+        return None
+    if not crypto:
+        return round(x, 2)
+    return round(x, 2) if abs(x) >= 1e5 else float(f"{x:.6g}")
 
 
 def market_open(meta: dict, now: float | None = None) -> bool:
-    """Según el horario de la sesión que da Yahoo para ese mercado (cuenta festivos y husos, no solo NY)."""
+    """Según el horario de la sesión que da Yahoo para ese mercado (cuenta festivos y husos, no solo NY).
+    La cripto no cierra nunca (Yahoo le da una «sesión» de 00:00 a 23:59 UTC que dejaría fuera el último minuto)."""
+    if meta.get("instrumentType") == "CRYPTOCURRENCY":
+        return True
     p = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
     now = now or time.time()
     return bool(p) and p.get("start", 0) <= now < p.get("end", 0)
@@ -78,6 +135,24 @@ async def valuation(y: Yahoo, ticker: str) -> dict | None:
             "analysts": raw(fd, "numberOfAnalystOpinions")}
 
 
+async def crypto_caps(y: Yahoo) -> dict[str, float]:
+    """Capitalización en € de cada moneda del pool, para ordenar el «Top cripto» (caché de 1 h: el orden de las
+    grandes cambia poco). Si Yahoo no la da, {} y se queda el orden fijo del pool."""
+    try:
+        q = await y.quotes(list(CRYPTO_POOL), 3600)
+    except Exception:  # noqa: BLE001 — sin capitalización se sigue con el orden fijo
+        return {}
+    caps = {}
+    for t, r in q.items():
+        cap = ind.finite(r.get("marketCap"))
+        if t in CRYPTO_POOL and cap:
+            try:
+                caps[t] = cap / await y.eur_rate(r.get("currency") or "USD")
+            except YahooError:
+                continue
+    return caps
+
+
 def _r(x, n=2):
     x = ind.finite(x)
     return round(x, n) if x is not None else None
@@ -99,29 +174,48 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
             rate = await y.eur_rate(currency)
         except YahooError as e:
             return {"error": str(e)}
+        crypto = meta.get("instrumentType") == "CRYPTOCURRENCY"
         price = ind.finite(meta.get("regularMarketPrice")) or closes[-1]
         prev = closes[-2] if len(closes) >= 2 else closes[-1]
         sma50, sma200 = ind.sma(closes, 50), ind.sma(closes, 200)
         macd_bull, macd_cross = ind.macd(closes)
         atr14 = ind.atr(d["h"], d["l"], closes)
         atr_pct = atr14 / price * 100 if atr14 else None
-        ref5 = closes[-6] if len(closes) >= 6 else None
+        # «Una semana» y «un año» en velas: 5 y 252 sesiones de bolsa, o 7 y 365 días en la cripto (abre siempre)
+        week, year = (7, 365) if crypto else (5, 252)
+        ref5 = closes[-week - 1] if len(closes) > week else None
+        # La cripto no presenta resultados ni sale en CNBC: ni se pregunta (dos peticiones menos por moneda)
         cross, earn = await asyncio.gather(
-            cnbc_price(y, ticker) if currency == "USD" and "." not in ticker else asyncio.sleep(0),
-            earnings(y, ticker))
+            cnbc_price(y, ticker) if currency == "USD" and "." not in ticker and not crypto else asyncio.sleep(0),
+            earnings(y, ticker) if not crypto else asyncio.sleep(0))
         bb = ind.bollinger_pct(closes, price)
+        # Yahoo guarda el histórico de las monedas diminutas (SHIB, PEPE…) redondeado a 0,000001: 0,000003 € un día y
+        # 0,000004 € otro, sin nada en medio. Con eso las medias, el RSI o el ATR son ruido. Se nota en que muchos
+        # días seguidos cierran exactamente igual, cosa que en una cripto de verdad no pasa nunca.
+        last = closes[-61:]
+        flat = sum(1 for a, b in zip(last, last[1:]) if a == b)
+        coarse = crypto and len(last) > 20 and flat > 0.3 * (len(last) - 1)
+        name = meta.get("shortName") or meta.get("longName") or ticker
+        if crypto:
+            name = re.sub(rf"\s+{re.escape(currency)}$", "", name)  # «Bitcoin EUR» → «Bitcoin»
+        p = (lambda x: rp(x, crypto))
         return {
             "ticker": ticker,
-            "name": meta.get("shortName") or meta.get("longName") or ticker,
+            "name": name,
             "exchange": meta.get("fullExchangeName") or meta.get("exchangeName") or "",
+            "asset": "crypto" if crypto else "stock",
+            "symbol": symbol(ticker) if crypto else ticker,
+            "stable": crypto and is_stable(ticker),
+            "coarse": coarse,
             "currency": currency, "rate": round(rate, 6),
-            "price": round(price, 2),
-            "price_eur": round(price / rate, 2),
-            "change_pct": _r((price - prev) / prev * 100 if prev else 0) or 0.0,
-            "change_5d_pct": _r((price - ref5) / ref5 * 100) if ref5 else None,
-            "sma50": _r(sma50), "sma200": _r(sma200),
+            "price": p(price),
+            "price_eur": p(price / rate),
+            # Con el histórico redondeado, «ayer» puede ser 0,000003 en vez de 0,00000306: la variación sería inventada
+            "change_pct": None if coarse else _r((price - prev) / prev * 100 if prev else 0) or 0.0,
+            "change_5d_pct": _r((price - ref5) / ref5 * 100) if ref5 and not coarse else None,
+            "sma50": p(sma50), "sma200": p(sma200),
             "rsi14": round(ind.rsi(closes), 1),
-            "week52_low": round(min(closes[-252:]), 2), "week52_high": round(max(closes[-252:]), 2),
+            "week52_low": p(min(closes[-year:])), "week52_high": p(max(closes[-year:])),
             "trend": ("alcista" if sma50 > sma200 else "bajista") if sma50 and sma200 else "sin datos",
             "market_state": "open" if market_open(meta) else "closed",
             "divergence_pct": _r(abs(price - cross) / price * 100) if cross else None,
@@ -139,9 +233,16 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
 # ---------- Reglas ----------
 
 def eur(native: float | None, rate: float) -> str:
+    """Un precio en euros, al estilo español. Por debajo de 1 €, con las cifras que hagan falta (0,000003 €)."""
     if native is None:
         return "—"
-    return f"{native / rate:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
+    v = native / rate
+    if v and abs(v) < 1:
+        s = f"{v:.{3 - math.floor(math.log10(abs(v)))}f}"  # 4 cifras significativas
+        while s[-1] == "0" and len(s.split(".")[1]) > 2:
+            s = s[:-1]
+        return f"{s} €".replace(".", ",")
+    return f"{v:,.2f} €".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
 def caveats(m: dict) -> list[str]:
@@ -168,7 +269,28 @@ def auto_zone(m: dict) -> list[float] | None:
     """En tendencia alcista, la franja entre la media de 200 y la de 50 sesiones es la zona clásica para
     «comprar el retroceso»."""
     s50, s200 = m.get("sma50"), m.get("sma200")
-    return sorted([round(s200, 2), round(s50, 2)]) if s50 and s200 and s50 > s200 else None
+    if m.get("stable") or m.get("coarse"):
+        return None
+    crypto = m.get("asset") == "crypto"
+    return sorted([rp(s200, crypto), rp(s50, crypto)]) if s50 and s200 and s50 > s200 else None
+
+
+STABLE_WHY = ("Moneda estable: sigue al dólar o al euro, así que medias, RSI y stops no dicen nada. "
+              "Sirve para aparcar dinero, no para ganar con el precio.")
+
+
+def stable_verdict(m: dict) -> dict:
+    return {"verdict": "ESTABLE", "reason": STABLE_WHY, "confidence": "N/A",
+            "detail": [f"Precio: {eur(m['price'], m['rate'])}"]}
+
+
+COARSE_WHY = ("Yahoo da el histórico de esta moneda redondeado (de 0,000003 a 0,000004 € sin nada en medio): "
+              "medias, RSI y stops por volatilidad no serían fiables.")
+
+
+def coarse_verdict(m: dict) -> dict:
+    return {"verdict": "SIN SEÑAL", "reason": COARSE_WHY, "confidence": "N/A",
+            "detail": caveats(m) + [f"Precio ahora: {eur(m['price'], m['rate'])}"]}
 
 
 def oversold(m: dict, bb_limit: float = 20) -> bool:
@@ -182,6 +304,22 @@ def recommend_holding(h: dict, tracking: dict | None, m: dict) -> dict:
     rate, price = m["rate"], m["price"]
     entry = h.get("approx_entry_price_usd")  # en la moneda del valor (el nombre viene de cuando todo era USD)
     pl = (price - entry) / entry * 100 if entry else None
+    if m.get("stable"):  # un stop o una «subida fuerte» en algo que vale siempre ~1 $ serían ruido
+        return {**stable_verdict(m), "verdict": "MANTENER"}
+    if m.get("coarse"):
+        # El precio de ahora sí es bueno (3 cifras): el stop manual y el objetivo se pueden vigilar; lo demás, no
+        manual_stop, target = (tracking or {}).get("stop_loss_pct", -15), (tracking or {}).get("target")
+        why = coarse_verdict(m)["detail"] + ([f"Variación desde la compra: {pl:+.1f} %"] if pl is not None else [])
+        if pl is not None and pl <= manual_stop:
+            return {"verdict": "VENDER", "reason": f"Saltó el stop loss manual ({manual_stop:.1f} %).", "detail": why,
+                    "confidence": "ALTA"}
+        if target and price >= target:
+            return {"verdict": "CONSIDERAR VENTA PARCIAL", "reason": "Precio objetivo alcanzado.", "detail": why,
+                    "confidence": "MEDIA"}
+        return {"verdict": "MANTENER", "reason": f"Solo se vigila el stop manual ({manual_stop} %). {COARSE_WHY}",
+                "detail": why, "confidence": "BAJA"}
+    # Una semana de +15 % es mucho en una acción y normal en cripto: ahí se pide +25 %
+    spike = 25 if m.get("asset") == "crypto" else 15
     manual_stop = (tracking or {}).get("stop_loss_pct", -15)
     atr_stop = m.get("atr_stop_pct")
     stop = atr_stop if atr_stop is not None else manual_stop
@@ -204,7 +342,7 @@ def recommend_holding(h: dict, tracking: dict | None, m: dict) -> dict:
         return {"verdict": "CONSIDERAR VENTA PARCIAL", "reason": "Precio objetivo alcanzado.", "detail": why,
                 "confidence": "ALTA" if hot else "MEDIA"}
     # Subida rápida con RSI alto: no hace falta esperar a un objetivo que suele estar lejísimos
-    if c5 is not None and c5 > 15 and m["rsi14"] > 65:
+    if c5 is not None and c5 > spike and m["rsi14"] > 65:
         why.insert(0, f"Subida de {c5:+.1f} % en una semana con el RSI en {m['rsi14']}: se está calentando.")
         return {"verdict": "CONSIDERAR VENTA PARCIAL",
                 "reason": f"Subida fuerte y rápida ({c5:+.1f} % en una semana) y RSI alto: buen momento para recoger parte.",
@@ -221,6 +359,10 @@ def recommend_holding(h: dict, tracking: dict | None, m: dict) -> dict:
 def recommend_watchlist(w: dict, m: dict, positions_free: bool) -> dict:
     if "error" in m:
         return {"verdict": "SIN DATOS", "reason": m["error"], "confidence": "N/A", "detail": []}
+    if m.get("stable"):
+        return stable_verdict(m)
+    if m.get("coarse"):
+        return coarse_verdict(m)
     rate, price, zone = m["rate"], m["price"], w.get("entry_zone")
     source = w.get("zone_source", "manual" if zone else None)
     why = caveats(m)
@@ -253,6 +395,10 @@ def discover_verdict(m: dict, val: dict | None) -> dict:
     para llamarlo ZONA DE COMPRA; si solo acompaña la técnica, se queda en POSIBLE ENTRADA."""
     if "error" in m:
         return {"verdict": "SIN DATOS", "reason": m["error"], "confidence": "N/A", "detail": []}
+    if m.get("stable"):
+        return stable_verdict(m)
+    if m.get("coarse"):
+        return coarse_verdict(m)
     rate, price = m["rate"], m["price"]
     bb, trend_up, macd_bull = m.get("bb_pct"), m["trend"] == "alcista", m.get("macd_bullish")
     why = caveats(m) + indicator_lines(m)
@@ -262,14 +408,24 @@ def discover_verdict(m: dict, val: dict | None) -> dict:
                    f"Analistas: {val.get('rating') or '—'} ({val.get('analysts') or 0}) · "
                    f"Objetivo medio: {eur(val.get('target_mean'), rate)}")
     zone = auto_zone(m)
+    if m.get("asset") == "crypto":
+        # Sin beneficios ni analistas que lo confirmen, la zona técnica sola no pasa de «posible entrada»
+        why.append("Cripto: cotiza 24/7 y no tiene fundamentales ni analistas; el veredicto es solo técnico.")
+        if zone and zone[0] <= price <= zone[1]:
+            why.insert(0, f"Zona de entrada (automática, media 200 – media 50): {eur(zone[0], rate)} – {eur(zone[1], rate)}")
+            return {"verdict": "POSIBLE ENTRADA", "candidate": True,
+                    "reason": "Precio dentro de la zona técnica (entre la media de 200 y la de 50 días). Sin fundamentales que lo confirmen.",
+                    "detail": why, "confidence": "ALTA" if oversold(m) and macd_bull else "MEDIA"}
     if zone and zone[0] <= price <= zone[1] and rating_ok:
         why.insert(0, f"Zona de entrada (automática, media 200 – media 50): {eur(zone[0], rate)} – {eur(zone[1], rate)}")
         return {"verdict": "ZONA DE COMPRA", "candidate": True,
                 "reason": "Precio dentro de la zona técnica y valoración/analistas a favor.",
                 "detail": why, "confidence": "ALTA" if oversold(m) and macd_bull else "MEDIA"}
     if trend_up and oversold(m, 25):
+        confirm = ("Sin fundamentales que lo confirmen." if m.get("asset") == "crypto"
+                   else "La valoración no lo confirma: más débil que una zona de compra.")
         return {"verdict": "POSIBLE ENTRADA", "candidate": True,
-                "reason": "Tendencia de fondo alcista con un retroceso a corto plazo. La valoración no lo confirma: más débil que una zona de compra.",
+                "reason": f"Tendencia de fondo alcista con un retroceso a corto plazo. {confirm}",
                 "detail": why, "confidence": "ALTA" if macd_bull else "MEDIA"}
     if m["rsi14"] < 30 or (bb is not None and bb < 10):
         return {"verdict": "SOBREVENTA", "reason": "RSI/Bollinger muy bajos: posible rebote técnico, sin garantías.", "detail": why, "confidence": "BAJA"}

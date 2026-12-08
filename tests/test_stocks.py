@@ -19,15 +19,21 @@ DAY = 86400
 
 
 class NoNet:
-    async def get(self, *a, **kw):
+    def __init__(self):
+        self.calls = []
+
+    async def get(self, url, *a, **kw):
+        self.calls.append(url)
         raise OSError("sin red en los tests")
 
 
 class FakeYahoo(Yahoo):
-    """Series inventadas: `prices[ticker]` es la lista de cierres diarios (la última es el precio de ahora)."""
-    def __init__(self, prices, currency=None, rate=1.10):
+    """Series inventadas: `prices[ticker]` es la lista de cierres diarios (la última es el precio de ahora).
+    Los «XXX-EUR»/«XXX-USD» son cripto, como en Yahoo: instrumentType CRYPTOCURRENCY y la moneda del par."""
+    def __init__(self, prices, currency=None, rate=1.10, caps=None, step=DAY):
         super().__init__(session=NoNet())
-        self.prices, self.currency, self.rate = prices, currency or {}, rate
+        self.prices, self.currency, self.rate, self.caps, self.step = prices, currency or {}, rate, caps, step
+        self.summaries = []
 
     async def chart(self, ticker, range_, interval, ttl=0):
         if ticker.startswith("EUR"):
@@ -37,12 +43,22 @@ class FakeYahoo(Yahoo):
         else:
             cs = self.prices[ticker]
         t0 = 1_700_000_000
-        return {"meta": {"currency": self.currency.get(ticker, "USD"), "regularMarketPrice": cs[-1],
-                         "shortName": f"{ticker} Inc.", "fullExchangeName": "NasdaqGS"},
-                "t": [t0 + i * DAY for i in range(len(cs))], "o": cs, "h": [c * 1.01 for c in cs],
+        crypto = E.looks_crypto(ticker)
+        meta = {"currency": ticker.rsplit("-", 1)[1] if crypto else self.currency.get(ticker, "USD"),
+                "regularMarketPrice": cs[-1], "fullExchangeName": "CCC" if crypto else "NasdaqGS",
+                "shortName": f"{ticker.split('-')[0]} {ticker.rsplit('-', 1)[1]}" if crypto else f"{ticker} Inc."}
+        if crypto:
+            meta["instrumentType"] = "CRYPTOCURRENCY"
+        return {"meta": meta, "t": [t0 + i * self.step for i in range(len(cs))], "o": cs, "h": [c * 1.01 for c in cs],
                 "l": [c * 0.99 for c in cs], "c": cs}
 
+    async def quotes(self, symbols, ttl):
+        if self.caps is None:
+            raise YahooError("sin cotizaciones")
+        return {t: {"symbol": t, "marketCap": c, "currency": t.rsplit("-", 1)[1]} for t, c in self.caps.items()}
+
     async def summary(self, ticker, modules, ttl):
+        self.summaries.append(ticker)
         if "calendarEvents" in modules:
             return {"calendarEvents": {"earnings": {"earningsDate": []}}}
         return {"financialData": {"recommendationKey": "buy", "targetMeanPrice": {"raw": 200}},
@@ -243,11 +259,196 @@ def test_png_chart():
     assert png[:8] == b"\x89PNG\r\n\x1a\n" and price_chart([1]) is None
 
 
+# ---------- Cripto ----------
+
+def tiny(n=370, start=3e-6, step=1e-9):
+    """Una moneda de 0,000003 € en tendencia alcista (como SHIB): con dos decimales todo sería 0."""
+    return [start + i * step for i in range(n)]
+
+
+def test_crypto_helpers():
+    assert E.symbol("BTC-EUR") == "BTC" and E.symbol("UNI7083-EUR") == "UNI" and E.symbol("AAPL") == "AAPL"
+    assert E.looks_crypto("BTC-EUR") and E.looks_crypto("HYPE32196-USD")
+    assert not E.looks_crypto("BRK-B") and not E.looks_crypto("SAN.MC") and not E.looks_crypto("EURUSD=X")
+    assert E.is_stable("USDT-EUR") and E.is_stable("USDC-USD") and E.is_stable("USD1-USD") and not E.is_stable("BTC-EUR")
+    assert not set(map(E.symbol, E.CRYPTO_POOL)) & E.STABLECOINS  # el top no lleva monedas estables
+    assert all(E.TICKER_RE.match(t) and E.looks_crypto(t) for t in E.CRYPTO_POOL)
+    # Antes de esto no había campo «asset»: lo guardado sin él es una acción, salvo que el ticker sea un par cripto
+    assert not E.is_crypto({"ticker": "MU"}) and E.is_crypto({"ticker": "BTC-EUR"})
+    assert E.is_crypto({"ticker": "X"}, {"asset": "crypto"}) and not E.is_crypto({"ticker": "BTC-EUR", "asset": "stock"})
+    assert E.rp(151.8299) == 151.83 and E.rp(151.8299, True) == 151.83  # las acciones, a céntimos como siempre
+    assert E.rp(3.0612345e-6, True) == 3.06123e-6 and E.rp(0.731549, True) == 0.731549
+    assert E.rp(43836.6123, True) == 43836.6 and E.rp(123456.789, True) == 123456.79
+    assert E.eur(3.06e-6, 1) == "0,00000306 €" and E.eur(0.5, 1) == "0,50 €" and E.eur(0.7315, 1) == "0,7315 €"
+    assert E.eur(43836.61, 1) == "43.836,61 €"
+
+
+def test_crypto_market_data_is_24_7_and_keeps_tiny_prices(tmp_path):
+    st = stocks(tmp_path, {"SHIB-EUR": tiny(), "AAA": rising()})
+    m = asyncio.run(st.market("SHIB-EUR"))
+    assert m["asset"] == "crypto" and m["symbol"] == "SHIB" and m["name"] == "SHIB" and m["currency"] == "EUR"
+    assert m["rate"] == 1.0 and m["price"] == m["price_eur"] == pytest.approx(tiny()[-1], rel=1e-5) and m["price"] > 0
+    assert 0 < m["sma200"] < m["sma50"] < m["price"] and m["trend"] == "alcista"
+    assert m["week52_low"] == pytest.approx(tiny()[-365], rel=1e-5)  # un año de cripto son 365 velas, no 252
+    assert m["change_5d_pct"] == pytest.approx((tiny()[-1] / tiny()[-8] - 1) * 100, abs=0.01)  # 7 días
+    assert m["market_state"] == "open" and m["earnings"] is None and m["stable"] is False
+    assert st.y.summaries == [] and st.y.s.calls == []  # ni resultados ni CNBC para una cripto
+    s = asyncio.run(st.market("AAA"))
+    assert s["asset"] == "stock" and s["symbol"] == "AAA" and "AAA" in st.y.summaries  # las acciones, igual que antes
+    assert E.market_open({"instrumentType": "CRYPTOCURRENCY", "currentTradingPeriod": {"regular": {"start": 0, "end": 1}}}, 99)
+    assert E.auto_zone(m) and E.auto_zone(m)[0] > 0  # la zona automática tampoco se queda en 0
+
+
+def test_stablecoins_give_no_signals(tmp_path):
+    st = stocks(tmp_path, {"USDT-EUR": [0.92] * 200 + [0.95] * 100 + [0.90] * 70})
+    m = asyncio.run(st.market("USDT-EUR"))
+    assert m["stable"] and E.auto_zone(m) is None
+    h = {"approx_entry_price_usd": 1.2}  # -25 %: en una acción saltaría el stop
+    assert E.recommend_holding(h, None, m)["verdict"] == "MANTENER"
+    assert E.recommend_watchlist({"entry_zone": [0.5, 1]}, m, True)["verdict"] == "ESTABLE"
+    assert E.discover_verdict(m, None)["verdict"] == "ESTABLE"
+
+
+def test_coarse_history_gives_no_signals(tmp_path):
+    # Así da Yahoo el histórico de SHIB: redondeado a 0,000001 (3e-6 durante semanas, luego 4e-6…), precio de ahora bien
+    shib = [4e-6] * 200 + [3e-6] * 100 + [4e-6] * 30 + [3e-6] * 39 + [3.06e-6]
+    st = stocks(tmp_path, {"SHIB-EUR": shib, "BTC-EUR": rising()})
+    m = asyncio.run(st.market("SHIB-EUR"))
+    assert m["coarse"] and not m["stable"] and m["change_pct"] is None and m["change_5d_pct"] is None
+    assert m["price"] == 3.06e-6 and E.auto_zone(m) is None
+    assert not asyncio.run(st.market("BTC-EUR"))["coarse"]
+    assert E.discover_verdict(m, None)["verdict"] == "SIN SEÑAL"
+    assert E.recommend_watchlist({"entry_zone": [1e-6, 5e-6]}, m, True)["verdict"] == "SIN SEÑAL"
+    assert E.recommend_holding({"approx_entry_price_usd": 3e-6}, None, m)["verdict"] == "MANTENER"  # +2 %
+    assert E.recommend_holding({"approx_entry_price_usd": 4e-6}, None, m)["verdict"] == "VENDER"  # -23,5 %: stop manual
+    assert E.recommend_holding({"approx_entry_price_usd": 2e-6}, {"target": 3e-6}, m)["verdict"] == "CONSIDERAR VENTA PARCIAL"
+
+
+def test_crypto_rules():
+    c = dict(asset="crypto")
+    h = {"approx_entry_price_usd": 100.0}
+    # +18 % en una semana: en una acción ya es «recoger parte», en cripto es una semana normal
+    assert E.recommend_holding(h, None, market(price=110, change_5d_pct=18, rsi14=72))["verdict"] == "CONSIDERAR VENTA PARCIAL"
+    assert E.recommend_holding(h, None, market(price=110, change_5d_pct=18, rsi14=72, **c))["verdict"] == "MANTENER"
+    assert E.recommend_holding(h, None, market(price=110, change_5d_pct=30, rsi14=72, **c))["verdict"] == "CONSIDERAR VENTA PARCIAL"
+    assert E.recommend_holding(h, None, market(price=80, **c))["verdict"] == "VENDER"  # el stop sigue valiendo
+    # Sin analistas: dentro de la zona técnica no pasa de «posible entrada», con o sin valoración
+    rec = E.discover_verdict(market(**c), None)
+    assert rec["verdict"] == "POSIBLE ENTRADA" and rec["candidate"] and "solo técnico" in " ".join(rec["detail"])
+    assert E.discover_verdict(market(**c), {"rating": "buy"})["verdict"] == "POSIBLE ENTRADA"
+    assert "fundamentales" in E.discover_verdict(market(price=120, rsi14=35, **c), None)["reason"]
+    assert E.discover_verdict(market(price=120, rsi14=80, **c), None)["verdict"] == "SOBRECALENTADO"
+
+
+def test_crypto_buy_with_quantity_and_own_limit(tmp_path):
+    st = stocks(tmp_path, {"A": rising(), "B": rising(), "C": rising(), "BTC-EUR": rising(start=40000, step=10),
+                           "ETH-EUR": rising(), "SOL-EUR": rising()})
+    asyncio.run(st.set_cash(1000))
+    for t in ("A", "B", "C", "BTC-EUR", "ETH-EUR", "SOL-EUR"):
+        asyncio.run(st.add_watch(t))
+    assert st.store.watchlist()["watchlist"][3]["asset"] == "crypto"
+    assert "asset" not in st.store.watchlist()["watchlist"][0]  # las acciones se guardan como antes
+    asyncio.run(st.buy("A", 10))
+    asyncio.run(st.buy("B", 10))  # acciones llenas (máximo 2)…
+    h = asyncio.run(st.buy("BTC-EUR", 50, "0,00117"))  # …pero la cripto va aparte; coma decimal, como en el móvil
+    assert h["asset"] == "crypto" and h["approx_shares"] == 0.00117 and h["usd_eur_rate"] == 1.0
+    assert h["approx_entry_price_eur"] == pytest.approx(50 / 0.00117, rel=1e-5)  # lo que pagaste de verdad
+    p = asyncio.run(st.portfolio())
+    assert (p["stock_positions"], p["crypto_positions"], p["max_crypto"]) == (2, 1, 2)
+    assert not p["positions_free"] and p["crypto_free"]
+    verdicts = {w["ticker"]: w["recommendation"]["verdict"] for w in p["watchlist"]}
+    assert verdicts["C"] == "CARTERA LLENA" and verdicts["ETH-EUR"] != "CARTERA LLENA"
+    btc = next(x for x in p["holdings"] if x["ticker"] == "BTC-EUR")
+    assert btc["value_eur"] == pytest.approx(0.00117 * rising(start=40000, step=10)[-1], abs=0.01)
+    # Sin cantidad: se estima con el precio de ahora, con 8 decimales (no 4: 0,0006 BTC sería un 4 % de error)
+    e = asyncio.run(st.buy("ETH-EUR", 0.37))
+    assert e["approx_shares"] == round(0.37 / rising()[-1], 8) and e["approx_shares"] != round(0.37 / rising()[-1], 4)
+    with pytest.raises(P.StocksError, match="ya tienes 2 posiciones en cripto"):
+        asyncio.run(st.buy("SOL-EUR", 10))
+    with pytest.raises(P.StocksError, match="cantidad"):
+        asyncio.run(st.buy("C", 10, "-1"))
+    sale = asyncio.run(st.sell("BTC-EUR"))
+    assert sale["asset"] == "crypto" and sale["realized_pl_eur"] == pytest.approx(0.00117 * rising(start=40000, step=10)[-1] - 50, abs=0.01)
+    assert asyncio.run(st.portfolio())["crypto_free"]
+
+
+def test_old_files_count_as_stocks(tmp_path):
+    # Una cartera de antes (sin «asset») con las posiciones de acciones llenas: la cripto sigue teniendo sitio
+    (tmp_path / "stocks").mkdir()
+    (tmp_path / "stocks" / "holdings.json").write_text(json.dumps({"holdings": [
+        {"ticker": t, "invested_eur": 100, "approx_shares": 1, "approx_entry_price_usd": 110} for t in ("A", "B")]}))
+    (tmp_path / "stocks" / "watchlist.json").write_text(json.dumps({"watchlist": [{"ticker": "C"}, {"ticker": "BTC-EUR"}]}))
+    p = asyncio.run(stocks(tmp_path, {t: rising() for t in ("A", "B", "C", "BTC-EUR")}).portfolio())
+    assert (p["stock_positions"], p["crypto_positions"]) == (2, 0)
+    assert [w["recommendation"]["verdict"] == "CARTERA LLENA" for w in p["watchlist"]] == [True, False]
+
+
+def test_crypto_top_by_market_cap(tmp_path):
+    prices = {t: rising() for t in E.CRYPTO_POOL}
+    caps = {t: 1e9 for t in E.CRYPTO_POOL} | {"ETH-EUR": 5e11, "HYPE32196-USD": 6e11}  # Hyperliquid, en dólares
+    st = stocks(tmp_path, prices, caps=caps, rate=2.0)
+    asyncio.run(st.add_watch("BTC-EUR"))
+    top = asyncio.run(st.crypto_top(3))
+    assert top["by_cap"] and top["pool"] == len(E.CRYPTO_POOL)
+    assert [c["ticker"] for c in top["coins"]] == ["ETH-EUR", "HYPE32196-USD", "BTC-EUR"]  # 6e11 $ = 3e11 €
+    assert top["coins"][1]["market_cap_eur"] == 3e11 and [c["rank"] for c in top["coins"]] == [1, 2, 3]
+    assert top["coins"][2]["status"] == "watched" and top["coins"][0]["status"] is None  # el top no esconde lo tuyo
+    assert all(c["recommendation"]["verdict"] for c in top["coins"])
+    assert top["coins"][1]["market"]["price_eur"] == round(rising()[-1] / 2, 2)  # de dólares a euros, como las acciones
+    assert len(asyncio.run(st.crypto_top(99))["coins"]) == 20
+    # Sin capitalización (Yahoo no da el «crumb»): el orden fijo del pool, y solo se piden las velas que se enseñan
+    st2 = stocks(tmp_path, prices)
+    top = asyncio.run(st2.crypto_top(2))
+    assert not top["by_cap"] and [c["ticker"] for c in top["coins"]] == list(E.CRYPTO_POOL)[:2]
+    assert set(k.split(":")[1] for k in st2.y._cache if k.startswith("market:")) == set(list(E.CRYPTO_POOL)[:2])
+
+
+def test_crypto_day_chart_is_last_24h(tmp_path):
+    # Velas de 15 min: la «sesión» de una cripto es todo el día, así que «Día» son las últimas 24 h, no desde las 00:00
+    n = 4 * 24 * 3
+    st = stocks(tmp_path, {"BTC-EUR": [100.0] * n, "AAA": [10.0] * n}, step=900)
+    ts, cs, _ = asyncio.run(st.series("BTC-EUR", "dia"))
+    assert len(ts) == 96 and ts[-1] - ts[0] == 86400 - 900
+    st.store.write("holdings.json", {"holdings": [{"ticker": "AAA", "approx_shares": 1, "invested_eur": 9},
+                                                  {"ticker": "BTC-EUR", "approx_shares": 0.5, "invested_eur": 50}]})
+    h = asyncio.run(st.history("dia"))
+    assert len(set(h["values_eur"])) == 1 and h["values_eur"][0] == pytest.approx(10 / 1.10 + 50, abs=0.01)
+    assert 0 < len(h["values_eur"]) <= 96
+    c = asyncio.run(stocks(tmp_path, {"SHIB-EUR": tiny()}).charts(["SHIB-EUR"], "anio"))
+    assert min(c["SHIB-EUR"]["prices"]) > 0  # con 4 decimales serían todo ceros
+
+
+def test_yahoo_quotes_uses_crumb():
+    class R:
+        def __init__(self, status, body=None, text=""):
+            self.status_code, self._body, self.text = status, body, text
+
+        def json(self):
+            return self._body
+
+    class Session:
+        def __init__(self):
+            self.urls = []
+
+        async def get(self, url, params=None, **kw):
+            self.urls.append((url, params))
+            if "getcrumb" in url:
+                return R(200, text="abc")
+            if "quote" in url:
+                return R(200, {"quoteResponse": {"result": [{"symbol": "BTC-EUR", "marketCap": 9e11}], "error": None}})
+            return R(200)
+
+    y = Yahoo(session=Session())
+    q = asyncio.run(y.quotes(["BTC-EUR", "ETH-EUR"], 60))
+    assert q["BTC-EUR"]["marketCap"] == 9e11
+    assert y.s.urls[-1][1] == {"symbols": "BTC-EUR,ETH-EUR", "crumb": "abc"}
+
+
 # ---------- API ----------
 
 @pytest.fixture
 def api(tmp_path, monkeypatch):
-    monkeypatch.setattr(P, "Yahoo", lambda: FakeYahoo({"AAA": rising()}))
+    monkeypatch.setattr(P, "Yahoo", lambda: FakeYahoo({"AAA": rising(), "BTC-EUR": rising()}))
     p = tmp_path / "config.yml"
     p.write_text("modules: {stocks: {enabled: true}}")
     cfg = load_config(str(p), {"PANEL_PIN_HASH": auth.hash_pin("1234"), "PANEL_SECRET": "s",
@@ -271,6 +472,19 @@ def test_api(api):
     assert api.post("/api/stocks/digest").status_code == 400  # sin Telegram
     assert api.post("/api/stocks/holdings/AAA/sell").status_code == 200
     assert api.get("/modules/stocks/index.js").status_code == 200
+
+
+def test_api_crypto(api):
+    top = api.get("/api/stocks/crypto?limit=2").json()
+    assert [c["ticker"] for c in top["coins"]] == ["BTC-EUR", "ETH-EUR"]
+    assert top["coins"][0]["market"]["asset"] == "crypto" and top["coins"][1]["recommendation"]["verdict"] == "SIN DATOS"
+    assert api.post("/api/stocks/watchlist", json={"ticker": "btc-eur"}).status_code == 200
+    assert api.post("/api/stocks/watchlist/BTC-EUR/buy", json={"invested_eur": 20, "quantity": "nada"}).status_code == 400
+    h = api.post("/api/stocks/watchlist/BTC-EUR/buy", json={"invested_eur": 20, "quantity": 0.12345678}).json()
+    assert h["approx_shares"] == 0.12345678 and h["asset"] == "crypto"
+    p = api.get("/api/stocks").json()
+    assert p["crypto_positions"] == 1 and p["stock_positions"] == 0
+    assert api.get("/api/stocks/crypto?limit=1").json()["coins"][0]["status"] == "held"
 
 
 def test_api_needs_login(api):

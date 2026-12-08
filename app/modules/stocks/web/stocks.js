@@ -9,10 +9,24 @@ let timer = null;
 let shown = false;  // si se sale de la pestaña con una carga a medias, esa carga no debe volver a programarse
 let discover = null;  // lo último que encontró «Descubrir» (se reaprovecha al volver a la pestaña)
 let discLimit = 10;
+let cryptoTop = null;  // lo último del «Top cripto»
+let cryLimit = 10;
 
 try { range = localStorage.getItem("stocks-range") || range; } catch { /* sin almacenamiento */ }
 
 const money = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { style: "currency", currency: "EUR" }));
+// Un precio: con céntimos desde 1 €; por debajo, con 4 cifras significativas (0,7315 €, 0,00000306 €)
+const price = (v) => (v == null || Math.abs(v) >= 1 || v === 0 ? money(v)
+  : v.toLocaleString("es-ES", { style: "currency", currency: "EUR", minimumFractionDigits: 2,
+    maximumFractionDigits: Math.min(20, 3 - Math.floor(Math.log10(Math.abs(v)))) }));
+const isCrypto = (x) => (x.asset || x.market?.asset) === "crypto";
+const sym = (x) => (isCrypto(x) ? (x.market?.symbol || x.ticker.split("-")[0].replace(/([A-Z])\d+$/, "$1")) : x.ticker);
+// Cantidades: hasta 8 decimales (satoshis), sin ceros de relleno
+const qty = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { maximumFractionDigits: 8 }));
+// Capitalización: siempre en millones o en miles de millones, para poder comparar de un vistazo
+const bigMoney = (v) => (v == null ? "—" : v >= 1e9
+  ? `${(v / 1e9).toLocaleString("es-ES", { maximumFractionDigits: 1 })} mil M €`
+  : `${Math.round(v / 1e6).toLocaleString("es-ES")} M €`);
 const pct = (v, d = 2) => (v == null ? "" : `${v >= 0 ? "+" : ""}${v.toFixed(d)} %`);
 const conf = (c) => ({ ALTA: "ok", MEDIA: "warn", BAJA: "bad" }[c] || "");
 
@@ -99,18 +113,18 @@ function reasons(rec) {
 
 function card(item, { rank, extra, actions, zone } = {}) {
   const m = item.market || {}, rec = item.recommendation || {};
-  const price = el("span", { class: "stk-price mono" }, money(m.price_eur));
+  const priceEl = el("span", { class: "stk-price mono" }, price(m.price_eur));
   const change = el("span", { class: `stk-chg ${(m.change_pct || 0) >= 0 ? "up" : "down"}` }, m.change_pct != null ? pct(m.change_pct) : "");
   const slot = el("div", { class: "stk-chart", "data-ticker": item.ticker });
-  slot._opts = { zone, price, change, buy: item.bought_at };
+  slot._opts = { zone, price: priceEl, change, buy: item.bought_at };
   return el("article", { class: "stk-card" },
     el("div", { class: "stk-head" },
       el("div", { class: "stk-name" },
-        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, item.ticker),
-        el("span", { class: "muted small ellipsis" }, item.name || m.name || "")),
+        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, sym(item)),
+        el("span", { class: "muted small ellipsis" }, item.name || m.name || "", isCrypto(item) && !rank ? " · cripto" : "")),
       el("span", { class: `badge ${conf(rec.confidence)}` }, rec.verdict || "—",
         rec.confidence && rec.confidence !== "N/A" ? ` · ${rec.confidence}` : "")),
-    el("div", { class: "stk-price-row" }, price, change),
+    el("div", { class: "stk-price-row" }, priceEl, change),
     slot, extra, reasons(rec), actions);
 }
 
@@ -118,31 +132,38 @@ function holdingCard(h) {
   const extra = el("div", { class: "stk-kv small" },
     el("span", {}, "Invertido ", el("b", {}, money(h.invested_eur))),
     el("span", {}, "Vale ", el("b", {}, money(h.value_eur))),
-    el("span", { class: (h.pl_eur || 0) >= 0 ? "up" : "down" }, el("b", {}, `${h.pl_eur >= 0 ? "+" : ""}${money(h.pl_eur)} (${pct(h.pl_pct, 1)})`)));
+    el("span", { class: (h.pl_eur || 0) >= 0 ? "up" : "down" }, el("b", {}, `${h.pl_eur >= 0 ? "+" : ""}${money(h.pl_eur)} (${pct(h.pl_pct, 1)})`)),
+    isCrypto(h) ? el("span", {}, "Tienes ", el("b", { class: "mono" }, `${qty(h.approx_shares)} ${sym(h)}`)) : null);
+  const s = sym(h);
   const sell = el("button", { class: "btn btn-sm btn-danger", onclick: () => {
-    if (!confirm(`¿Has vendido ${h.ticker}?\n\nSe quita de la cartera y se apunta la venta al precio de ahora. No se ejecuta ninguna orden: hazla en tu bróker.`)) return;
-    act(() => api(`/api/stocks/holdings/${h.ticker}/sell`, { method: "POST" }), `${h.ticker} vendida`);
+    if (!confirm(`¿Has vendido ${s}?\n\nSe quita de la cartera y se apunta la venta al precio de ahora. No se ejecuta ninguna orden: hazla en tu bróker.`)) return;
+    act(() => api(`/api/stocks/holdings/${h.ticker}/sell`, { method: "POST" }), `${s} vendida`);
   } }, "Vender");
   return card(h, { extra, actions: el("div", { class: "btn-row" }, sell) });
 }
 
 function watchCard(w) {
-  const m = w.market || {};
+  const m = w.market || {}, s = sym(w), cry = isCrypto(w);
   const zone = w.entry_zone && m.rate ? w.entry_zone.map((v) => v / m.rate) : null;
   const extra = el("div", { class: "stk-kv small" },
-    el("span", {}, "Zona ", el("b", {}, zone ? `${money(zone[0])} – ${money(zone[1])}` : "—")),
-    el("span", {}, "RSI ", el("b", {}, m.rsi14 ?? "—")));
+    el("span", {}, "Zona ", el("b", {}, zone ? `${price(zone[0])} – ${price(zone[1])}` : "—")),
+    el("span", {}, "RSI ", el("b", {}, m.coarse ? "—" : m.rsi14 ?? "—")));
   const amount = el("input", { type: "number", step: "any", inputmode: "decimal", placeholder: "€ a invertir" });
+  // En cripto el exchange dice exactamente cuánto recibes (con la comisión y el diferencial ya descontados)
+  const units = cry ? el("input", { type: "text", inputmode: "decimal", placeholder: `${s} recibidos`, autocomplete: "off",
+    title: "Opcional: la cantidad exacta que te dio el exchange. Sin ella se calcula con el precio de ahora." }) : null;
   const buy = el("button", { class: "btn btn-sm btn-primary", onclick: () => {
     const v = parseFloat(amount.value);
     if (!(v > 0)) { amount.focus(); toast("Escribe cuántos € has invertido", true); return; }
-    if (!confirm(`¿Apunto la compra de ${w.ticker} por ${money(v)}?\n\nNo se ejecuta ninguna orden: hazla en tu bróker.`)) return;
-    act(() => api(`/api/stocks/watchlist/${w.ticker}/buy`, { method: "POST", body: { invested_eur: v } }), `${w.ticker} a cartera`);
+    const q = units?.value.trim() ? Number(units.value.trim().replace(",", ".")) : null;
+    if (q != null && !(q > 0)) { units.focus(); toast(`La cantidad de ${s} tiene que ser un número mayor que 0`, true); return; }
+    if (!confirm(`¿Apunto la compra de ${q ? `${qty(q)} ${s}` : s} por ${money(v)}?\n\nNo se ejecuta ninguna orden: hazla en tu bróker.`)) return;
+    act(() => api(`/api/stocks/watchlist/${w.ticker}/buy`, { method: "POST", body: { invested_eur: v, ...(q ? { quantity: q } : {}) } }), `${s} a cartera`);
   } }, "Comprar");
-  const drop = el("button", { class: "btn btn-sm", "aria-label": `Dejar de seguir ${w.ticker}`, onclick: () => {
-    if (confirm(`¿Dejar de seguir ${w.ticker}?`)) act(() => api(`/api/stocks/watchlist/${w.ticker}`, { method: "DELETE" }));
+  const drop = el("button", { class: "btn btn-sm", "aria-label": `Dejar de seguir ${s}`, onclick: () => {
+    if (confirm(`¿Dejar de seguir ${s}?`)) act(() => api(`/api/stocks/watchlist/${w.ticker}`, { method: "DELETE" }));
   } }, "✕");
-  return card(w, { zone, extra, actions: el("div", { class: "stk-buy" }, amount, buy, drop) });
+  return card(w, { zone, extra, actions: el("div", { class: `stk-buy${cry ? " stk-buy-wrap" : ""}` }, amount, units, buy, drop) });
 }
 
 function discoverCard(p, i) {
@@ -163,6 +184,29 @@ function discoverCard(p, i) {
   return card(p, { rank: i + 1, actions: el("div", { class: "btn-row" }, add) });
 }
 
+function cryptoCard(c) {
+  const m = c.market || {};
+  const extra = el("div", { class: "stk-kv small" },
+    c.market_cap_eur ? el("span", {}, "Capitalización ", el("b", {}, bigMoney(c.market_cap_eur))) : null,
+    el("span", {}, "RSI ", el("b", {}, m.coarse ? "—" : m.rsi14 ?? "—")),
+    m.change_5d_pct != null ? el("span", { class: m.change_5d_pct >= 0 ? "up" : "down" }, "7 días ", el("b", {}, pct(m.change_5d_pct, 1))) : null);
+  const add = el("button", { class: "btn btn-sm", disabled: !!c.status, onclick: async () => {
+    add.disabled = true;
+    add.textContent = "Añadiendo…";
+    try {
+      await api("/api/stocks/watchlist", { method: "POST", body: { ticker: c.ticker } });
+      c.status = "watched";
+      add.textContent = "✓ En seguimiento";
+      load();
+    } catch (e) {
+      add.disabled = false;
+      add.textContent = "+ Seguir";
+      toast(e.message, true);
+    }
+  } }, { held: "✓ En cartera", watched: "✓ En seguimiento" }[c.status] || "+ Seguir");
+  return card(c, { rank: c.rank, extra, actions: el("div", { class: "btn-row" }, add) });
+}
+
 /* ---------- Pintar ---------- */
 
 function render() {
@@ -180,18 +224,36 @@ function render() {
     el("span", {}, "Invertido ", el("b", {}, money(d.invested_eur))),
     d.invested_eur ? el("span", { class: pl >= 0 ? "up" : "down" }, "Abierto ", el("b", {}, `${pl >= 0 ? "+" : ""}${money(pl)}`)) : null,
     el("span", { class: d.realized_pl_eur >= 0 ? "up" : "down" }, "Cerrado ", el("b", {}, `${d.realized_pl_eur >= 0 ? "+" : ""}${money(d.realized_pl_eur)}`)));
-  $("stk-pos-count").textContent = `${d.holdings.length}/${d.max_positions}`;
+  // Acciones y cripto tienen cada una su máximo; lo de cripto solo sale si tienes o sigues alguna
+  const anyCrypto = d.crypto_positions || d.watchlist.some(isCrypto);
+  $("stk-pos-count").textContent = `${d.stock_positions ?? d.holdings.length}/${d.max_positions}`
+    + (anyCrypto ? ` · cripto ${d.crypto_positions}/${d.max_crypto}` : "");
   $("stk-holdings").replaceChildren(...(d.holdings.length ? d.holdings.map(holdingCard)
     : [el("p", { class: "muted small" }, "Sin posiciones.")]));
   $("stk-watch").replaceChildren(...(d.watchlist.length ? d.watchlist.map(watchCard)
     : [el("p", { class: "muted small" }, "No sigues ningún valor.")]));
   $("stk-sold").replaceChildren(...d.sold.slice(0, 12).map((s) => {
     const r = s.realized_pl_eur;  // en euros, con el cambio de cada momento
-    return el("li", {}, el("span", {}, el("b", {}, s.ticker), el("span", { class: "muted small" }, ` ${when(s.sold_at)}`)),
+    return el("li", {}, el("span", {}, el("b", {}, sym(s)), el("span", { class: "muted small" }, ` ${when(s.sold_at)}`)),
       el("span", { class: `mono ${r >= 0 ? "up" : "down"}` }, `${r >= 0 ? "+" : ""}${money(r)}${s.invested_eur ? ` (${pct(r / s.invested_eur * 100, 1)})` : ""}`));
   }));
   if (!d.sold.length) $("stk-sold").append(el("li", { class: "muted small" }, "Nada todavía."));
   renderDiscover();
+  renderCrypto();
+}
+
+function renderCrypto() {
+  if (!cryptoTop) return;
+  if (data) {  // lo que acabas de seguir, comprar o vender, sin volver a preguntar a Yahoo
+    const held = new Set(data.holdings.map((h) => h.ticker)), watched = new Set(data.watchlist.map((w) => w.ticker));
+    for (const c of cryptoTop.coins) c.status = held.has(c.ticker) ? "held" : watched.has(c.ticker) ? "watched" : null;
+  }
+  $("stk-crypto").replaceChildren(...(cryptoTop.coins.length ? cryptoTop.coins.map(cryptoCard)
+    : [el("p", { class: "muted small" }, "Sin datos de cripto ahora mismo.")]));
+  const more = $("stk-cry-more");
+  more.hidden = cryptoTop.pool <= 10;
+  more.textContent = cryLimit >= 20 ? "Top 10" : "Top 20";
+  charts(cryptoTop.coins.map((c) => c.ticker));
 }
 
 function renderDiscover() {
@@ -218,7 +280,7 @@ async function charts(tickers) {
     const o = slot._opts || {};
     const live = o.price?.textContent;
     chart(slot, s.prices, { labels: s.labels, zone: zoneOn ? o.zone : null, marks: o.buy ? [o.buy] : [],
-      onHover: (i) => { if (o.price) o.price.textContent = i == null ? live : money(s.prices[i]); } });
+      onHover: (i) => { if (o.price) o.price.textContent = i == null ? live : price(s.prices[i]); } });
     if (o.change && s.prices.length > 1) {  // la variación del rango elegido
       const a = s.prices.find((v) => v != null), b = s.prices[s.prices.length - 1];
       o.change.textContent = pct((b - a) / a * 100);
@@ -279,6 +341,22 @@ async function scan(limit) {
   }
 }
 
+async function scanCrypto(limit) {
+  cryLimit = limit;
+  const btn = $("stk-cry-btn");
+  btn.disabled = true;
+  $("stk-crypto").replaceChildren(el("p", { class: "muted small" }, "Mirando las monedas…"));
+  try {
+    cryptoTop = await api(`/api/stocks/crypto?limit=${limit}`);
+    renderCrypto();
+  } catch (e) {
+    $("stk-crypto").replaceChildren(el("p", { class: "form-error" }, e.message));
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Refrescar";
+  }
+}
+
 /* ---------- Ciclo de vida ---------- */
 
 export function init() {
@@ -294,6 +372,8 @@ export function init() {
   }
   $("stk-disc-btn").onclick = () => scan(discLimit);
   $("stk-disc-more").onclick = () => scan(discLimit >= 20 ? 10 : 20);
+  $("stk-cry-btn").onclick = () => scanCrypto(cryLimit);
+  $("stk-cry-more").onclick = () => scanCrypto(cryLimit >= 20 ? 10 : 20);
   $("stk-add").addEventListener("submit", (e) => {
     e.preventDefault();
     const f = e.target;
@@ -312,6 +392,7 @@ export function show() {
   shown = true;
   load();
   if (!discover) scan(discLimit);
+  if (!cryptoTop) scanCrypto(cryLimit);
 }
 
 export function hide() {

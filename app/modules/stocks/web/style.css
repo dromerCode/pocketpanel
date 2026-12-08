@@ -32,6 +32,9 @@
 .stk-buy { display: flex; gap: 6px; min-width: 0; }
 .stk-buy .btn { flex: none; white-space: nowrap; }
 .stk-buy input, .stk-add input { min-width: 0; flex: 1; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font-size: 14px; }
+.stk-buy-wrap { flex-wrap: wrap; }  /* cripto: € y cantidad recibida en una fila, «Comprar» y ✕ debajo */
+.stk-buy-wrap input { flex: 1 1 40%; }
+.stk-buy-wrap .btn-primary { flex: 1; }
 .stk-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-width: 560px; }
 .stk-add input[name="ticker"] { flex-basis: 100%; }
 .stk-add p { flex-basis: 100%; margin: 0; }
