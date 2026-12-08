@@ -43,3 +43,32 @@
 .stk-note { margin: 10px 0; }
 .stk-sold { list-style: none; margin: 0; padding: 0; }
 .stk-sold li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+
+/* Cripto: tarjetas con su propio color (violeta, distinto del verde/rojo/amarillo de los veredictos) y una «moneda» */
+#view-stocks { --stk-crypto: #b18cff; }
+.stk-filter { margin: 14px 0 2px; }
+.stk-name { flex: 1 1 auto; }
+.stk-card.is-crypto { border-color: color-mix(in srgb, var(--stk-crypto) 40%, var(--line));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--stk-crypto) 10%, var(--surface)), var(--surface) 60%);
+  box-shadow: inset 3px 0 0 var(--stk-crypto); }
+.stk-coin { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  font-weight: 800; font-size: 15px; color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / .35);
+  background: radial-gradient(circle at 32% 28%, hsl(var(--coin-h) 75% 66%), hsl(var(--coin-h) 65% 36%));
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .22), 0 0 0 1px hsl(var(--coin-h) 60% 30%); }
+.stk-tag { display: inline-block; vertical-align: middle; margin-left: 2px; padding: 1px 6px; border-radius: 99px;
+  border: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.stk-tag-crypto { color: var(--stk-crypto); border-color: color-mix(in srgb, var(--stk-crypto) 50%, transparent);
+  background: color-mix(in srgb, var(--stk-crypto) 14%, transparent); }
+.stk-sold .stk-tag { margin: 0 2px; }
+.stk-twin { margin: 0; padding: 6px 9px; border-radius: 8px; background: #3a3014; color: var(--warn); }
+.stk-twin .linklike { color: inherit; }
+.btn-row .stk-drop { flex: none; }
+.stk-options { flex-basis: 100%; display: grid; gap: 6px; }
+.stk-options:empty { display: none; }
+.stk-options > p { margin: 0; }
+.stk-option { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; text-align: left;
+  font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.stk-option.is-crypto { box-shadow: inset 3px 0 0 var(--stk-crypto); }
+.stk-option:disabled { opacity: .6; cursor: default; }
+.stk-option .stk-coin { width: 28px; height: 28px; font-size: 13px; }
+.stk-option-main { display: grid; flex: 1; min-width: 0; }

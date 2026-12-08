@@ -30,9 +30,10 @@ class NoNet:
 class FakeYahoo(Yahoo):
     """Series inventadas: `prices[ticker]` es la lista de cierres diarios (la última es el precio de ahora).
     Los «XXX-EUR»/«XXX-USD» son cripto, como en Yahoo: instrumentType CRYPTOCURRENCY y la moneda del par."""
-    def __init__(self, prices, currency=None, rate=1.10, caps=None, step=DAY):
+    def __init__(self, prices, currency=None, rate=1.10, caps=None, step=DAY, kinds=None):
         super().__init__(session=NoNet())
         self.prices, self.currency, self.rate, self.caps, self.step = prices, currency or {}, rate, caps, step
+        self.kinds = kinds or {}  # instrumentType de las que no son cripto (ETF…); sin él, como antes, ninguno
         self.summaries = []
 
     async def chart(self, ticker, range_, interval, ttl=0):
@@ -49,6 +50,8 @@ class FakeYahoo(Yahoo):
                 "shortName": f"{ticker.split('-')[0]} {ticker.rsplit('-', 1)[1]}" if crypto else f"{ticker} Inc."}
         if crypto:
             meta["instrumentType"] = "CRYPTOCURRENCY"
+        elif ticker in self.kinds:
+            meta["instrumentType"] = self.kinds[ticker]
         return {"meta": meta, "t": [t0 + i * self.step for i in range(len(cs))], "o": cs, "h": [c * 1.01 for c in cs],
                 "l": [c * 0.99 for c in cs], "c": cs}
 
@@ -418,6 +421,45 @@ def test_crypto_day_chart_is_last_24h(tmp_path):
     assert min(c["SHIB-EUR"]["prices"]) > 0  # con 4 decimales serían todo ceros
 
 
+def test_search_finds_crypto_by_symbol_and_name(tmp_path):
+    # «BTC» en bolsa es un ETF de Grayscale: salen las dos, la cripto primero y cada una con su etiqueta
+    st = stocks(tmp_path, {"BTC": rising(), "AAA": rising(), "BTC-EUR": rising(), "XYZ-EUR": rising()},
+                kinds={"BTC": "ETF", "AAA": "EQUITY"})
+    r = asyncio.run(st.search("btc"))
+    assert [(o["ticker"], o["asset"], o["kind"]) for o in r["options"]] == [("BTC-EUR", "crypto", "Cripto"), ("BTC", "stock", "ETF")]
+    assert r["ambiguous"] and r["options"][0]["name"] == "Bitcoin" and r["options"][1]["name"] == "BTC Inc."
+    r = asyncio.run(st.search("Bitcoin"))  # por nombre: Bitcoin antes que Bitcoin Cash, y no es ambiguo (otro símbolo)
+    assert [o["ticker"] for o in r["options"]] == ["BTC-EUR", "BCH-EUR"] and not r["ambiguous"]
+    assert [o["ticker"] for o in asyncio.run(st.search("solána"))["options"]] == ["SOL-EUR"]  # sin tildes
+    assert [o["ticker"] for o in asyncio.run(st.search(" ETH "))["options"]] == ["ETH-EUR"]  # el ETF ETH aquí no existe
+    assert [(o["ticker"], o["kind"]) for o in asyncio.run(st.search("aaa"))["options"]] == [("AAA", "Acción")]
+    assert [o["ticker"] for o in asyncio.run(st.search("btc-eur"))["options"]] == ["BTC-EUR"]
+    assert [o["ticker"] for o in asyncio.run(st.search("xyz"))["options"]] == ["XYZ-EUR"]  # fuera del top: se prueba el par
+    assert asyncio.run(st.search("nada"))["options"] == [] and asyncio.run(st.search(""))["options"] == []
+    asyncio.run(st.add_watch("BTC"))
+    assert [o["status"] for o in asyncio.run(st.search("BTC"))["options"]] == [None, "watched"]
+
+
+def test_stock_with_a_crypto_symbol_is_flagged_not_converted(tmp_path):
+    # Lo apuntado con el panel de antes como «BTC» (el ETF) sigue siendo eso: se avisa y se puede quitar sin venta
+    st = stocks(tmp_path, {"BTC": rising(), "AAA": rising()}, kinds={"BTC": "ETF"})
+    m = asyncio.run(st.market("BTC"))
+    assert m["asset"] == "stock" and m["instrument"] == "ETF" and m["crypto_twin"] == "BTC-EUR"
+    assert asyncio.run(st.market("AAA"))["crypto_twin"] is None
+    assert E.crypto_twin("BTC-EUR") is None and E.crypto_twin("UNI") == "UNI7083-EUR"
+    asyncio.run(st.set_cash(100))
+    asyncio.run(st.add_watch("BTC"))
+    asyncio.run(st.buy("BTC", 40))
+    assert st.store.holdings()["cash_eur"] == 59  # 100 - 40 - 1 de comisión
+    assert asyncio.run(st.portfolio())["holdings"][0]["market"]["crypto_twin"] == "BTC-EUR"
+    assert asyncio.run(st.remove_holding("btc"))["cash_eur"] == 99  # lo invertido vuelve; la comisión no
+    hs = st.store.holdings()
+    assert hs["holdings"] == [] and hs["sold"] == [] and hs["removed"][0]["ticker"] == "BTC"
+    assert asyncio.run(st.portfolio())["realized_pl_eur"] == 0
+    with pytest.raises(P.StocksError, match="no está en cartera"):
+        asyncio.run(st.remove_holding("BTC"))
+
+
 def test_yahoo_quotes_uses_crumb():
     class R:
         def __init__(self, status, body=None, text=""):
@@ -485,6 +527,9 @@ def test_api_crypto(api):
     p = api.get("/api/stocks").json()
     assert p["crypto_positions"] == 1 and p["stock_positions"] == 0
     assert api.get("/api/stocks/crypto?limit=1").json()["coins"][0]["status"] == "held"
+    assert [o["ticker"] for o in api.get("/api/stocks/search?q=bitcoin").json()["options"]] == ["BTC-EUR", "BCH-EUR"]
+    assert api.delete("/api/stocks/holdings/BTC-EUR").json()["ticker"] == "BTC-EUR"
+    assert api.delete("/api/stocks/holdings/BTC-EUR").status_code == 400
 
 
 def test_api_needs_login(api):

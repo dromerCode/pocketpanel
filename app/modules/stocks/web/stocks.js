@@ -11,16 +11,32 @@ let discover = null;  // lo último que encontró «Descubrir» (se reaprovecha 
 let discLimit = 10;
 let cryptoTop = null;  // lo último del «Top cripto»
 let cryLimit = 10;
+let filter = "all";  // Todo / Acciones / Cripto (se recuerda)
 
 try { range = localStorage.getItem("stocks-range") || range; } catch { /* sin almacenamiento */ }
+try { filter = localStorage.getItem("stocks-filter") || filter; } catch { /* sin almacenamiento */ }
+if (!["all", "stock", "crypto"].includes(filter)) filter = "all";
 
 const money = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { style: "currency", currency: "EUR" }));
 // Un precio: con céntimos desde 1 €; por debajo, con 4 cifras significativas (0,7315 €, 0,00000306 €)
 const price = (v) => (v == null || Math.abs(v) >= 1 || v === 0 ? money(v)
   : v.toLocaleString("es-ES", { style: "currency", currency: "EUR", minimumFractionDigits: 2,
     maximumFractionDigits: Math.min(20, 3 - Math.floor(Math.log10(Math.abs(v)))) }));
-const isCrypto = (x) => (x.asset || x.market?.asset) === "crypto";
+// Lo apuntado al guardarlo, lo que dice Yahoo o, en lo guardado antes de que hubiera cripto, la forma del ticker
+const PAIR = /^[A-Z0-9]+-(EUR|USD|USDT|GBP|BTC|ETH)$/;
+const isCrypto = (x) => (x.asset || x.market?.asset || (PAIR.test(x.ticker || "") ? "crypto" : "stock")) === "crypto";
 const sym = (x) => (isCrypto(x) ? (x.market?.symbol || x.ticker.split("-")[0].replace(/([A-Z])\d+$/, "$1")) : x.ticker);
+const shows = (x) => filter === "all" || (filter === "crypto") === isCrypto(x);
+
+// La «moneda» de las tarjetas de cripto: un círculo con la inicial y un color propio de cada símbolo (sin iconos de fuera)
+function coin(s) {
+  let h = 0;
+  for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return el("span", { class: "stk-coin", style: `--coin-h:${h}`, "aria-hidden": "true" }, s.slice(0, 1));
+}
+const KIND = { ETF: "ETF", MUTUALFUND: "Fondo", INDEX: "Índice" };
+const tag = (x) => (isCrypto(x) ? el("span", { class: "stk-tag stk-tag-crypto" }, "Cripto")
+  : el("span", { class: "stk-tag" }, KIND[x.market?.instrument] || "Acción"));
 // Cantidades: hasta 8 decimales (satoshis), sin ceros de relleno
 const qty = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { maximumFractionDigits: 8 }));
 // Capitalización: siempre en millones o en miles de millones, para poder comparar de un vistazo
@@ -117,15 +133,30 @@ function card(item, { rank, extra, actions, zone } = {}) {
   const change = el("span", { class: `stk-chg ${(m.change_pct || 0) >= 0 ? "up" : "down"}` }, m.change_pct != null ? pct(m.change_pct) : "");
   const slot = el("div", { class: "stk-chart", "data-ticker": item.ticker });
   slot._opts = { zone, price: priceEl, change, buy: item.bought_at };
-  return el("article", { class: "stk-card" },
+  const cry = isCrypto(item);
+  return el("article", { class: `stk-card${cry ? " is-crypto" : ""}` },
     el("div", { class: "stk-head" },
+      cry ? coin(sym(item)) : null,
       el("div", { class: "stk-name" },
-        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, sym(item)),
-        el("span", { class: "muted small ellipsis" }, item.name || m.name || "", isCrypto(item) && !rank ? " · cripto" : "")),
+        // En «Descubrir» y el top la sección ya dice qué son: sin etiqueta, que en tarjetas estrechas partía la línea
+        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, sym(item), rank ? null : [" ", tag(item)]),
+        el("span", { class: "muted small ellipsis" }, item.name || m.name || "")),
       el("span", { class: `badge ${conf(rec.confidence)}` }, rec.verdict || "—",
         rec.confidence && rec.confidence !== "N/A" ? ` · ${rec.confidence}` : "")),
     el("div", { class: "stk-price-row" }, priceEl, change),
-    slot, extra, reasons(rec), actions);
+    twin(item), slot, extra, reasons(rec), actions);
+}
+
+// «BTC» de bolsa es un ETF, no Bitcoin. Lo guardado así no se cambia solo: se avisa y se ofrece seguir la cripto
+function twin(item) {
+  const t = item.market?.crypto_twin;
+  if (!t || isCrypto(item)) return null;
+  const s = t.split("-")[0].replace(/([A-Z])\d+$/, "$1");
+  const known = data && [...data.holdings, ...data.watchlist].some((x) => x.ticker === t);
+  return el("p", { class: "stk-twin small" }, `Esto es «${item.ticker}» de bolsa (${KIND[item.market?.instrument] || "acción"}), no la criptomoneda ${s}. `,
+    known ? el("span", { class: "muted" }, `${s} cripto ya está en tu lista.`)
+      : el("button", { class: "linklike", onclick: () => act(() => api("/api/stocks/watchlist", { method: "POST", body: { ticker: t } }), `${s} (cripto) en seguimiento`) },
+        `Seguir ${s} cripto`));
 }
 
 function holdingCard(h) {
@@ -139,7 +170,12 @@ function holdingCard(h) {
     if (!confirm(`¿Has vendido ${s}?\n\nSe quita de la cartera y se apunta la venta al precio de ahora. No se ejecuta ninguna orden: hazla en tu bróker.`)) return;
     act(() => api(`/api/stocks/holdings/${h.ticker}/sell`, { method: "POST" }), `${s} vendida`);
   } }, "Vender");
-  return card(h, { extra, actions: el("div", { class: "btn-row" }, sell) });
+  // Para un apunte equivocado (p. ej. el ETF «BTC» en vez de Bitcoin): fuera sin venta, lo invertido vuelve al efectivo
+  const drop = el("button", { class: "btn btn-sm stk-drop", title: "Quitar sin apuntar venta", "aria-label": `Quitar ${s} sin apuntar venta`, onclick: () => {
+    if (!confirm(`¿Quitar ${s} de la cartera sin apuntar ninguna venta?\n\nPara compras apuntadas por error: los ${money(h.invested_eur)} invertidos vuelven al efectivo y no cuenta como ganancia ni pérdida.`)) return;
+    act(() => api(`/api/stocks/holdings/${h.ticker}`, { method: "DELETE" }), `${s} quitada`);
+  } }, "Quitar");
+  return card(h, { extra, actions: el("div", { class: "btn-row" }, sell, drop) });
 }
 
 function watchCard(w) {
@@ -224,26 +260,38 @@ function render() {
     el("span", {}, "Invertido ", el("b", {}, money(d.invested_eur))),
     d.invested_eur ? el("span", { class: pl >= 0 ? "up" : "down" }, "Abierto ", el("b", {}, `${pl >= 0 ? "+" : ""}${money(pl)}`)) : null,
     el("span", { class: d.realized_pl_eur >= 0 ? "up" : "down" }, "Cerrado ", el("b", {}, `${d.realized_pl_eur >= 0 ? "+" : ""}${money(d.realized_pl_eur)}`)));
-  // Acciones y cripto tienen cada una su máximo; lo de cripto solo sale si tienes o sigues alguna
+  // Acciones y cripto tienen cada una su máximo; lo de cripto solo sale si tienes o sigues alguna (o si filtras por ella)
   const anyCrypto = d.crypto_positions || d.watchlist.some(isCrypto);
-  $("stk-pos-count").textContent = `${d.stock_positions ?? d.holdings.length}/${d.max_positions}`
-    + (anyCrypto ? ` · cripto ${d.crypto_positions}/${d.max_crypto}` : "");
-  $("stk-holdings").replaceChildren(...(d.holdings.length ? d.holdings.map(holdingCard)
-    : [el("p", { class: "muted small" }, "Sin posiciones.")]));
-  $("stk-watch").replaceChildren(...(d.watchlist.length ? d.watchlist.map(watchCard)
-    : [el("p", { class: "muted small" }, "No sigues ningún valor.")]));
-  $("stk-sold").replaceChildren(...d.sold.slice(0, 12).map((s) => {
+  const stockCount = `${d.stock_positions ?? d.holdings.length}/${d.max_positions}`;
+  const cryCount = `cripto ${d.crypto_positions ?? 0}/${d.max_crypto ?? 0}`;
+  $("stk-pos-count").textContent = filter === "stock" ? stockCount : filter === "crypto" ? cryCount
+    : stockCount + (anyCrypto ? ` · ${cryCount}` : "");
+  const what = { all: "", stock: " de acciones", crypto: " de cripto" }[filter];
+  const holdings = d.holdings.filter(shows), watch = d.watchlist.filter(shows), sold = d.sold.filter(shows);
+  $("stk-holdings").replaceChildren(...(holdings.length ? holdings.map(holdingCard)
+    : [el("p", { class: "muted small" }, `Sin posiciones${what}.`)]));
+  $("stk-watch").replaceChildren(...(watch.length ? watch.map(watchCard)
+    : [el("p", { class: "muted small" }, filter === "all" ? "No sigues ningún valor." : `No sigues nada${what}.`)]));
+  $("stk-sold").replaceChildren(...sold.slice(0, 12).map((s) => {
     const r = s.realized_pl_eur;  // en euros, con el cambio de cada momento
-    return el("li", {}, el("span", {}, el("b", {}, sym(s)), el("span", { class: "muted small" }, ` ${when(s.sold_at)}`)),
+    return el("li", {}, el("span", {}, el("b", {}, sym(s)), " ", tag(s), el("span", { class: "muted small" }, ` ${when(s.sold_at)}`)),
       el("span", { class: `mono ${r >= 0 ? "up" : "down"}` }, `${r >= 0 ? "+" : ""}${money(r)}${s.invested_eur ? ` (${pct(r / s.invested_eur * 100, 1)})` : ""}`));
   }));
-  if (!d.sold.length) $("stk-sold").append(el("li", { class: "muted small" }, "Nada todavía."));
+  if (!sold.length) $("stk-sold").append(el("li", { class: "muted small" }, "Nada todavía."));
   renderDiscover();
   renderCrypto();
 }
 
+// El filtro Todo / Acciones / Cripto: qué tarjetas y qué secciones se ven. Lo oculto ni se pide al servidor
+function applyFilter() {
+  for (const b of document.querySelectorAll("#stk-filter .seg-btn")) b.classList.toggle("active", b.dataset.filter === filter);
+  $("stk-sec-disc").hidden = filter === "crypto";
+  $("stk-sec-cry").hidden = filter === "stock";
+  $("view-stocks").dataset.filter = filter;
+}
+
 function renderCrypto() {
-  if (!cryptoTop) return;
+  if (!cryptoTop || filter === "stock") return;
   if (data) {  // lo que acabas de seguir, comprar o vender, sin volver a preguntar a Yahoo
     const held = new Set(data.holdings.map((h) => h.ticker)), watched = new Set(data.watchlist.map((w) => w.ticker));
     for (const c of cryptoTop.coins) c.status = held.has(c.ticker) ? "held" : watched.has(c.ticker) ? "watched" : null;
@@ -258,7 +306,7 @@ function renderCrypto() {
 
 function renderDiscover() {
   const box = $("stk-discover");
-  if (!discover) return;
+  if (!discover || filter === "crypto") return;
   box.replaceChildren(...(discover.picks.length ? discover.picks.map(discoverCard)
     : [el("p", { class: "muted small" }, `Nada en zona de compra ni de entrada ahora mismo (${discover.scanned} revisadas).`)]));
   const more = $("stk-disc-more");
@@ -320,7 +368,7 @@ async function load() {
     return;
   }
   render();
-  await Promise.all([hero(), charts([...data.holdings, ...data.watchlist].map((x) => x.ticker))]);
+  await Promise.all([hero(), charts([...data.holdings, ...data.watchlist].filter(shows).map((x) => x.ticker))]);
   clearTimeout(timer);
   if (shown) timer = setTimeout(load, data.market_open ? 60_000 : 300_000);
 }
@@ -357,6 +405,49 @@ async function scanCrypto(limit) {
   }
 }
 
+/* ---------- Seguir: buscar por ticker, símbolo o nombre ---------- */
+
+let searchTimer = null;
+
+async function lookup(q) {
+  try {
+    return await api(`/api/stocks/search?q=${encodeURIComponent(q)}`);
+  } catch (e) {
+    toast(e.message, true);
+    return null;
+  }
+}
+
+function follow(ticker) {
+  const f = $("stk-add");
+  act(async () => {
+    await api("/api/stocks/watchlist", { method: "POST", body: { ticker, entry_low: f.low.value, entry_high: f.high.value } });
+    f.reset();
+    $("stk-options").replaceChildren();
+  }, "Añadido a seguimiento");
+}
+
+// Lo que puede ser lo escrito, la cripto primero y cada una con su etiqueta: tocar una la sigue
+function options(res, q) {
+  const box = $("stk-options");
+  if (!res.options.length) {
+    box.replaceChildren(el("p", { class: "muted small" }, `Nada con «${q}». Prueba con el ticker (AAPL, SAN.MC) o el nombre de la moneda.`));
+    return;
+  }
+  const head = res.ambiguous ? `«${q.toUpperCase()}» puede ser más de una cosa:`
+    : res.options.length > 1 ? "¿Cuál?" : null;
+  box.replaceChildren(head ? el("p", { class: "muted small" }, head) : null, ...res.options.map((o) => {
+    const status = { held: "En cartera", watched: "Ya la sigues" }[o.status];
+    return el("button", { type: "button", class: `stk-option${o.asset === "crypto" ? " is-crypto" : ""}`, disabled: !!status,
+      onclick: () => follow(o.ticker) },
+      o.asset === "crypto" ? coin(o.symbol) : null,
+      el("span", { class: "stk-option-main" },
+        el("b", {}, o.symbol, " ", el("span", { class: `stk-tag${o.asset === "crypto" ? " stk-tag-crypto" : ""}` }, o.kind)),
+        el("span", { class: "muted small ellipsis" }, o.name + (o.exchange ? ` · ${o.exchange}` : "") + (o.ticker !== o.symbol ? ` · ${o.ticker}` : ""))),
+      el("span", { class: "small muted" }, status || "+ Seguir"));
+  }));
+}
+
 /* ---------- Ciclo de vida ---------- */
 
 export function init() {
@@ -374,13 +465,42 @@ export function init() {
   $("stk-disc-more").onclick = () => scan(discLimit >= 20 ? 10 : 20);
   $("stk-cry-btn").onclick = () => scanCrypto(cryLimit);
   $("stk-cry-more").onclick = () => scanCrypto(cryLimit >= 20 ? 10 : 20);
-  $("stk-add").addEventListener("submit", (e) => {
+  for (const b of document.querySelectorAll("#stk-filter .seg-btn")) {
+    b.onclick = () => {
+      filter = b.dataset.filter;
+      try { localStorage.setItem("stocks-filter", filter); } catch { /* sin almacenamiento */ }
+      applyFilter();
+      if (!data) return;
+      render();
+      charts([...data.holdings, ...data.watchlist].filter(shows).map((x) => x.ticker));
+      scanVisible();
+    };
+  }
+  applyFilter();
+  const f = $("stk-add");
+  f.ticker.addEventListener("input", () => {
+    clearTimeout(searchTimer);
+    const q = f.ticker.value.trim();
+    if (q.length < 2) { $("stk-options").replaceChildren(); return; }
+    searchTimer = setTimeout(async () => {
+      const res = await lookup(q);
+      if (res && f.ticker.value.trim() === q) options(res, q);
+    }, 350);
+  });
+  f.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const f = e.target;
-    act(async () => {
-      await api("/api/stocks/watchlist", { method: "POST", body: { ticker: f.ticker.value, entry_low: f.low.value, entry_high: f.high.value } });
-      f.reset();
-    }, "Añadido a seguimiento");
+    const q = f.ticker.value.trim();
+    if (!q) return;
+    clearTimeout(searchTimer);
+    const res = await lookup(q);
+    const opts = (res?.options || []).filter((o) => !o.status);
+    // Una sola posibilidad (AAPL, BTC-EUR): directo. Varias (BTC: cripto y ETF; bitcoin: Bitcoin y Bitcoin Cash): elige
+    if (res && res.options.length > 1) {
+      options(res, q);
+      toast("Elige cuál de las opciones quieres seguir");
+      return;
+    }
+    follow(opts[0]?.ticker || q);
   });
   $("stk-digest").onclick = () => act(async () => {
     const r = await api("/api/stocks/digest", { method: "POST" });
@@ -388,11 +508,16 @@ export function init() {
   });
 }
 
+// «Descubrir» y el top cripto se piden la primera vez que se ven (con el filtro, solo el que toca)
+function scanVisible() {
+  if (!discover && filter !== "crypto") scan(discLimit);
+  if (!cryptoTop && filter !== "stock") scanCrypto(cryLimit);
+}
+
 export function show() {
   shown = true;
   load();
-  if (!discover) scan(discLimit);
-  if (!cryptoTop) scanCrypto(cryLimit);
+  scanVisible();
 }
 
 export function hide() {

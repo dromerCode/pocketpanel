@@ -5,6 +5,7 @@ import asyncio
 import math
 import re
 import time
+import unicodedata
 from datetime import date, datetime, timezone
 
 from . import indicators as ind
@@ -69,6 +70,29 @@ def is_crypto(entry: dict, m: dict | None = None) -> bool:
     if m and m.get("asset"):
         return m["asset"] == "crypto"
     return looks_crypto(entry.get("ticker", ""))
+
+
+def crypto_twin(ticker: str) -> str | None:
+    """La cripto del top que comparte símbolo con este ticker de bolsa (BTC → BTC-EUR): el ETF «BTC» no es Bitcoin."""
+    return next((t for t in CRYPTO_POOL if symbol(t) == ticker), None) if not looks_crypto(ticker) else None
+
+
+def _norm(s: str) -> str:
+    """Para comparar nombres: minúsculas y sin tildes («Solána» = «solana»)."""
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if unicodedata.category(c) != "Mn").strip()
+
+
+def crypto_matches(q: str) -> list[str]:
+    """Las del pool que encajan con lo escrito: por símbolo exacto (BTC) o, si no, por nombre (bitcoin → Bitcoin y
+    Bitcoin Cash, primero las que empiezan así). Sin preguntar a nadie: es una lista fija."""
+    sym, name = q.strip().upper(), _norm(q)
+    exact = [t for t in CRYPTO_POOL if symbol(t) == sym]
+    if exact:  # escribió un símbolo: «ETH» es Ethereum, no también Ethereum Classic
+        return exact
+    by_name = [t for t in CRYPTO_POOL if len(name) >= 3
+               and (_norm(CRYPTO_POOL[t]).startswith(name) or (len(name) >= 4 and name in _norm(CRYPTO_POOL[t])))]
+    by_name.sort(key=lambda t: not _norm(CRYPTO_POOL[t]).startswith(name))
+    return by_name
 
 
 def is_stable(ticker: str) -> bool:
@@ -204,7 +228,10 @@ async def market_data(y: Yahoo, ticker: str) -> dict:
             "name": name,
             "exchange": meta.get("fullExchangeName") or meta.get("exchangeName") or "",
             "asset": "crypto" if crypto else "stock",
+            "instrument": meta.get("instrumentType") or "",  # EQUITY, ETF, CRYPTOCURRENCY…: para la etiqueta
             "symbol": symbol(ticker) if crypto else ticker,
+            # Un «BTC» de bolsa (ETF) que se puede confundir con la cripto: la interfaz lo avisa, no lo cambia sola
+            "crypto_twin": None if crypto else crypto_twin(ticker),
             "stable": crypto and is_stable(ticker),
             "coarse": coarse,
             "currency": currency, "rate": round(rate, 6),

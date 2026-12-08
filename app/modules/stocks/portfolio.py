@@ -2,6 +2,7 @@
 import asyncio
 import bisect
 import logging
+import re
 from datetime import datetime, timezone
 
 import httpx
@@ -271,6 +272,74 @@ class Stocks:
                               "score": E.discover_score(m, rec)})
         picks.sort(key=lambda p: p["score"], reverse=True)
         return {"picks": picks[:max(1, min(20, limit))], "scanned": len(pool), "total_candidates": len(picks)}
+
+    async def remove_holding(self, ticker: str) -> dict:
+        """Quita una posición apuntada por error (p. ej. el ETF «BTC» cuando querías Bitcoin) sin apuntar ninguna
+        venta: lo invertido vuelve al efectivo. La comisión que se descontó al comprar no se toca."""
+        t = ticker_of(ticker)
+        async with self.lock:
+            hs = self.store.holdings()
+            h = next((x for x in hs["holdings"] if x["ticker"] == t), None)
+            if not h:
+                raise StocksError(f"{t} no está en cartera")
+            hs["holdings"] = [x for x in hs["holdings"] if x["ticker"] != t]
+            hs["total_invested_eur"] = round(sum(x["invested_eur"] for x in hs["holdings"]), 2)
+            hs["cash_eur"] = round(hs.get("cash_eur", 0) + h.get("invested_eur", 0), 2)
+            hs.setdefault("removed", []).append({**h, "removed": now_iso(), "reason": "Quitado sin venta (apunte erróneo)"})
+            hs["updated"] = now_iso()
+            self.store.write("holdings.json", hs)
+        return {"ticker": t, "cash_eur": hs["cash_eur"]}
+
+    # ---------- Buscar ----------
+
+    async def _probe(self, t: str) -> dict | None:
+        """¿Existe en Yahoo? Solo la cabecera de 5 días (ligera y en caché), no el año entero con indicadores."""
+        try:
+            meta = (await self.y.chart(t, "5d", "1d"))["meta"]
+        except (YahooError, Exception):  # noqa: BLE001 — si no responde, simplemente no sale como opción
+            return None
+        return meta if meta.get("currency") and meta.get("regularMarketPrice") else None
+
+    async def search(self, q: str) -> dict:
+        """Lo que puede querer decir lo escrito en «Seguir»: BTC es Bitcoin pero también un ETF de bolsa, así que salen
+        las dos, la cripto primero y cada una con su etiqueta. «bitcoin» encuentra la moneda por su nombre."""
+        q = (q or "").strip()[:40]
+        if not q:
+            return {"options": [], "ambiguous": False}
+        up = q.upper()
+        opts: list[dict] = []
+        if E.looks_crypto(up):  # ya viene el par (BTC-EUR): no hay duda
+            cry = [up]
+        else:
+            cry = E.crypto_matches(q)[:4]
+            if not cry and E.TICKER_RE.match(up) and len(up) <= 10:
+                # Una moneda fuera del top: se prueba el par en euros y, si no, en dólares
+                for pair in (f"{up}-EUR", f"{up}-USD"):
+                    meta = await self._probe(pair)
+                    if meta and meta.get("instrumentType") == "CRYPTOCURRENCY":
+                        cry = [pair]
+                        break
+        stock = up if E.TICKER_RE.match(up) and not E.looks_crypto(up) else None
+        # Las del top ya se conocen: solo se pregunta por las demás y por el ticker de bolsa (en caché 5 min)
+        metas = await asyncio.gather(*(self._probe(t) if t not in E.CRYPTO_POOL else asyncio.sleep(0) for t in cry),
+                                     self._probe(stock) if stock else asyncio.sleep(0))
+        for t, meta in zip(cry, metas):
+            if t in E.CRYPTO_POOL or (meta and meta.get("instrumentType") == "CRYPTOCURRENCY"):
+                name = E.CRYPTO_POOL.get(t) or re.sub(r"\s+(EUR|USD)$", "", meta.get("shortName") or t)
+                opts.append({"ticker": t, "symbol": E.symbol(t), "name": name, "asset": "crypto", "kind": "Cripto",
+                             "exchange": ""})
+        meta = metas[-1]
+        if stock and meta and meta.get("instrumentType") != "CRYPTOCURRENCY":
+            kind = {"ETF": "ETF", "MUTUALFUND": "Fondo", "INDEX": "Índice"}.get(meta.get("instrumentType"), "Acción")
+            opts.append({"ticker": stock, "symbol": stock, "asset": "stock", "kind": kind,
+                         "name": meta.get("longName") or meta.get("shortName") or stock,
+                         "exchange": meta.get("fullExchangeName") or meta.get("exchangeName") or ""})
+        held = {h["ticker"] for h in self.store.holdings()["holdings"]}
+        watched = {w["ticker"] for w in self.store.watchlist()["watchlist"]}
+        for o in opts:
+            o["status"] = "held" if o["ticker"] in held else "watched" if o["ticker"] in watched else None
+        symbols = [o["symbol"] for o in opts]
+        return {"options": opts, "ambiguous": len(opts) > 1 and len(set(symbols)) < len(symbols)}
 
     # ---------- Top cripto ----------
 

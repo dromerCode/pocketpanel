@@ -31,6 +31,10 @@ def setup(ctx) -> APIRouter:
     async def discover(limit: int = 10):
         return await st.discover(limit)
 
+    @r.get("/search")
+    async def search(q: str = ""):
+        return await st.search(q)
+
     @r.get("/crypto")
     async def crypto(limit: int = 10):
         return await st.crypto_top(limit)
@@ -66,6 +70,10 @@ def setup(ctx) -> APIRouter:
     @r.post("/holdings/{ticker}/sell")
     async def sell(ticker: str):
         return await run(st.sell(ticker))
+
+    @r.delete("/holdings/{ticker}")
+    async def remove_holding(ticker: str):
+        return await run(st.remove_holding(ticker))
 
     @r.put("/cash")
     async def cash(request: Request):
