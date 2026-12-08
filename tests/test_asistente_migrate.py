@@ -50,3 +50,20 @@ def test_read_only_config_still_starts(tmp_path):
     finally:
         tmp_path.chmod(0o755)
         p.chmod(0o644)
+
+
+def test_single_file_mount_backs_up_into_data(tmp_path):
+    # en Docker config.yml va montado suelto: el fichero se puede escribir pero su carpeta no
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    p = cfg / "config.yml"
+    p.write_text(OLD)
+    data = tmp_path / "data"
+    data.mkdir()
+    cfg.chmod(0o555)
+    try:
+        load_config(str(p), {"PANEL_DATA": str(data)})
+    finally:
+        cfg.chmod(0o755)
+    assert "asistente:" in p.read_text() and "\n  claude:" not in p.read_text()
+    assert (data / "config.yml.bak-asistente").read_text() == OLD

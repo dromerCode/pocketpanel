@@ -198,7 +198,7 @@ la Terminal con los pasos. Cada motor tiene sus permisos (🔒 solo mirar, ✏�
 no puede preguntarte antes de hacer algo. En la pestaña ✦ Asistente eliges con quién hablas (proveedor, modelo y
 esfuerzo), puedes tener varias conversaciones a la vez y hay un resumen diario por push que configuras en la misma
 ficha (a qué hora, qué revisa y con qué motor). Si tenías el módulo de Claude, tu `config.yml` se pasa solo al
-nuevo (deja una copia en `config.yml.bak-asistente`).
+nuevo (deja una copia en `config.yml.bak-asistente`, junto a él o, con Docker, en `data/`).
 
 Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para editarlo a mano y aplicar con
 `docker compose up -d --force-recreate`. Los botones de acciones rápidas se editan en `actions.yml`.

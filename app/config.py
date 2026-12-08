@@ -126,9 +126,10 @@ def _modules(raw) -> dict:
     return out
 
 
-def migrate_claude(path: Path, raw: dict) -> dict:
+def migrate_claude(path: Path, raw: dict, data_dir: str = "/data") -> dict:
     """config.yml de antes del Asistente IA: modules.claude → modules.asistente. Se hace una vez: reescribe el
-    fichero (conservando comentarios) y deja la copia en <config>.bak-asistente."""
+    fichero (conservando comentarios) y deja la copia en <config>.bak-asistente, o en la carpeta de datos si la del
+    config no se puede escribir (en Docker config.yml va montado suelto)."""
     mods = raw.get("modules")
     if not isinstance(mods, dict) or "claude" not in mods:
         return raw
@@ -148,10 +149,15 @@ def migrate_claude(path: Path, raw: dict) -> dict:
         del m["claude"]
         buf = io.StringIO()
         y.dump(data, buf)
-        Path(f"{path}.bak-asistente").write_text(text)
+        bak = Path(f"{path}.bak-asistente")
+        try:
+            bak.write_text(text)
+        except OSError:
+            bak = Path(data_dir) / bak.name
+            bak.write_text(text)
         with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero
             fh.write(buf.getvalue())
-        log.info("config.yml: modules.claude pasa a modules.asistente (copia en %s.bak-asistente)", path)
+        log.info("config.yml: modules.claude pasa a modules.asistente (copia en %s)", bak)
     except Exception as e:  # noqa: BLE001 — sin poder escribir, se migra solo en memoria
         log.warning("config.yml: no se pudo reescribir para el Asistente IA (%s); migrado solo en memoria", e)
     mods = {k: v for k, v in mods.items() if k != "claude"}
@@ -172,7 +178,7 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
             raise ConfigError(f"config.yml no es YAML válido: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError("config.yml: tiene que ser un diccionario")
-        raw = migrate_claude(p, raw)
+        raw = migrate_claude(p, raw, env.get("PANEL_DATA", "/data"))
     top = {}
     for k, d in TOP_DEFAULTS.items():
         v = raw.get(k, d)
