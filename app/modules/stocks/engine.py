@@ -677,3 +677,73 @@ def discover_score(m: dict, rec: dict) -> float:
     score += 5 if (m.get("bb_pct") is not None and m["bb_pct"] < 25) else 0
     score += 5 if m.get("macd_bullish") else 0
     return round(score, 1)
+
+
+# ---------- «Mejores entradas ahora»: una sola puntuación para acciones, ETFs y cripto ----------
+
+ENTRY = ("ZONA DE COMPRA", "POSIBLE ENTRADA")
+RISK = {"etf": 2, "stock": 1, "crypto": 0}  # solo desempata: a igual señal, el más diversificado delante
+RATING = {"strong_buy": "compra fuerte", "buy": "compra", "hold": "mantener", "underperform": "infraponderar", "sell": "venta"}
+
+
+def backing(kind: str, m: dict, val: dict | None = None, an: dict | None = None) -> float:
+    """Lo que respalda la entrada aparte del gráfico (0-50). Acción: analistas, recorrido hasta su objetivo, PEG.
+    ETF: el peso neto de sus principales empresas con señal favorable, rebajado si cubren poco del fondo. Cripto: nada."""
+    if kind == "stock" and val:
+        pts = {"strong_buy": 25, "buy": 20, "hold": 8}.get(val.get("rating"), 0)
+        tgt, price = ind.finite(val.get("target_mean")), m.get("price")
+        if tgt and price:
+            pts += max(0.0, min(15.0, (tgt / price - 1) * 100 / 2))  # +30 % hasta el objetivo = 15
+        n = val.get("analysts") or 0
+        pts += 5 if n >= 10 else 2 if n >= 5 else 0
+        peg = ind.finite(val.get("peg"))
+        pts += 5 if peg and 0 < peg < 1.5 else 2 if peg and 0 < peg < 2.5 else 0
+        return min(50.0, pts)
+    if kind == "etf" and an and an.get("basis") == "holdings" and an.get("n_data"):
+        net = max(0, min(100, (an.get("fav_share") or 0) - (an.get("unfav_share") or 0)))
+        return 50 * net / 100 * min(1.0, (an.get("analyzed") or 0) / 30)
+    return 0.0
+
+
+def timing(m: dict, rec: dict) -> float:
+    """Lo bueno que es el momento (0-35): cerca del suelo de su zona (15), RSI/Bollinger bajos, MACD a favor, confianza."""
+    pts, zone, price = 0.0, auto_zone(m), m.get("price")
+    if zone and price is not None and zone[1] > zone[0] and zone[0] <= price <= zone[1]:
+        pts += (1 - (price - zone[0]) / (zone[1] - zone[0])) * 15
+    rsi = m.get("rsi14")
+    pts += 8 if rsi is not None and rsi < 35 else 4 if rsi is not None and rsi < 40 else 0
+    pts += 4 if m.get("bb_pct") is not None and m["bb_pct"] < 25 else 0
+    pts += 4 if m.get("macd_bullish") else 0
+    pts += 4 if rec.get("confidence") == "ALTA" else 0
+    return pts
+
+
+def entry_score(kind: str, m: dict, rec: dict, val: dict | None = None, an: dict | None = None) -> float:
+    """La puntuación común. Por orden de peso: el nivel de señal (zona de compra 200, posible entrada 100: siempre
+    manda), lo que la respalda aparte del gráfico (0-50), el momento (0-35) y, para desempatar, el riesgo (ETF +2,
+    acción +1, cripto 0). Solo se puntúan las candidatas; la cripto no pasa de posible entrada (ver discover_verdict)."""
+    level = {"ZONA DE COMPRA": 200, "POSIBLE ENTRADA": 100}.get(rec.get("verdict"), 0)
+    return round(level + backing(kind, m, val, an) + timing(m, rec) + RISK.get(kind, 0), 1)
+
+
+def entry_why(kind: str, m: dict, rec: dict, val: dict | None = None, an: dict | None = None) -> str:
+    """Por qué está en la lista, en una línea."""
+    zone, price = auto_zone(m), m.get("price")
+    parts = ["En su zona técnica" if zone and price is not None and zone[0] <= price <= zone[1]
+             else "Retroceso dentro de una tendencia alcista"]
+    if kind == "stock":
+        if val and val.get("rating"):
+            parts.append(f"analistas: {RATING.get(val['rating'], val['rating'])} ({val.get('analysts') or 0})")
+            tgt = ind.finite(val.get("target_mean"))
+            if tgt and price:
+                parts.append(f"objetivo {(tgt / price - 1) * 100:+.0f} %")
+        else:
+            parts.append("sin valoración que lo confirme")
+    elif kind == "etf":
+        if an and an.get("basis") == "holdings" and an.get("n_data"):
+            parts.append(f"sus empresas: {an.get('fav_share') or 0} % del peso a favor, {an.get('unfav_share') or 0} % en contra")
+        else:
+            parts.append("solo técnica (sin datos de sus empresas)")
+    else:
+        parts.append("solo el gráfico: sin fundamentales")
+    return " · ".join(parts)

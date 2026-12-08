@@ -35,6 +35,10 @@ def setup(ctx) -> APIRouter:
     async def search(q: str = ""):
         return await st.search(q)
 
+    @r.get("/best")
+    async def best(kind: str = "stock,etf,crypto"):
+        return await st.best(kind.split(","))
+
     @r.get("/etfs")
     async def etfs(limit: int = 10):
         return await st.etf_top(limit)

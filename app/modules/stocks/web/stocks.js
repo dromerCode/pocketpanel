@@ -12,6 +12,12 @@ let discLimit = 10;
 let cryptoTop = null;  // lo último del «Top cripto»
 let cryLimit = 10;
 let etfTop = null;  // lo último del «Top ETFs»
+// «Mejores entradas ahora» (con el filtro en Todo): cada tipo llega por su lado
+const KINDS = ["stock", "etf", "crypto"];
+const KIND_NAME = { stock: "acciones", etf: "ETFs", crypto: "cripto" };
+const KIND_THE = { stock: "las acciones", etf: "los ETF", crypto: "las cripto" };
+const best = { stock: null, etf: null, crypto: null };  // {items, scanned} | {error} | {loading: true}
+const refilling = new Set();  // listas que se están rellenando en silencio (para no pedir dos veces)
 let etfLimit = 10;
 let filter = "all";  // Todo / Acciones / ETFs / Cripto (se recuerda)
 
@@ -146,7 +152,7 @@ function reasons(rec) {
     el("ul", {}, rec.detail.map((d) => el("li", {}, d))));
 }
 
-function card(item, { rank, extra, actions, zone } = {}) {
+function card(item, { rank, extra, actions, zone, lead } = {}) {
   const m = item.market || {}, rec = item.recommendation || {};
   const priceEl = el("span", { class: "stk-price mono" }, price(m.price_eur));
   const change = el("span", { class: `stk-chg ${(m.change_pct || 0) >= 0 ? "up" : "down"}` }, m.change_pct != null ? pct(m.change_pct) : "");
@@ -164,7 +170,7 @@ function card(item, { rank, extra, actions, zone } = {}) {
         el("span", { class: "muted small ellipsis" }, item.name || m.name || "")),
       el("span", { class: `badge ${conf(rec.confidence)}` }, rec.verdict || "—",
         rec.confidence && rec.confidence !== "N/A" ? ` · ${rec.confidence}` : "")),
-    el("div", { class: "stk-price-row" }, priceEl, change),
+    el("div", { class: "stk-price-row" }, priceEl, change), lead || null,
     kind === "etf" ? topLine(item.etf) : null, twin(item), slot, extra, reasons(rec), actions);
 }
 
@@ -224,21 +230,16 @@ function watchCard(w) {
 }
 
 function discoverCard(p, i) {
-  const add = el("button", { class: "btn btn-sm", onclick: async () => {
-    add.disabled = true;
-    add.textContent = "Añadiendo…";
-    try {
-      await api("/api/stocks/watchlist", { method: "POST", body: { ticker: p.ticker } });
-      add.textContent = "✓ En seguimiento";
-      discover.picks = discover.picks.filter((x) => x.ticker !== p.ticker);
-      load();
-    } catch (e) {
-      add.disabled = false;
-      add.textContent = "+ Seguir";
-      toast(e.message, true);
-    }
-  } }, "+ Seguir");
-  return card(p, { rank: i + 1, actions: el("div", { class: "btn-row" }, add) });
+  return card(p, { rank: i + 1, actions: el("div", { class: "btn-row" }, followBtn(p)) });
+}
+
+// Una de «Mejores entradas ahora»: su tarjeta de siempre (lisa, azul o violeta) y una línea de por qué está
+function bestCard(c, i) {
+  const why = el("p", { class: "stk-best-why small" }, c.why);
+  const extra = c.kind === "etf" ? null : el("div", { class: "stk-kv small" }, el("span", {}, "RSI ", el("b", {}, c.market?.rsi14 ?? "—")),
+    c.market?.change_5d_pct != null ? el("span", { class: c.market.change_5d_pct >= 0 ? "up" : "down" },
+      c.kind === "crypto" ? "7 días " : "5 sesiones ", el("b", {}, pct(c.market.change_5d_pct, 1))) : null);
+  return card(c, { rank: i + 1, lead: why, extra, actions: el("div", { class: "btn-row" }, followBtn(c)) });
 }
 
 function cryptoCard(c) {
@@ -250,22 +251,23 @@ function cryptoCard(c) {
   return card(c, { rank: c.rank, extra, actions: el("div", { class: "btn-row" }, followBtn(c)) });
 }
 
-// «+ Seguir» de los tops (cripto y ETFs), que enseñan también lo que ya tienes o sigues
+// «+ Seguir» de las listas de descubrir. Lo que ya sigues no se pinta, así que no mira el `status` que trae el
+// servidor (puede ser de antes de dejar de seguirlo)
 function followBtn(c) {
-  const add = el("button", { class: "btn btn-sm", disabled: !!c.status, onclick: async () => {
+  const add = el("button", { class: "btn btn-sm", onclick: async () => {
     add.disabled = true;
     add.textContent = "Añadiendo…";
     try {
       await api("/api/stocks/watchlist", { method: "POST", body: { ticker: c.ticker } });
-      c.status = "watched";
       add.textContent = "✓ En seguimiento";
-      load();
+      toast(`${sym(c)} en seguimiento`);
+      load();  // al pintar, sale de todas las listas de descubrir
     } catch (e) {
       add.disabled = false;
       add.textContent = "+ Seguir";
       toast(e.message, true);
     }
-  } }, { held: "✓ En cartera", watched: "✓ En seguimiento" }[c.status] || "+ Seguir");
+  } }, "+ Seguir");
   return add;
 }
 
@@ -315,30 +317,99 @@ function render() {
       el("span", { class: `mono ${r >= 0 ? "up" : "down"}` }, `${r >= 0 ? "+" : ""}${money(r)}${s.invested_eur ? ` (${pct(r / s.invested_eur * 100, 1)})` : ""}`));
   }));
   if (!sold.length) $("stk-sold").append(el("li", { class: "muted small" }, "Nada todavía."));
+  renderBest();
   renderDiscover();
   renderEtfs();
   renderCrypto();
 }
 
-function renderEtfs() {
-  if (!etfTop || (filter !== "all" && filter !== "etf")) return;
-  if (data) {  // lo que acabas de seguir o comprar, sin volver a preguntar
-    const held = new Set(data.holdings.map((h) => h.ticker)), watched = new Set(data.watchlist.map((w) => w.ticker));
-    for (const e of etfTop.etfs) e.status = held.has(e.ticker) ? "held" : watched.has(e.ticker) ? "watched" : null;
+// Lo que tienes o sigues no sale en ninguna lista de descubrir; al venderlo o dejar de seguirlo vuelve solo, porque el
+// servidor lo manda igualmente (en su puesto) y aquí se filtra con la cartera del momento
+const followedSet = () => new Set(data ? [...data.holdings, ...data.watchlist].map((x) => x.ticker) : []);
+const unfollowed = (rows) => { const f = followedSet(); return rows.filter((r) => !f.has(r.ticker)); };
+
+// Si al quitar lo que sigues una lista se queda corta y el servidor tenía más, se vuelve a pedir sin ruido (de caché)
+function refill(key, short, again) {
+  if (!short || refilling.has(key)) return;
+  refilling.add(key);
+  Promise.resolve(again()).finally(() => refilling.delete(key));
+}
+
+/* ---------- Mejores entradas ahora ---------- */
+
+function renderBest() {
+  if (filter !== "all") return;
+  const f = followedSet(), per = {}, items = [];
+  for (const k of KINDS) for (const c of best[k]?.items || []) {
+    if (f.has(c.ticker) || (per[k] = (per[k] || 0) + 1) > (best[k].per_kind || 5)) continue;
+    items.push(c);
   }
-  $("stk-etfs").replaceChildren(...(etfTop.etfs.length ? etfTop.etfs.map(etfCard)
-    : [el("p", { class: "muted small" }, "Sin datos de ETFs ahora mismo.")]));
+  items.sort((a, b) => b.score - a.score);
+  const loading = KINDS.filter((k) => !best[k] || best[k].loading);
+  const failed = KINDS.filter((k) => best[k]?.error);
+  const status = [];
+  if (loading.length) status.push(el("p", { class: "muted small" }, `Mirando ${loading.map((k) => KIND_NAME[k]).join(", ")}…`,
+    loading.includes("stock") ? " (las acciones, la primera vez, unos 20 s)" : ""));
+  for (const k of failed) status.push(el("p", { class: "form-error small" }, `Faltan ${KIND_THE[k]}: ${best[k].error} `,
+    el("button", { class: "linklike", onclick: () => scanBest([k]) }, "Reintentar")));
+  const scanned = KINDS.filter((k) => best[k]?.scanned).map((k) => `${best[k].scanned} ${KIND_NAME[k]}`);
+  const empty = !items.length && !loading.length
+    ? [el("p", { class: "stk-best-empty" }, failed.length
+      ? [el("b", {}, "Ninguna entrada clara en lo que se ha podido mirar"), scanned.length ? ` (${scanned.join(", ")})` : "", ". Falta lo de arriba."]
+      : [el("b", {}, "Ahora mismo no hay ninguna entrada clara."),
+        ` Nada en zona de compra ni en posible entrada entre ${scanned.join(", ")}. Mejor esperar.`])]
+    : [];
+  $("stk-best").replaceChildren(...items.map(bestCard), ...empty);
+  $("stk-best-status").replaceChildren(...status);
+  if (items.length) charts(items.map((c) => c.ticker));
+  // Si sigues una desde aquí y ese tipo se queda corto, se pide otra vez (de caché) para completar sus 5
+  for (const k of KINDS) {
+    const b = best[k];
+    if (!b?.items) continue;
+    const free = b.items.filter((c) => !f.has(c.ticker)).length, had = b.items.filter((c) => !c.status).length;
+    refill(`best-${k}`, free < b.per_kind && had > b.per_kind, () => scanBest([k], true));
+  }
+}
+
+async function scanBest(kinds = KINDS, quiet = false) {
+  if (!quiet) {
+    for (const k of kinds) best[k] = { loading: true };
+    renderBest();
+  }
+  const btn = $("stk-best-btn");
+  btn.disabled = true;
+  await Promise.all(kinds.map(async (k) => {
+    try {
+      const r = await api(`/api/stocks/best?kind=${k}`);
+      const miss = r.missing.find((m) => m.kind === k);
+      best[k] = miss ? { error: miss.error } : { items: r.items, per_kind: r.per_kind, scanned: r.scanned[k] };
+      // Con esto ya están analizados los ETF de la lista: los de tu cartera que salieron sin análisis, ahora con él
+      if (k === "etf" && data && [...data.holdings, ...data.watchlist].some((x) => isEtf(x) && !x.etf)) load();
+    } catch (e) {
+      best[k] = { error: e.message };
+    }
+    renderBest();  // cada tipo se pinta en cuanto llega: el que tarda no frena a los demás
+  }));
+  btn.disabled = false;
+}
+
+function renderEtfs() {
+  if (!etfTop || filter !== "etf") return;
+  const rows = unfollowed(etfTop.etfs).slice(0, etfLimit);
+  $("stk-etfs").replaceChildren(...(rows.length ? rows.map((e, i) => etfCard({ ...e, rank: i + 1 }))
+    : [el("p", { class: "muted small" }, etfTop.etfs.length ? "Ya tienes o sigues todos los ETFs de la lista." : "Sin datos de ETFs ahora mismo.")]));
   const more = $("stk-etf-more");
   more.hidden = etfTop.pool <= 10;
   more.textContent = etfLimit > 10 ? "Top 10" : `Todos (${etfTop.pool})`;
-  charts(etfTop.etfs.map((e) => e.ticker));
+  charts(rows.map((e) => e.ticker));
+  refill("etf", rows.length < etfLimit && etfTop.more, () => scanEtfs(etfLimit, true));
 }
 
-async function scanEtfs(limit) {
+async function scanEtfs(limit, quiet = false) {
   etfLimit = limit;
   const btn = $("stk-etf-btn");
   btn.disabled = true;
-  $("stk-etfs").replaceChildren(el("p", { class: "muted small" }, "Mirando los ETFs y sus principales empresas… (la primera vez, unos segundos)"));
+  if (!quiet) $("stk-etfs").replaceChildren(el("p", { class: "muted small" }, "Mirando los ETFs y sus principales empresas… (la primera vez, unos segundos)"));
   try {
     etfTop = await api(`/api/stocks/etfs?limit=${limit}`);
     renderEtfs();
@@ -352,38 +423,40 @@ async function scanEtfs(limit) {
   }
 }
 
-// El filtro Todo / Acciones / ETFs / Cripto: qué tarjetas y qué secciones se ven. Lo oculto ni se pide al servidor
+// El filtro Todo / Acciones / ETFs / Cripto: qué tarjetas y qué listas se ven. En Todo, una sola lista con lo mejor
+// de las tres; con un tipo, su lista de siempre. Lo oculto ni se pide al servidor
 function applyFilter() {
   for (const b of document.querySelectorAll("#stk-filter .seg-btn")) b.classList.toggle("active", b.dataset.filter === filter);
-  $("stk-sec-disc").hidden = filter !== "all" && filter !== "stock";
-  $("stk-sec-etf").hidden = filter !== "all" && filter !== "etf";
-  $("stk-sec-cry").hidden = filter !== "all" && filter !== "crypto";
+  $("stk-sec-best").hidden = filter !== "all";
+  $("stk-sec-disc").hidden = filter !== "stock";
+  $("stk-sec-etf").hidden = filter !== "etf";
+  $("stk-sec-cry").hidden = filter !== "crypto";
   $("view-stocks").dataset.filter = filter;
 }
 
 function renderCrypto() {
-  if (!cryptoTop || (filter !== "all" && filter !== "crypto")) return;
-  if (data) {  // lo que acabas de seguir, comprar o vender, sin volver a preguntar a Yahoo
-    const held = new Set(data.holdings.map((h) => h.ticker)), watched = new Set(data.watchlist.map((w) => w.ticker));
-    for (const c of cryptoTop.coins) c.status = held.has(c.ticker) ? "held" : watched.has(c.ticker) ? "watched" : null;
-  }
-  $("stk-crypto").replaceChildren(...(cryptoTop.coins.length ? cryptoTop.coins.map(cryptoCard)
+  if (!cryptoTop || filter !== "crypto") return;
+  const coins = unfollowed(cryptoTop.coins).slice(0, cryLimit);  // el número es su puesto por capitalización
+  $("stk-crypto").replaceChildren(...(coins.length ? coins.map(cryptoCard)
     : [el("p", { class: "muted small" }, "Sin datos de cripto ahora mismo.")]));
   const more = $("stk-cry-more");
   more.hidden = cryptoTop.pool <= 10;
   more.textContent = cryLimit >= 20 ? "Top 10" : "Top 20";
-  charts(cryptoTop.coins.map((c) => c.ticker));
+  charts(coins.map((c) => c.ticker));
+  refill("crypto", coins.length < cryLimit && cryptoTop.more, () => scanCrypto(cryLimit, true));
 }
 
 function renderDiscover() {
   const box = $("stk-discover");
-  if (!discover || (filter !== "all" && filter !== "stock")) return;
-  box.replaceChildren(...(discover.picks.length ? discover.picks.map(discoverCard)
+  if (!discover || filter !== "stock") return;
+  const picks = unfollowed(discover.picks).slice(0, discLimit);
+  box.replaceChildren(...(picks.length ? picks.map(discoverCard)
     : [el("p", { class: "muted small" }, `Nada en zona de compra ni de entrada ahora mismo (${discover.scanned} revisadas).`)]));
   const more = $("stk-disc-more");
   more.hidden = discover.total_candidates <= 10;
   more.textContent = discLimit >= 20 ? "Top 10" : `Top 20 (${discover.total_candidates})`;
-  charts(discover.picks.map((p) => p.ticker));
+  charts(picks.map((p) => p.ticker));
+  refill("stock", picks.length < discLimit && discover.more, () => scan(discLimit, true));
 }
 
 async function charts(tickers) {
@@ -444,11 +517,11 @@ async function load() {
   if (shown) timer = setTimeout(load, data.market_open ? 60_000 : 300_000);
 }
 
-async function scan(limit) {
+async function scan(limit, quiet = false) {
   discLimit = limit;
   const btn = $("stk-disc-btn");
   btn.disabled = true;
-  $("stk-discover").replaceChildren(el("p", { class: "muted small" }, "Revisando la lista… (la primera vez tarda unos 20 s)"));
+  if (!quiet) $("stk-discover").replaceChildren(el("p", { class: "muted small" }, "Revisando la lista… (la primera vez tarda unos 20 s)"));
   try {
     discover = await api(`/api/stocks/discover?limit=${limit}`);
     renderDiscover();
@@ -460,11 +533,11 @@ async function scan(limit) {
   }
 }
 
-async function scanCrypto(limit) {
+async function scanCrypto(limit, quiet = false) {
   cryLimit = limit;
   const btn = $("stk-cry-btn");
   btn.disabled = true;
-  $("stk-crypto").replaceChildren(el("p", { class: "muted small" }, "Mirando las monedas…"));
+  if (!quiet) $("stk-crypto").replaceChildren(el("p", { class: "muted small" }, "Mirando las monedas…"));
   try {
     cryptoTop = await api(`/api/stocks/crypto?limit=${limit}`);
     renderCrypto();
@@ -533,6 +606,7 @@ export function init() {
     };
   }
   $("stk-disc-btn").onclick = () => scan(discLimit);
+  $("stk-best-btn").onclick = () => scanBest();
   $("stk-disc-more").onclick = () => scan(discLimit >= 20 ? 10 : 20);
   $("stk-cry-btn").onclick = () => scanCrypto(cryLimit);
   $("stk-etf-btn").onclick = () => scanEtfs(etfLimit);
@@ -581,12 +655,15 @@ export function init() {
   });
 }
 
-// «Descubrir» y el top cripto se piden la primera vez que se ven (con el filtro, solo el que toca)
+// Las listas se piden la primera vez que se ven: en Todo la combinada (cada tipo por su lado); con un filtro, la suya
 function scanVisible() {
-  const on = (k) => filter === "all" || filter === k;
-  if (!discover && on("stock")) scan(discLimit);
-  if (!etfTop && on("etf")) scanEtfs(etfLimit);
-  if (!cryptoTop && on("crypto")) scanCrypto(cryLimit);
+  if (filter === "all") {
+    const todo = KINDS.filter((k) => !best[k] || best[k].error);
+    if (todo.length) scanBest(todo);
+  }
+  if (!discover && filter === "stock") scan(discLimit);
+  if (!etfTop && filter === "etf") scanEtfs(etfLimit);
+  if (!cryptoTop && filter === "crypto") scanCrypto(cryLimit);
 }
 
 export function show() {

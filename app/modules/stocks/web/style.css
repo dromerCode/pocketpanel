@@ -77,3 +77,9 @@ img.stk-coin { background: none; box-shadow: none; }
 img.stk-etf-icon { border-radius: 9px; }
 .stk-mkt { font-weight: 500; font-size: .8em; }
 .stk-etf-top { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* «Mejores entradas ahora»: la línea de por qué está en la lista, y el aviso claro cuando no hay ninguna */
+.stk-best-why { margin: 0; color: var(--text); opacity: .85; }
+.stk-best-empty { grid-column: 1 / -1; margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--surface); }
+#stk-best-status:empty { display: none; }
+#stk-best-status p { margin: 0 0 8px; }

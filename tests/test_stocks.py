@@ -399,17 +399,20 @@ def test_crypto_top_by_market_cap(tmp_path):
     asyncio.run(st.add_watch("BTC-EUR"))
     top = asyncio.run(st.crypto_top(3))
     assert top["by_cap"] and top["pool"] == len(E.CRYPTO_POOL)
-    assert [c["ticker"] for c in top["coins"]] == ["ETH-EUR", "HYPE32196-USD", "BTC-EUR"]  # 6e11 $ = 3e11 €
-    assert top["coins"][1]["market_cap_eur"] == 3e11 and [c["rank"] for c in top["coins"]] == [1, 2, 3]
-    assert top["coins"][2]["status"] == "watched" and top["coins"][0]["status"] is None  # el top no esconde lo tuyo
+    # BTC (la sigues) va marcada en su puesto para que la pantalla la esconda y la recupere si la dejas; el top 3
+    # sigue teniendo 3 que no sigues
+    assert [c["ticker"] for c in top["coins"]] == ["ETH-EUR", "HYPE32196-USD", "BTC-EUR", "XRP-EUR"]  # 6e11 $ = 3e11 €
+    assert top["coins"][1]["market_cap_eur"] == 3e11 and [c["rank"] for c in top["coins"]] == [1, 2, 3, 4]
+    assert [c["status"] for c in top["coins"]] == [None, None, "watched", None] and top["more"]
     assert all(c["recommendation"]["verdict"] for c in top["coins"])
     assert top["coins"][1]["market"]["price_eur"] == round(rising()[-1] / 2, 2)  # de dólares a euros, como las acciones
-    assert len(asyncio.run(st.crypto_top(99))["coins"]) == 20
+    assert len(asyncio.run(st.crypto_top(99))["coins"]) == 21
     # Sin capitalización (Yahoo no da el «crumb»): el orden fijo del pool, y solo se piden las velas que se enseñan
+    # (BTC, la primera del pool, la sigues: van las dos siguientes además de ella)
     st2 = stocks(tmp_path, prices)
     top = asyncio.run(st2.crypto_top(2))
-    assert not top["by_cap"] and [c["ticker"] for c in top["coins"]] == list(E.CRYPTO_POOL)[:2]
-    assert set(k.split(":")[1] for k in st2.y._cache if k.startswith("market:")) == set(list(E.CRYPTO_POOL)[:2])
+    assert not top["by_cap"] and [c["ticker"] for c in top["coins"]] == list(E.CRYPTO_POOL)[:3]
+    assert set(k.split(":")[1] for k in st2.y._cache if k.startswith("market:")) == set(list(E.CRYPTO_POOL)[:3])
 
 
 def test_crypto_day_chart_is_last_24h(tmp_path):
@@ -539,8 +542,8 @@ def test_etf_top_portfolio_and_limits(tmp_path):
     y = etf_yahoo(prices={t: rising() for t in E.ETF_POOL if t not in ("VWCE.DE", "SXR8.DE")})
     st = P.Stocks({"max_positions": 1}, str(tmp_path), {}, yahoo=y)
     top = asyncio.run(st.etf_top(3))
-    assert top["pool"] == len(E.ETF_POOL) and len(top["etfs"]) == 3
-    assert top["etfs"][0]["ticker"] == "VWCE.DE" and top["etfs"][0]["rank"] == 1  # el único en zona: primero
+    assert top["pool"] == len(E.ETF_POOL) and len(top["etfs"]) == 3 and top["more"]
+    assert top["etfs"][0]["ticker"] == "VWCE.DE"  # el único en zona: primero
     assert top["etfs"][0]["etf"]["fav"] == 1 and top["etfs"][0]["name"] == "Vanguard FTSE All-World"
     e = asyncio.run(st.add_watch("vwce.de"))
     assert e["asset"] == "etf"
@@ -574,6 +577,109 @@ def test_search_finds_etfs(tmp_path):
     assert [o["ticker"] for o in asyncio.run(st.search("vusa"))["options"]] == ["VUSA.AS"]  # fuera de la lista: Ámsterdam
     r = asyncio.run(st.search("BTC"))  # el ETF «BTC» sigue saliendo aparte de Bitcoin, y la cripto primero
     assert [(o["ticker"], o["kind"]) for o in r["options"]] == [("BTC-EUR", "Cripto"), ("BTC", "ETF")] and r["ambiguous"]
+
+
+# ---------- Mejores entradas ahora ----------
+
+def test_entry_score_order():
+    m = market()  # en su zona (90-110), a mitad
+    zc, pe = {"verdict": "ZONA DE COMPRA", "confidence": "MEDIA"}, {"verdict": "POSIBLE ENTRADA", "confidence": "MEDIA"}
+    good_val = {"rating": "strong_buy", "analysts": 30, "target_mean": 140, "peg": 1.0}
+    an_good = {"basis": "holdings", "n_data": 10, "fav_share": 80, "unfav_share": 0, "analyzed": 40}
+    floor = market(price=91, rsi14=30, bb_pct=10)  # en el suelo de la zona y en sobreventa: el mejor momento
+    # 1) Manda el nivel de señal: la mejor posible entrada no alcanza a la zona de compra más floja
+    assert E.entry_score("stock", m, zc) > E.entry_score("etf", floor, {**pe, "confidence": "ALTA"}, an=an_good)
+    # 2) Después, lo que la respalda aparte del gráfico, por delante del momento
+    assert E.entry_score("stock", m, zc, good_val) > E.entry_score("stock", floor, {**zc, "confidence": "ALTA"})
+    # 3) Después, el momento: a igual respaldo, mejor cerca del suelo de la zona
+    assert E.entry_score("stock", floor, zc, good_val) > E.entry_score("stock", m, zc, good_val)
+    # 4) A igualdad de todo, el riesgo desempata: ETF, acción, cripto…
+    e, st_, c = (E.entry_score(k, m, pe) for k in ("etf", "stock", "crypto"))
+    assert e > st_ > c and e - c == 2
+    # …pero solo desempata: una acción claramente mejor gana a un ETF con la misma señal
+    assert E.entry_score("stock", m, zc, good_val) > E.entry_score("etf", m, zc, an={**an_good, "fav_share": 50, "unfav_share": 20})
+    # El respaldo: la cripto no tiene; un ETF cuyas empresas cubren poco, menos; solo técnico, nada
+    assert E.backing("crypto", m) == 0 and E.backing("etf", m, an={"basis": "technical"}) == 0
+    assert 0 < E.backing("etf", m, an={**an_good, "analyzed": 10}) < E.backing("etf", m, an=an_good) <= 50
+    assert E.backing("stock", m, good_val) == 50 and E.backing("stock", m, None) == 0
+    # La cripto sigue sin pasar de posible entrada, aunque se le pase una valoración
+    assert E.discover_verdict(market(asset="crypto"), {"rating": "buy"})["verdict"] == "POSIBLE ENTRADA"
+    assert E.entry_why("stock", m, zc, good_val) == "En su zona técnica · analistas: compra fuerte (30) · objetivo +40 %"
+    assert "solo el gráfico" in E.entry_why("crypto", m, pe)
+    assert "80 % del peso a favor" in E.entry_why("etf", m, zc, an=an_good)
+
+
+def best_yahoo():
+    """7 acciones de «Descubrir» en su zona (con analistas a favor: zona de compra), el resto sobrecalentadas; VWCE en
+    zona con sus empresas a favor; dos criptos en zona (posible entrada) y las demás sobrecalentadas."""
+    zone = list(E.DISCOVERY_POOL)[:7]
+    prices = {t: (falling_then() if t in zone else rising()) for t in E.DISCOVERY_POOL}
+    prices |= {t: rising() for t in E.CRYPTO_POOL} | {"BTC-EUR": falling_then(), "ETH-EUR": falling_then()}
+    prices |= {t: rising() for t in E.ETF_POOL if t != "VWCE.DE"}
+    return etf_yahoo(prices=prices), zone
+
+
+def test_best_entries_mix_kinds_without_filler(tmp_path):
+    y, zone = best_yahoo()
+    st = P.Stocks({"max_positions": 3}, str(tmp_path), {}, yahoo=y)
+    asyncio.run(st.add_watch(zone[0]))
+    asyncio.run(st.add_watch("ETH-EUR"))
+    r = asyncio.run(st.best())
+    assert r["missing"] == [] and r["per_kind"] == 5 and r["scanned"]["etf"] == len(E.ETF_POOL)
+    items = r["items"]
+    assert all(c["recommendation"]["verdict"] in E.ENTRY for c in items)  # solo candidatas: nada de relleno
+    kinds = [c["kind"] for c in items if not c["status"]]
+    # 6 acciones sin seguir: 5 y una de reserva (por si sigues una desde la lista); 1 ETF; 1 cripto (ETH la sigues)
+    assert kinds.count("stock") == 6 and kinds.count("etf") == 1 and kinds.count("crypto") == 1
+    # Lo que sigues viene marcado (la pantalla lo esconde y lo recupera al dejarlo)
+    assert {c["ticker"]: c["status"] for c in items if c["status"]} == {zone[0]: "watched", "ETH-EUR": "watched"}
+    scores = [c["score"] for c in items]
+    assert scores == sorted(scores, reverse=True)
+    btc = next(c for c in items if c["ticker"] == "BTC-EUR")
+    assert btc["recommendation"]["verdict"] == "POSIBLE ENTRADA" and items[-1]["kind"] == "crypto"
+    assert all(c["why"] for c in items) and btc["why"].endswith("solo el gráfico: sin fundamentales")
+    vw = next(c for c in items if c["ticker"] == "VWCE.DE")
+    assert vw["recommendation"]["verdict"] == "ZONA DE COMPRA" and vw["etf"]["fav"] == 1
+
+
+def test_best_entries_empty_and_failing_kinds(tmp_path, monkeypatch):
+    prices = {t: rising() for t in [*E.DISCOVERY_POOL, *E.CRYPTO_POOL, *E.ETF_POOL]}
+    st = P.Stocks({}, str(tmp_path), {}, yahoo=FakeYahoo(prices))
+    r = asyncio.run(st.best())
+    assert r["items"] == [] and r["missing"] == []  # ninguna: se dice, no se rellena
+    # Un tipo que falla o tarda no se lleva a los demás, y se avisa de cuál falta
+    y, _ = best_yahoo()
+    st = P.Stocks({}, str(tmp_path), {}, yahoo=y)
+
+    async def boom():
+        raise RuntimeError("Yahoo caído")
+
+    async def slow():
+        await asyncio.sleep(5)
+        return []
+
+    monkeypatch.setattr(st, "_crypto_rows", boom)
+    monkeypatch.setattr(st, "_etf_rows", slow)
+    st.BEST_WAIT = 0.05
+    r = asyncio.run(st.best())
+    assert {m["kind"]: m["error"] for m in r["missing"]} == {"crypto": "Yahoo caído", "etf": "tarda demasiado: prueba otra vez en un momento"}
+    assert {c["kind"] for c in r["items"]} == {"stock"}
+    assert [c["kind"] for c in asyncio.run(st.best(["stock"]))["items"]].count("stock") == 6  # un tipo solo
+
+
+def test_discover_lists_hide_what_you_follow(tmp_path):
+    y, zone = best_yahoo()
+    st = P.Stocks({"max_positions": 3}, str(tmp_path), {}, yahoo=y)
+    asyncio.run(st.add_watch(zone[1]))
+    d = asyncio.run(st.discover(3))
+    # Sigue enseñando 3 que no sigues; la que sigues va marcada en su puesto (para que vuelva al dejarla)
+    assert [p["status"] for p in d["picks"]].count(None) == 3 and d["more"]
+    assert any(p["ticker"] == zone[1] and p["status"] == "watched" for p in d["picks"])
+    assert d["total_candidates"] == 6
+    asyncio.run(st.remove_watch(zone[1]))
+    assert [p["status"] for p in asyncio.run(st.discover(3))["picks"]] == [None] * 3
+    assert P.Stocks._top([{"ticker": t} for t in "ABCDE"], {"A", "C"}, 2) == ([{"ticker": t} for t in "ABCD"], True)
+    assert P.Stocks._top([{"ticker": t} for t in "AB"], {"A"}, 2) == ([{"ticker": "A"}, {"ticker": "B"}], False)
 
 
 def test_eur_rate_handles_pence():
@@ -653,6 +759,8 @@ def test_api_crypto(api):
     assert [o["ticker"] for o in api.get("/api/stocks/search?q=bitcoin").json()["options"]] == ["BTC-EUR", "BCH-EUR"]
     assert api.delete("/api/stocks/holdings/BTC-EUR").json()["ticker"] == "BTC-EUR"
     assert api.delete("/api/stocks/holdings/BTC-EUR").status_code == 400
+    b = api.get("/api/stocks/best?kind=crypto").json()
+    assert set(b) == {"items", "per_kind", "missing", "scanned"} and b["missing"] == []
     top = api.get("/api/stocks/etfs?limit=2").json()
     assert top["pool"] == len(E.ETF_POOL) and len(top["etfs"]) == 2
 

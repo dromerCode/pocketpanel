@@ -273,10 +273,34 @@ class Stocks:
 
     # ---------- Descubrir ----------
 
-    async def discover(self, limit: int = 10) -> dict:
-        hs, ws = self.store.holdings(), self.store.watchlist()
-        skip = {h["ticker"] for h in hs["holdings"]} | {w["ticker"] for w in ws["watchlist"]}
-        pool = [t for t in E.DISCOVERY_POOL if t not in skip]
+    def _followed(self) -> set[str]:
+        return ({h["ticker"] for h in self.store.holdings()["holdings"]}
+                | {w["ticker"] for w in self.store.watchlist()["watchlist"]})
+
+    @staticmethod
+    def _top(rows: list[dict], followed: set[str], limit: int) -> tuple[list[dict], bool]:
+        """Los `limit` primeros que no tienes ni sigues. Los que sí, si caen antes del corte, van también (marcados con
+        `status`): la pantalla no los enseña, pero al dejar de seguirlos o venderlos vuelven a su sitio sin preguntar
+        otra vez. Devuelve además si quedaban más fuera."""
+        out, n = [], 0
+        for i, r in enumerate(rows):
+            if n >= limit:
+                return out, any(x["ticker"] not in followed for x in rows[i:])
+            out.append(r)
+            n += r["ticker"] not in followed
+        return out, False
+
+    def _mark(self, rows: list[dict]) -> list[dict]:
+        held = {h["ticker"] for h in self.store.holdings()["holdings"]}
+        watched = {w["ticker"] for w in self.store.watchlist()["watchlist"]}
+        for r in rows:
+            r["status"] = "held" if r["ticker"] in held else "watched" if r["ticker"] in watched else None
+        return rows
+
+    async def _stock_rows(self) -> list[dict]:
+        """Las candidatas de «Descubrir» (zona de compra o posible entrada), de mejor a peor. Se miran también las que ya
+        tienes o sigues: están en caché por la cartera, y así pueden volver a la lista sin repetir nada."""
+        pool = list(E.DISCOVERY_POOL)
         markets = dict(zip(pool, await asyncio.gather(*(self.market(t) for t in pool))))
         # Los fundamentales (la llamada lenta) solo de los que están dentro de su zona: son los únicos que los usan
         in_zone = [t for t, m in markets.items() if "error" not in m and (z := E.auto_zone(m)) and z[0] <= m["price"] <= z[1]]
@@ -286,9 +310,17 @@ class Stocks:
             rec = E.discover_verdict(m, vals.get(t))
             if rec.get("candidate"):
                 picks.append({"ticker": t, "name": E.DISCOVERY_POOL[t], "market": m, "recommendation": rec,
-                              "score": E.discover_score(m, rec)})
+                              "score": E.discover_score(m, rec), "valuation": vals.get(t)})
         picks.sort(key=lambda p: p["score"], reverse=True)
-        return {"picks": picks[:max(1, min(20, limit))], "scanned": len(pool), "total_candidates": len(picks)}
+        return picks
+
+    async def discover(self, limit: int = 10) -> dict:
+        """Las mejores entradas entre unas 50 grandes empresas, sin las que ya tienes o sigues."""
+        followed = self._followed()
+        rows = await self._stock_rows()
+        picks, more = self._top(rows, followed, max(1, min(20, limit)))
+        return {"picks": self._mark(picks), "more": more, "scanned": len(E.DISCOVERY_POOL) - len(followed & set(E.DISCOVERY_POOL)),
+                "total_candidates": sum(r["ticker"] not in followed for r in rows)}
 
     async def remove_holding(self, ticker: str) -> dict:
         """Quita una posición apuntada por error (p. ej. el ETF «BTC» cuando querías Bitcoin) sin apuntar ninguna
@@ -373,45 +405,99 @@ class Stocks:
 
     # ---------- Top ETFs ----------
 
-    async def etf_top(self, limit: int = 10) -> dict:
-        """Los ETFs de la lista, de mejor a peor momento de entrada según su técnica y la de sus principales empresas.
-        Salen también los que ya tienes o sigues. La primera vez tarda (las empresas de 16 fondos); luego, caché de 6 h."""
-        limit = max(1, min(len(E.ETF_POOL), limit))
+    async def _etf_rows(self) -> list[dict]:
         pool = list(E.ETF_POOL)
         markets, analyses = await asyncio.gather(asyncio.gather(*(self.market(t) for t in pool)),
                                                  asyncio.gather(*(self.etf(t, None) for t in pool)))
-        held = {h["ticker"] for h in self.store.holdings()["holdings"]}
-        watched = {w["ticker"] for w in self.store.watchlist()["watchlist"]}
         rows = []
         for t, m, an in zip(pool, markets, analyses):
             rec = E.etf_verdict(m, an)
             rows.append({"ticker": t, "name": E.ETF_POOL[t][0], "market": m, "recommendation": rec, "etf": an,
-                         "score": E.etf_score(rec, an),
-                         "status": "held" if t in held else "watched" if t in watched else None})
+                         "score": E.etf_score(rec, an)})
         rows.sort(key=lambda r: r["score"], reverse=True)
-        for i, r in enumerate(rows, 1):
-            r["rank"] = i
-        return {"etfs": rows[:limit], "pool": len(pool)}
+        return rows
+
+    async def etf_top(self, limit: int = 10) -> dict:
+        """Los ETFs de la lista que no tienes ni sigues, de mejor a peor momento de entrada según su técnica y la de sus
+        principales empresas. La primera vez tarda (las empresas de 16 fondos); luego, caché de 6 h."""
+        followed = self._followed()
+        rows, more = self._top(await self._etf_rows(), followed, max(1, min(len(E.ETF_POOL), limit)))
+        return {"etfs": self._mark(rows), "more": more, "pool": len(E.ETF_POOL)}
 
     # ---------- Top cripto ----------
 
     async def crypto_top(self, limit: int = 10) -> dict:
-        """Las mayores criptomonedas (sin estables) con su precio y veredicto técnico. Al contrario que «Descubrir»,
-        salen también las que ya tienes o sigues: es un top, no una lista de candidatas."""
+        """Las mayores criptomonedas (sin estables) que no tienes ni sigues, con su precio y veredicto técnico. Un top 10
+        sigue enseñando 10: si sigues Bitcoin, entra la 11.ª."""
         limit = max(1, min(20, limit))
+        followed = self._followed()
         caps = await E.crypto_caps(self.y)  # una sola petición para todo el pool
         pool = sorted(E.CRYPTO_POOL, key=lambda t: -caps.get(t, 0)) if caps else list(E.CRYPTO_POOL)
-        top = pool[:limit]  # solo se piden las velas de las que se van a enseñar
+        top, more = self._top([{"ticker": t} for t in pool], followed, limit)
+        top = [r["ticker"] for r in top]  # solo se piden las velas de las que se van a enseñar
         markets = await asyncio.gather(*(self.market(t) for t in top))
-        held = {h["ticker"] for h in self.store.holdings()["holdings"]}
-        watched = {w["ticker"] for w in self.store.watchlist()["watchlist"]}
-        coins = []
-        for i, (t, m) in enumerate(zip(top, markets), 1):
-            rec = E.discover_verdict(m, None)
-            coins.append({"ticker": t, "name": E.CRYPTO_POOL[t], "rank": i, "market": m, "recommendation": rec,
-                          "market_cap_eur": round(caps[t]) if t in caps else None,
-                          "status": "held" if t in held else "watched" if t in watched else None})
-        return {"coins": coins, "pool": len(pool), "by_cap": bool(caps)}
+        coins = [{"ticker": t, "name": E.CRYPTO_POOL[t], "rank": pool.index(t) + 1, "market": m,
+                  "recommendation": E.discover_verdict(m, None), "market_cap_eur": round(caps[t]) if t in caps else None}
+                 for t, m in zip(top, markets)]
+        return {"coins": self._mark(coins), "more": more, "pool": len(pool), "by_cap": bool(caps)}
+
+    async def _crypto_rows(self) -> list[dict]:
+        pool = [t for t in E.CRYPTO_POOL if not E.is_stable(t)]
+        markets = await asyncio.gather(*(self.market(t) for t in pool))
+        return [{"ticker": t, "name": E.CRYPTO_POOL[t], "market": m, "recommendation": E.discover_verdict(m, None)}
+                for t, m in zip(pool, markets)]
+
+    # ---------- Mejores entradas ahora (las tres juntas) ----------
+
+    KINDS = ("stock", "etf", "crypto")
+    BEST_WAIT = 45  # s: lo que tarde más se avisa como pendiente (lo que estaba pidiendo sigue y queda en caché)
+
+    async def best(self, kinds=KINDS, per_kind: int = 5) -> dict:
+        """Solo las candidatas de verdad (zona de compra o posible entrada) de acciones, ETFs y cripto, con una
+        puntuación común (E.entry_score) y como mucho `per_kind` de cada tipo que no tengas ni sigas. Cada tipo va por
+        su lado: si uno falla o tarda, salen los demás y se dice cuál falta. La pantalla pide cada tipo por separado
+        para ir pintando lo que llega."""
+        kinds = [k for k in self.KINDS if k in kinds]
+        followed = self._followed()
+        rows_of = {"stock": self._stock_rows, "etf": self._etf_rows, "crypto": self._crypto_rows}
+
+        async def one(kind):
+            try:
+                return kind, await asyncio.wait_for(rows_of[kind](), self.BEST_WAIT), None
+            except asyncio.TimeoutError:
+                return kind, [], "tarda demasiado: prueba otra vez en un momento"
+            except Exception as e:  # noqa: BLE001 — un tipo que falla no tumba a los demás
+                log.warning("mejores entradas (%s): %s", kind, e)
+                return kind, [], str(e) or e.__class__.__name__
+
+        items, missing, scanned = [], [], {}
+        for kind, rows, err in await asyncio.gather(*(one(k) for k in kinds)):
+            if err:
+                missing.append({"kind": kind, "error": err})
+                continue
+            scanned[kind] = len(rows) if kind != "stock" else len(E.DISCOVERY_POOL)
+            cands = []
+            for r in rows:
+                rec, m = r["recommendation"], r["market"]
+                if rec.get("verdict") not in E.ENTRY or "error" in m:
+                    continue
+                val, an = r.get("valuation"), r.get("etf")
+                cands.append({"ticker": r["ticker"], "name": r["name"], "kind": kind, "market": m, "recommendation": rec,
+                              "etf": an, "score": E.entry_score(kind, m, rec, val, an),
+                              "why": E.entry_why(kind, m, rec, val, an)})
+            cands.sort(key=lambda c: c["score"], reverse=True)
+            # Las que sigues van también, para que vuelvan si las dejas; de las demás, las `per_kind` primeras y una de
+            # reserva por si sigues alguna desde la lista
+            picked, n = [], 0
+            for c in cands:
+                if c["ticker"] in followed:
+                    picked.append(c)
+                elif n < per_kind + 1:
+                    picked.append(c)
+                    n += 1
+            items += picked
+        items.sort(key=lambda c: c["score"], reverse=True)
+        return {"items": self._mark(items), "per_kind": per_kind, "missing": missing, "scanned": scanned}
 
     # ---------- Gráficas ----------
 
