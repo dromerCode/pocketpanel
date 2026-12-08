@@ -28,15 +28,18 @@ const isCrypto = (x) => (x.asset || x.market?.asset || (PAIR.test(x.ticker || ""
 const sym = (x) => (isCrypto(x) ? (x.market?.symbol || x.ticker.split("-")[0].replace(/([A-Z])\d+$/, "$1")) : x.ticker);
 const shows = (x) => filter === "all" || (filter === "crypto") === isCrypto(x);
 
-// La «moneda» de las tarjetas de cripto: un círculo con la inicial y un color propio de cada símbolo (sin iconos de fuera)
+// El logotipo de cada moneda va con el panel (coins/, ver LICENSE.txt); la que no esté sale con su inicial
+const ICONS = new Set(("BTC ETH XRP BNB SOL TRX DOGE HYPE ADA XMR LINK XLM BCH LTC AVAX UNI SUI HBAR SHIB AAVE DOT ICP ETC " +
+  "ATOM NEAR PEPE ALGO POL FIL APT ARB OP USDT USDC").split(" "));
 function coin(s) {
+  if (ICONS.has(s)) return el("img", { class: "stk-coin", src: `/modules/stocks/coins/${s}.svg`, alt: "" });
   let h = 0;
   for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 360;
   return el("span", { class: "stk-coin", style: `--coin-h:${h}`, "aria-hidden": "true" }, s.slice(0, 1));
 }
 const KIND = { ETF: "ETF", MUTUALFUND: "Fondo", INDEX: "Índice" };
-const tag = (x) => (isCrypto(x) ? el("span", { class: "stk-tag stk-tag-crypto" }, "Cripto")
-  : el("span", { class: "stk-tag" }, KIND[x.market?.instrument] || "Acción"));
+// Solo se etiqueta lo que no es una acción ni una cripto (ETF, fondo…): esas ya se distinguen por la tarjeta
+const tag = (x) => (!isCrypto(x) && KIND[x.market?.instrument] ? el("span", { class: "stk-tag" }, KIND[x.market.instrument]) : null);
 // Cantidades: hasta 8 decimales (satoshis), sin ceros de relleno
 const qty = (v) => (v == null ? "—" : v.toLocaleString("es-ES", { maximumFractionDigits: 8 }));
 // Capitalización: siempre en millones o en miles de millones, para poder comparar de un vistazo
@@ -138,8 +141,7 @@ function card(item, { rank, extra, actions, zone } = {}) {
     el("div", { class: "stk-head" },
       cry ? coin(sym(item)) : null,
       el("div", { class: "stk-name" },
-        // En «Descubrir» y el top la sección ya dice qué son: sin etiqueta, que en tarjetas estrechas partía la línea
-        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, sym(item), rank ? null : [" ", tag(item)]),
+        el("b", {}, rank ? el("span", { class: "muted" }, `#${rank} `) : null, sym(item), rank ? null : [" ", tag(item) || ""]),
         el("span", { class: "muted small ellipsis" }, item.name || m.name || "")),
       el("span", { class: `badge ${conf(rec.confidence)}` }, rec.verdict || "—",
         rec.confidence && rec.confidence !== "N/A" ? ` · ${rec.confidence}` : "")),
@@ -274,7 +276,7 @@ function render() {
     : [el("p", { class: "muted small" }, filter === "all" ? "No sigues ningún valor." : `No sigues nada${what}.`)]));
   $("stk-sold").replaceChildren(...sold.slice(0, 12).map((s) => {
     const r = s.realized_pl_eur;  // en euros, con el cambio de cada momento
-    return el("li", {}, el("span", {}, el("b", {}, sym(s)), " ", tag(s), el("span", { class: "muted small" }, ` ${when(s.sold_at)}`)),
+    return el("li", {}, el("span", {}, el("b", {}, sym(s)), " ", tag(s) || "", el("span", { class: "muted small" }, ` ${when(s.sold_at)}`)),
       el("span", { class: `mono ${r >= 0 ? "up" : "down"}` }, `${r >= 0 ? "+" : ""}${money(r)}${s.invested_eur ? ` (${pct(r / s.invested_eur * 100, 1)})` : ""}`));
   }));
   if (!sold.length) $("stk-sold").append(el("li", { class: "muted small" }, "Nada todavía."));
