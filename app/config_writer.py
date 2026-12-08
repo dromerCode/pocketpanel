@@ -7,7 +7,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 
 from .catalog import GENERAL
-from .config import MODULE_DEFAULTS, ConfigError, load_config
+from .config import MODULE_DEFAULTS, ConfigError, load_config, yaml_safe
 
 
 def _yaml() -> YAML:
@@ -30,7 +30,7 @@ def apply_changes(path: str, env, *, general: dict | None = None, module: str | 
         for k, v in general.items():
             if k not in allowed:
                 raise ConfigError(f"{k}: no se puede cambiar desde aquí")
-            data[k] = v
+            data[k] = yaml_safe(v)
     changes = dict(modules or {})
     if module is not None:
         changes[module] = {"enabled": enabled, "values": values}
@@ -49,7 +49,7 @@ def apply_changes(path: str, env, *, general: dict | None = None, module: str | 
         for k, v in (values or {}).items():
             if k not in MODULE_DEFAULTS[module] or k == "enabled":
                 raise ConfigError(f"modules.{module}.{k}: opción desconocida")
-            m[k] = v
+            m[k] = yaml_safe(v)
     buf = io.StringIO()
     y.dump(data, buf)
     text = buf.getvalue()

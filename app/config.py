@@ -126,6 +126,23 @@ def _modules(raw) -> dict:
     return out
 
 
+def yaml_safe(v):
+    """Pone comillas a los textos que PyYAML leería como otra cosa (21:30 es 1290 en YAML 1.1, «yes» es True…):
+    ruamel escribe en YAML 1.2 y no los entrecomilla."""
+    from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+    if isinstance(v, dict):
+        return {k: yaml_safe(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [yaml_safe(x) for x in v]
+    if isinstance(v, str) and not isinstance(v, DoubleQuotedScalarString):
+        try:
+            same = yaml.safe_load(v) == v
+        except yaml.YAMLError:
+            same = False
+        return v if same else DoubleQuotedScalarString(v)
+    return v
+
+
 def migrate_claude(path: Path, raw: dict, data_dir: str = "/data") -> dict:
     """config.yml de antes del Asistente IA: modules.claude → modules.asistente. Se hace una vez: reescribe el
     fichero (conservando comentarios) y deja la copia en <config>.bak-asistente, o en la carpeta de datos si la del
@@ -145,7 +162,7 @@ def migrate_claude(path: Path, raw: dict, data_dir: str = "/data") -> dict:
         data = y.load(text)
         m = data["modules"]
         if new is not None:
-            m.insert(list(m.keys()).index("claude"), "asistente", new)
+            m.insert(list(m.keys()).index("claude"), "asistente", yaml_safe(new))
         del m["claude"]
         buf = io.StringIO()
         y.dump(data, buf)

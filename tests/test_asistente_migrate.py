@@ -67,3 +67,11 @@ def test_single_file_mount_backs_up_into_data(tmp_path):
         cfg.chmod(0o755)
     assert "asistente:" in p.read_text() and "\n  claude:" not in p.read_text()
     assert (data / "config.yml.bak-asistente").read_text() == OLD
+
+
+def test_afternoon_report_time_survives_the_migration(tmp_path):
+    # «21:30» sin comillas es un número en base 60 para PyYAML
+    p = tmp_path / "config.yml"
+    p.write_text('modules:\n  claude:\n    enabled: true\n    report_at: "21:30"\n')
+    load_config(str(p), {"PANEL_DATA": str(tmp_path)})
+    assert load_config(str(p), {"PANEL_DATA": str(tmp_path)}).mod("asistente")["report"]["at"] == "21:30"
