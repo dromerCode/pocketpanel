@@ -17,7 +17,6 @@ const KINDS = ["stock", "etf", "crypto"];
 const KIND_NAME = { stock: "acciones", etf: "ETFs", crypto: "cripto" };
 const KIND_THE = { stock: "las acciones", etf: "los ETF", crypto: "las cripto" };
 const best = { stock: null, etf: null, crypto: null };  // {items, scanned} | {error} | {loading: true}
-const refilling = new Set();  // listas que se están rellenando en silencio (para no pedir dos veces)
 let etfLimit = 10;
 let filter = "all";  // Todo / Acciones / ETFs / Cripto (se recuerda)
 
@@ -328,11 +327,28 @@ function render() {
 const followedSet = () => new Set(data ? [...data.holdings, ...data.watchlist].map((x) => x.ticker) : []);
 const unfollowed = (rows) => { const f = followedSet(); return rows.filter((r) => !f.has(r.ticker)); };
 
-// Si al quitar lo que sigues una lista se queda corta y el servidor tenía más, se vuelve a pedir sin ruido (de caché)
-function refill(key, short, again) {
-  if (!short || refilling.has(key)) return;
-  refilling.add(key);
-  Promise.resolve(again()).finally(() => refilling.delete(key));
+const followedKey = () => [...followedSet()].sort().join(",");
+
+// Una respuesta que no coincide con esta pantalla en lo que sigues (lo cambiaste en otro dispositivo): se pone al día la
+// cartera, una vez por respuesta. Así lo que sigues en otro sitio también desaparece de las listas
+let syncing = null;  // si llegan varias a la vez (los tres tipos de la combinada), una sola recarga
+function syncFollowed(rows) {
+  if (!data || !rows?.length || syncing) return;
+  const f = followedSet();
+  if (rows.some((r) => !!r.status !== f.has(r.ticker))) syncing = load().finally(() => { syncing = null; });
+}
+
+// Si una lista se queda corta (sigues algo de ella) y el servidor tenía más, se vuelve a pedir sin ruido (de caché).
+// Como mucho una vez por respuesta; y desde una respuesta que ya era un relleno, solo si desde entonces has seguido o
+// dejado algo. Si esta pantalla y el servidor no coinciden en lo que sigues (lo cambiaste en otro dispositivo), se pone
+// al día la cartera y se para ahí: sin bucles
+function refill(resp, short, again) {
+  if (!short || resp._refilled || (resp._fromRefill && resp._seen === followedKey())) return;
+  resp._refilled = true;
+  (async () => {
+    await load();  // la cartera de ahora: lo que faltaba puede ser solo que esta pantalla iba atrasada
+    await again();
+  })();
 }
 
 /* ---------- Mejores entradas ahora ---------- */
@@ -367,7 +383,7 @@ function renderBest() {
     const b = best[k];
     if (!b?.items) continue;
     const free = b.items.filter((c) => !f.has(c.ticker)).length, had = b.items.filter((c) => !c.status).length;
-    refill(`best-${k}`, free < b.per_kind && had > b.per_kind, () => scanBest([k], true));
+    refill(b, free < b.per_kind && had > b.per_kind, () => scanBest([k], true));
   }
 }
 
@@ -382,7 +398,8 @@ async function scanBest(kinds = KINDS, quiet = false) {
     try {
       const r = await api(`/api/stocks/best?kind=${k}`);
       const miss = r.missing.find((m) => m.kind === k);
-      best[k] = miss ? { error: miss.error } : { items: r.items, per_kind: r.per_kind, scanned: r.scanned[k] };
+      best[k] = miss ? { error: miss.error } : { items: r.items, per_kind: r.per_kind, scanned: r.scanned[k], _fromRefill: quiet, _seen: followedKey() };
+      if (!quiet) syncFollowed(r.items);
       // Con esto ya están analizados los ETF de la lista: los de tu cartera que salieron sin análisis, ahora con él
       if (k === "etf" && data && [...data.holdings, ...data.watchlist].some((x) => isEtf(x) && !x.etf)) load();
     } catch (e) {
@@ -402,7 +419,7 @@ function renderEtfs() {
   more.hidden = etfTop.pool <= 10;
   more.textContent = etfLimit > 10 ? "Top 10" : `Todos (${etfTop.pool})`;
   charts(rows.map((e) => e.ticker));
-  refill("etf", rows.length < etfLimit && etfTop.more, () => scanEtfs(etfLimit, true));
+  refill(etfTop, rows.length < etfLimit && etfTop.more, () => scanEtfs(etfLimit, true));
 }
 
 async function scanEtfs(limit, quiet = false) {
@@ -411,8 +428,9 @@ async function scanEtfs(limit, quiet = false) {
   btn.disabled = true;
   if (!quiet) $("stk-etfs").replaceChildren(el("p", { class: "muted small" }, "Mirando los ETFs y sus principales empresas… (la primera vez, unos segundos)"));
   try {
-    etfTop = await api(`/api/stocks/etfs?limit=${limit}`);
+    etfTop = { ...await api(`/api/stocks/etfs?limit=${limit}`), _fromRefill: quiet, _seen: followedKey() };
     renderEtfs();
+    if (!quiet) syncFollowed(etfTop.etfs);
     // Con esto ya están analizados los de la lista: los de tu cartera que salieron sin análisis, ahora con él
     if (data && [...data.holdings, ...data.watchlist].some((x) => isEtf(x) && !x.etf)) load();
   } catch (e) {
@@ -443,7 +461,7 @@ function renderCrypto() {
   more.hidden = cryptoTop.pool <= 10;
   more.textContent = cryLimit >= 20 ? "Top 10" : "Top 20";
   charts(coins.map((c) => c.ticker));
-  refill("crypto", coins.length < cryLimit && cryptoTop.more, () => scanCrypto(cryLimit, true));
+  refill(cryptoTop, coins.length < cryLimit && cryptoTop.more, () => scanCrypto(cryLimit, true));
 }
 
 function renderDiscover() {
@@ -456,7 +474,7 @@ function renderDiscover() {
   more.hidden = discover.total_candidates <= 10;
   more.textContent = discLimit >= 20 ? "Top 10" : `Top 20 (${discover.total_candidates})`;
   charts(picks.map((p) => p.ticker));
-  refill("stock", picks.length < discLimit && discover.more, () => scan(discLimit, true));
+  refill(discover, picks.length < discLimit && discover.more, () => scan(discLimit, true));
 }
 
 async function charts(tickers) {
@@ -523,8 +541,9 @@ async function scan(limit, quiet = false) {
   btn.disabled = true;
   if (!quiet) $("stk-discover").replaceChildren(el("p", { class: "muted small" }, "Revisando la lista… (la primera vez tarda unos 20 s)"));
   try {
-    discover = await api(`/api/stocks/discover?limit=${limit}`);
+    discover = { ...await api(`/api/stocks/discover?limit=${limit}`), _fromRefill: quiet, _seen: followedKey() };
     renderDiscover();
+    if (!quiet) syncFollowed(discover.picks);
   } catch (e) {
     $("stk-discover").replaceChildren(el("p", { class: "form-error" }, e.message));
   } finally {
@@ -539,8 +558,9 @@ async function scanCrypto(limit, quiet = false) {
   btn.disabled = true;
   if (!quiet) $("stk-crypto").replaceChildren(el("p", { class: "muted small" }, "Mirando las monedas…"));
   try {
-    cryptoTop = await api(`/api/stocks/crypto?limit=${limit}`);
+    cryptoTop = { ...await api(`/api/stocks/crypto?limit=${limit}`), _fromRefill: quiet, _seen: followedKey() };
     renderCrypto();
+    if (!quiet) syncFollowed(cryptoTop.coins);
   } catch (e) {
     $("stk-crypto").replaceChildren(el("p", { class: "form-error" }, e.message));
   } finally {
@@ -640,13 +660,21 @@ export function init() {
     if (!q) return;
     clearTimeout(searchTimer);
     const res = await lookup(q);
-    const opts = (res?.options || []).filter((o) => !o.status);
+    if (!res) return;  // la búsqueda falló (ya se ha avisado): no se adivina con el texto tal cual
+    const opts = res.options.filter((o) => !o.status);
     // Una sola posibilidad (AAPL, BTC-EUR): directo. Varias (BTC: cripto y ETF; bitcoin: Bitcoin y Bitcoin Cash): elige
-    if (res && res.options.length > 1) {
+    if (res.options.length > 1) {
       options(res, q);
       toast("Elige cuál de las opciones quieres seguir");
       return;
     }
+    if (res.options.length === 1 && !opts.length) {  // la única que hay ya la tienes o la sigues
+      options(res, q);
+      toast(res.options[0].status === "held" ? `${res.options[0].symbol} ya está en tu cartera` : `Ya sigues ${res.options[0].symbol}`);
+      return;
+    }
+    // Ninguna opción: se manda lo escrito y el servidor dice si existe (con su mensaje). Nunca se manda el texto
+    // tal cual si había una opción: «BTC» sería el ETF de Grayscale aunque quisieras (y ya siguieras) Bitcoin
     follow(opts[0]?.ticker || q);
   });
   $("stk-digest").onclick = () => act(async () => {
