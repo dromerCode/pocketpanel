@@ -173,13 +173,15 @@ class Yahoo:
         return await self.cached(f"quotes:{','.join(symbols)}", ttl, compute)
 
     async def eur_rate(self, currency: str) -> float:
-        """Unidades de `currency` por 1 €."""
-        if not currency or currency == "EUR":
+        """Unidades de `currency` por 1 € (en peniques, 100 veces las libras: ver unit())."""
+        if not currency:
             return 1.0
-        # Londres cotiza en peniques (GBp), Johannesburgo en centavos (ZAc), Tel Aviv en agorot (ILA)
-        sub = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}.get(currency)
-        if sub:
-            return 100 * await self.eur_rate(sub)
+        cur, k = unit(currency)
+        if cur == "EUR":
+            return k
+        return k * await self._major_rate(cur)
+
+    async def _major_rate(self, currency: str) -> float:
         d = await self.chart(f"EUR{currency}=X", "5d", "1d")
         rate = d["meta"].get("regularMarketPrice") or (d["c"][-1] if d["c"] else None)
         if not rate:
@@ -194,3 +196,15 @@ def raw(d: dict | None, key: str):
     """Los números de quoteSummary vienen como {"raw": 1.07, "fmt": "1.07"}."""
     v = (d or {}).get(key)
     return v.get("raw") if isinstance(v, dict) else v
+
+
+# Bolsas que cotizan en la centésima parte de su moneda: Londres en peniques (GBp/GBX), Johannesburgo en centavos (ZAc),
+# Tel Aviv en agorot (ILA). 9000 GBp = 90 £.
+SUBUNITS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+
+
+def unit(currency: str | None) -> tuple[str, float]:
+    """(moneda principal, cuántas unidades de la cotizada hay en una de la principal). La única regla para pasar a
+    euros: el cambio a usar es el de la principal, multiplicado por esto. «GBp» → ("GBP", 100); «USD» → ("USD", 1)."""
+    cur = currency or "USD"
+    return (SUBUNITS[cur], 100.0) if cur in SUBUNITS else (cur, 1.0)

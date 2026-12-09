@@ -12,7 +12,7 @@ from app.modules.stocks import engine as E
 from app.modules.stocks import indicators as I
 from app.modules.stocks import portfolio as P
 from app.modules.stocks.pngchart import price_chart
-from app.modules.stocks.yahoo import Yahoo, YahooError
+from app.modules.stocks.yahoo import Yahoo, YahooError, unit
 from tests.test_modules import ReadyDeps
 
 DAY = 86400
@@ -74,7 +74,8 @@ class FakeYahoo(Yahoo):
                 "defaultKeyStatistics": {"pegRatio": {"raw": 1.1}}}
 
     async def eur_rate(self, currency):
-        return 1.0 if currency == "EUR" else self.rate
+        cur, k = unit(currency)  # en peniques, 100 veces el cambio de la libra (como la de verdad)
+        return k * (1.0 if cur == "EUR" else self.rate)
 
 
 def rising(n=260, start=100.0, step=0.2):
@@ -687,6 +688,34 @@ def test_eur_rate_handles_pence():
     y.eur_rate = Yahoo.eur_rate.__get__(y)  # la de verdad, con el cambio de la falsa
     y.chart = lambda t, *a, **k: FakeYahoo.chart(y, t, *a, **k)
     assert asyncio.run(y.eur_rate("GBp")) == pytest.approx(85.0)  # 1 € = 0,85 £ = 85 peniques
+
+
+def test_london_pence_history_and_old_positions(tmp_path):
+    assert unit("GBp") == ("GBP", 100.0) and unit("ZAc") == ("ZAR", 100.0) and unit("USD") == ("USD", 1.0)
+    st = stocks(tmp_path, {"VUSA.L": [9000.0] * 30}, currency={"VUSA.L": "GBp"}, rate=0.85)
+    assert asyncio.run(st.market("VUSA.L"))["price_eur"] == pytest.approx(105.88, abs=0.01)  # 90 £ / 0,85
+    st.store.write("holdings.json", {"holdings": [{"ticker": "VUSA.L", "approx_shares": 1.0, "currency": "GBp",
+                                                   "usd_eur_rate": 85.0, "invested_eur": 105.88}], "cash_eur": 0})
+    h = asyncio.run(st.history("anio"))
+    assert h["values_eur"] and all(v == pytest.approx(105.88, abs=0.01) for v in h["values_eur"])  # no 10.588
+    # Una posición de antes del arreglo: cambio de la libra guardado; se corrige al leerla, una sola vez
+    old = {"ticker": "VUSA.L", "currency": "GBp", "usd_eur_rate": 0.85, "approx_shares": 0.0094,
+           "approx_entry_price_eur": 10588.24, "approx_entry_price_usd": 9000.0, "invested_eur": 100.0}
+    ok = {"ticker": "SHEL.L", "currency": "GBp", "usd_eur_rate": 85.0, "approx_shares": 2.0, "approx_entry_price_eur": 30.0,
+          "invested_eur": 60.0}
+    usd = {"ticker": "AAPL", "currency": "USD", "usd_eur_rate": 1.16, "approx_shares": 0.5, "approx_entry_price_eur": 250.0,
+           "invested_eur": 125.0}
+    sold = {"ticker": "VOD.L", "currency": "GBp", "usd_eur_rate": 0.85, "approx_shares": 0.01, "sale_price_eur": 90.0}
+    st.store.write("holdings.json", {"holdings": [old, ok, usd], "sold": [sold], "cash_eur": 5})
+    hs = st.store.holdings()
+    fixed = hs["holdings"][0]
+    assert (fixed["approx_shares"], fixed["approx_entry_price_eur"], fixed["usd_eur_rate"]) == (0.94, 105.88, 85.0)
+    assert fixed["invested_eur"] == 100.0 and "GBp" in fixed["fixed"]
+    assert hs["holdings"][1:] == [ok, usd] and hs["sold"] == [sold]  # lo bueno y lo cerrado, sin tocar
+    assert json.loads((tmp_path / "stocks" / "holdings.json").read_text())["holdings"][0] == fixed  # guardado
+    assert st.store.holdings() == hs  # idempotente: la segunda vez no cambia nada
+    p = asyncio.run(st.portfolio())
+    assert p["holdings"][0]["value_eur"] == pytest.approx(0.94 * 105.88, abs=0.05)
 
 
 def test_yahoo_quotes_uses_crumb():

@@ -11,7 +11,7 @@ from ...monitor import due_daily
 from . import engine as E
 from .pngchart import price_chart
 from .store import Store, now_iso
-from .yahoo import Yahoo, YahooError
+from .yahoo import Yahoo, YahooError, unit
 
 log = logging.getLogger("pocketpanel.stocks")
 
@@ -538,16 +538,19 @@ class Stocks:
             except YahooError:
                 continue
             crypto |= meta.get("instrumentType") == "CRYPTOCURRENCY"
-            cur = meta.get("currency") or "USD"
-            if cur != "EUR" and ts:
-                try:
-                    fts, fcs, _ = await self.series(f"EUR{cur}=X", range_)
-                except YahooError:
-                    fts, fcs = [], []
+            # El cambio de cada momento, de la moneda principal (9000 GBp = 90 £: el cambio de la libra, por 100)
+            cur, k = unit(meta.get("currency") or "USD")
+            if (cur != "EUR" or k != 1) and ts:
+                fts, fcs = [], []
+                if cur != "EUR":
+                    try:
+                        fts, fcs, _ = await self.series(f"EUR{cur}=X", range_)
+                    except YahooError:
+                        pass
                 if fts:
-                    cs = [c / fcs[_nearest(fts, x)] for x, c in zip(ts, cs)]
+                    cs = [c / (k * fcs[_nearest(fts, x)]) for x, c in zip(ts, cs)]
                 else:
-                    rate = await self.y.eur_rate(cur)
+                    rate = await self.y.eur_rate(meta.get("currency") or "USD")
                     cs = [c / rate for c in cs]
             if ts:
                 lines.append((ts, [c * h["approx_shares"] for c in cs]))
