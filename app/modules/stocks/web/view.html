@@ -17,29 +17,63 @@
       <div class="stk-totals" id="stk-totals"></div>
     </div>
 
+    <div id="stk-filter" class="seg stk-filter" role="group" aria-label="Qué enseñar">
+      <button class="seg-btn" data-filter="all">Todo</button>
+      <button class="seg-btn" data-filter="stock">Acciones</button>
+      <button class="seg-btn" data-filter="etf">ETFs</button>
+      <button class="seg-btn" data-filter="crypto">Cripto</button>
+    </div>
+
     <h2 class="section-title">En cartera <span id="stk-pos-count" class="muted"></span></h2>
     <div id="stk-holdings" class="stk-grid"></div>
 
     <h2 class="section-title">En seguimiento</h2>
     <div id="stk-watch" class="stk-grid"></div>
     <form id="stk-add" class="stk-add">
-      <input name="ticker" placeholder="Ticker (p. ej. AAPL)" autocapitalize="characters" autocomplete="off" spellcheck="false" required>
+      <input name="ticker" placeholder="Ticker, ETF o moneda (AAPL, VWCE, world, BTC…)" autocomplete="off" spellcheck="false" required>
+      <div id="stk-options" class="stk-options" aria-live="polite"></div>
       <input name="low" type="number" step="any" inputmode="decimal" placeholder="Zona € desde">
       <input name="high" type="number" step="any" inputmode="decimal" placeholder="hasta">
       <button class="btn btn-sm">Seguir</button>
       <p class="muted small">Sin zona, se calcula sola (entre la media de 200 y la de 50 sesiones) si hay tendencia alcista.</p>
     </form>
 
+    <div id="stk-sec-best">
+    <h2 class="section-title stk-title-row">Mejores entradas ahora
+      <span><button class="btn btn-sm" id="stk-best-btn">Refrescar</button></span></h2>
+    <div id="stk-best-status"></div>
+    <div id="stk-best" class="stk-grid"></div>
+    <p class="muted small stk-note">Solo lo que hoy es <b>zona de compra</b> o <b>posible entrada</b> entre acciones, ETFs y cripto, sin lo que ya tienes o sigues: como mucho 5 de cada tipo, y si no hay ninguna, no se rellena. Se ordena por el nivel de señal, luego por lo que la respalda aparte del gráfico (analistas en una acción, sus empresas en un ETF; la cripto no tiene) y luego por el momento (precio dentro de su zona, RSI, MACD). A igualdad, delante lo más diversificado: ETF, acción, cripto. Con el filtro de un tipo ves su lista completa.</p>
+    </div>
+
+    <div id="stk-sec-disc">
     <h2 class="section-title stk-title-row">Descubrir
       <span><button class="btn btn-sm" id="stk-disc-btn">Buscar</button>
       <button class="btn btn-sm" id="stk-disc-more" hidden>Top 20</button></span></h2>
     <div id="stk-discover" class="stk-grid"><p class="muted small">Revisa unas 50 grandes empresas (sin las que ya tienes o sigues) y las ordena de mejor a peor momento de entrada.</p></div>
     <p class="muted small stk-note"><b>Zona de compra</b>: precio dentro de la zona técnica y valoración/analistas a favor. <b>Posible entrada</b>: solo lo dice la técnica, más débil.</p>
+    </div>
+
+    <div id="stk-sec-etf">
+    <h2 class="section-title stk-title-row">Top ETFs
+      <span><button class="btn btn-sm" id="stk-etf-btn">Buscar</button>
+      <button class="btn btn-sm" id="stk-etf-more" hidden>Todos</button></span></h2>
+    <div id="stk-etfs" class="stk-grid"><p class="muted small">ETFs UCITS en euros que se pueden comprar desde España (mundo, S&amp;P 500, Nasdaq 100, emergentes, Europa y algunos sectoriales), de mejor a peor momento de entrada.</p></div>
+    <p class="muted small stk-note">Un ETF no tiene PER ni analistas: su veredicto junta su propia técnica con lo que dicen sus <b>principales empresas</b> (las 10 que da Yahoo), ponderadas por su peso. Cuando esas 10 cubren poco del fondo se dice, y si no llegan al 10 % es <b>solo técnico</b>. Composición y análisis se guardan 6 h.</p>
+    </div>
+
+    <div id="stk-sec-cry">
+    <h2 class="section-title stk-title-row">Top cripto
+      <span><button class="btn btn-sm" id="stk-cry-btn">Buscar</button>
+      <button class="btn btn-sm" id="stk-cry-more" hidden>Top 20</button></span></h2>
+    <div id="stk-crypto" class="stk-grid"><p class="muted small">Las mayores criptomonedas por capitalización (sin monedas estables), con su precio en euros y lo que dicen sus indicadores.</p></div>
+    <p class="muted small stk-note">La cripto cotiza 24/7 y no tiene fundamentales ni analistas: su veredicto es solo técnico, así que como mucho llega a <b>posible entrada</b>. Su máximo de posiciones va aparte del de las acciones.</p>
+    </div>
 
     <h2 class="section-title">Vendidas</h2>
     <ul id="stk-sold" class="stk-sold"></ul>
 
-    <p class="muted small stk-note">Datos de Yahoo Finance (se refrescan cada 5 min). Las recomendaciones salen de reglas fijas, no de una IA, y no son consejo financiero. Comprar y vender aquí solo lo apunta: la orden la das tú en tu bróker.</p>
+    <p class="muted small stk-note">Datos de Yahoo Finance (se refrescan cada 5 min). Las recomendaciones salen de reglas fijas, no de una IA, y no son consejo financiero. Comprar y vender aquí solo lo apunta: la orden la das tú en tu bróker o exchange.</p>
     <div class="btn-row"><button class="btn btn-sm" id="stk-digest">Mandar el resumen a Telegram ahora</button></div>
   </div>
 </section>

@@ -32,6 +32,9 @@
 .stk-buy { display: flex; gap: 6px; min-width: 0; }
 .stk-buy .btn { flex: none; white-space: nowrap; }
 .stk-buy input, .stk-add input { min-width: 0; flex: 1; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font-size: 14px; }
+.stk-buy-wrap { flex-wrap: wrap; }  /* cripto: € y cantidad recibida en una fila, «Comprar» y ✕ debajo */
+.stk-buy-wrap input { flex: 1 1 40%; }
+.stk-buy-wrap .btn-primary { flex: 1; }
 .stk-add { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; max-width: 560px; }
 .stk-add input[name="ticker"] { flex-basis: 100%; }
 .stk-add p { flex-basis: 100%; margin: 0; }
@@ -40,3 +43,43 @@
 .stk-note { margin: 10px 0; }
 .stk-sold { list-style: none; margin: 0; padding: 0; }
 .stk-sold li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+
+/* Cripto: tarjetas con un degradado violeta y el logotipo de la moneda */
+#view-stocks { --stk-crypto: #b18cff; }
+.stk-filter { margin: 14px 0 2px; }
+.stk-name { flex: 1 1 auto; }
+.stk-card.is-crypto { background: linear-gradient(160deg, color-mix(in srgb, var(--stk-crypto) 10%, var(--surface)), var(--surface) 60%); }
+.stk-coin { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%;
+  font-weight: 800; font-size: 15px; color: #fff; text-shadow: 0 1px 1px rgb(0 0 0 / .35);
+  background: radial-gradient(circle at 32% 28%, hsl(var(--coin-h) 75% 66%), hsl(var(--coin-h) 65% 36%));
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .22), 0 0 0 1px hsl(var(--coin-h) 60% 30%); }
+.stk-tag { display: inline-block; vertical-align: middle; margin-left: 2px; padding: 1px 6px; border-radius: 99px;
+  border: 1px solid var(--line); font-size: 10px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.stk-tag-crypto { color: var(--stk-crypto); border-color: color-mix(in srgb, var(--stk-crypto) 50%, transparent);
+  background: color-mix(in srgb, var(--stk-crypto) 14%, transparent); }
+.stk-sold .stk-tag { margin: 0 2px; }
+.stk-twin { margin: 0; padding: 6px 9px; border-radius: 8px; background: #3a3014; color: var(--warn); }
+.stk-twin .linklike { color: inherit; }
+.btn-row .stk-drop { flex: none; }
+.stk-options { flex-basis: 100%; display: grid; gap: 6px; }
+.stk-options:empty { display: none; }
+.stk-options > p { margin: 0; }
+.stk-option { display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; padding: 8px 10px; text-align: left;
+  font: inherit; color: var(--text); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.stk-option:disabled { opacity: .6; cursor: default; }
+img.stk-coin { background: none; box-shadow: none; }
+.stk-option .stk-coin { width: 28px; height: 28px; font-size: 13px; }
+.stk-option-main { display: grid; flex: 1; min-width: 0; }
+
+/* ETF: degradado azul suave y su icono (cesta de valores) en el hueco del logotipo; una línea con sus principales empresas */
+#view-stocks { --stk-etf: #4f8cff; }
+.stk-card.is-etf { background: linear-gradient(160deg, color-mix(in srgb, var(--stk-etf) 10%, var(--surface)), var(--surface) 60%); }
+img.stk-etf-icon { border-radius: 9px; }
+.stk-mkt { font-weight: 500; font-size: .8em; }
+.stk-etf-top { margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* «Mejores entradas ahora»: la línea de por qué está en la lista, y el aviso claro cuando no hay ninguna */
+.stk-best-why { margin: 0; color: var(--text); opacity: .85; }
+.stk-best-empty { grid-column: 1 / -1; margin: 0; padding: 14px 16px; border-radius: 12px; background: var(--surface); }
+#stk-best-status:empty { display: none; }
+#stk-best-status p { margin: 0 0 8px; }

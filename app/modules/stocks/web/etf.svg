@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 34" width="34" height="34">
+  <!-- Icono propio de los ETF: una cesta de valores (cuadros de distinto tamaño) en un cuadrado redondeado azul -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6fa4ff"/>
+      <stop offset="1" stop-color="#2f5fd0"/>
+    </linearGradient>
+  </defs>
+  <rect width="34" height="34" rx="9" fill="url(#g)"/>
+  <rect x="7" y="7" width="11" height="11" rx="2.5" fill="#fff"/>
+  <rect x="20" y="7" width="7" height="7" rx="2" fill="#fff" fill-opacity=".75"/>
+  <rect x="20" y="16" width="7" height="11" rx="2" fill="#fff" fill-opacity=".55"/>
+  <rect x="7" y="20" width="11" height="7" rx="2" fill="#fff" fill-opacity=".85"/>
+</svg>

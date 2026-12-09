@@ -6,7 +6,7 @@ export default {
   view: { html: "view.html", tab: { icon: "↗", label: "Bolsa", order: 25 } },
   cards: [{ slot: "right", html: "card.html", order: 5, show: view.loadCard, slow: view.loadCard }],
   tour: [{ sel: '.tabbar a[data-tab="stocks"]', title: "Bolsa",
-    text: "Tu cartera, lo que sigues y qué hacer con cada valor según sus indicadores." }],
+    text: "Tu cartera de acciones, ETFs y cripto, lo que sigues y qué hacer con cada valor según sus indicadores." }],
   init: view.init,
   show: view.show,
   hide: view.hide,

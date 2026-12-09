@@ -11,7 +11,11 @@ IDLE = 60  # s sin pedir nada a Yahoo: se cierra la conexión (ver IdleSession)
 
 
 class YahooError(Exception):
-    pass
+    """Algo falló al preguntar (429, crumb, red…): puede ir bien al rato, así que no se guarda como respuesta."""
+
+
+class YahooNoData(YahooError):
+    """Yahoo contestó y no tiene eso (404, símbolo sin datos, sin fundamentales): esto sí es una respuesta."""
 
 
 class IdleSession:
@@ -99,9 +103,11 @@ class Yahoo:
         async with self.sem:
             r = await self.s.get(url, params=params)
         if r.status_code == 404:
-            raise YahooError("no existe")
+            raise YahooNoData("no existe")
         if r.status_code == 429:
             raise YahooError("Yahoo pide esperar (429)")
+        if r.status_code >= 500:  # aunque traiga un JSON con «error»: es un fallo suyo, al rato puede ir
+            raise YahooError(f"Yahoo falla (HTTP {r.status_code})")
         try:
             return r.json()
         except ValueError:
@@ -113,8 +119,11 @@ class Yahoo:
             j = await self._get(f"{Q}/v8/finance/chart/{ticker}", {"range": range_, "interval": interval})
             res = (j.get("chart") or {}).get("result")
             if not res:
-                err = ((j.get("chart") or {}).get("error") or {}).get("description")
-                raise YahooError(err or "sin datos")
+                err = (j.get("chart") or {}).get("error") or {}
+                desc = err.get("description") or ""
+                if no_data(err.get("code"), desc):
+                    raise YahooNoData(desc or "sin datos")
+                raise YahooError(desc or "Yahoo no da las velas")  # un error que no es «no lo tengo»: al rato
             res = res[0]
             ind = res.get("indicators", {})
             q = (ind.get("quote") or [{}])[0]
@@ -151,20 +160,44 @@ class Yahoo:
                 res = (j.get("quoteSummary") or {}).get("result")
                 if res:
                     return res[0]
-                err = ((j.get("quoteSummary") or {}).get("error") or {}).get("code", "")
-                if "Unauthorized" not in str(err) and "Invalid Crumb" not in str(j):
-                    break
-            raise YahooError("sin fundamentales")
+                err = (j.get("quoteSummary") or {}).get("error") or {}
+                if "Unauthorized" in str(err.get("code")) or "Invalid Crumb" in str(j):
+                    continue
+                if no_data(err.get("code"), err.get("description")):
+                    raise YahooNoData("sin fundamentales")  # contestó: no los tiene
+                raise YahooError(f"Yahoo no da los fundamentales ({err.get('code') or 'sin motivo'})")
+            raise YahooError("Yahoo no acepta el crumb")  # dos veces sin permiso: al rato puede ir
         return await self.cached(f"summary:{ticker}:{modules}", ttl, compute)
 
+    async def quotes(self, symbols: list[str], ttl: float) -> dict[str, dict]:
+        """Cotización resumida de varios a la vez, en una sola petición (p. ej. la capitalización de todo el
+        «Top cripto»). Necesita el «crumb», como los fundamentales."""
+        async def compute():
+            for renew in (False, True):
+                crumb = await self._crumb(renew)
+                j = await self._get(f"{Q}/v7/finance/quote", {"symbols": ",".join(symbols), "crumb": crumb})
+                res = (j.get("quoteResponse") or {}).get("result")
+                if res is not None:
+                    return {r["symbol"]: r for r in res if r.get("symbol")}
+                if "Unauthorized" not in str(j) and "Invalid Crumb" not in str(j):
+                    break
+            raise YahooError("sin cotizaciones")
+        return await self.cached(f"quotes:{','.join(symbols)}", ttl, compute)
+
     async def eur_rate(self, currency: str) -> float:
-        """Unidades de `currency` por 1 €."""
-        if not currency or currency == "EUR":
+        """Unidades de `currency` por 1 € (en peniques, 100 veces las libras: ver unit())."""
+        if not currency:
             return 1.0
+        cur, k = unit(currency)
+        if cur == "EUR":
+            return k
+        return k * await self._major_rate(cur)
+
+    async def _major_rate(self, currency: str) -> float:
         d = await self.chart(f"EUR{currency}=X", "5d", "1d")
         rate = d["meta"].get("regularMarketPrice") or (d["c"][-1] if d["c"] else None)
         if not rate:
-            raise YahooError(f"sin cambio EUR/{currency}")
+            raise YahooNoData(f"sin cambio EUR/{currency}")
         return float(rate)
 
     async def close(self) -> None:
@@ -175,3 +208,21 @@ def raw(d: dict | None, key: str):
     """Los números de quoteSummary vienen como {"raw": 1.07, "fmt": "1.07"}."""
     v = (d or {}).get(key)
     return v.get("raw") if isinstance(v, dict) else v
+
+
+def no_data(code, description) -> bool:
+    """¿El error de Yahoo dice «no lo tengo» (respuesta) y no «he fallado» (pasajero)?"""
+    text = f"{code or ''} {description or ''}".lower()
+    return any(k in text for k in ("not found", "no data", "delisted", "no fundamentals"))
+
+
+# Bolsas que cotizan en la centésima parte de su moneda: Londres en peniques (GBp/GBX), Johannesburgo en centavos (ZAc),
+# Tel Aviv en agorot (ILA). 9000 GBp = 90 £.
+SUBUNITS = {"GBp": "GBP", "GBX": "GBP", "ZAc": "ZAR", "ILA": "ILS"}
+
+
+def unit(currency: str | None) -> tuple[str, float]:
+    """(moneda principal, cuántas unidades de la cotizada hay en una de la principal). La única regla para pasar a
+    euros: el cambio a usar es el de la principal, multiplicado por esto. «GBp» → ("GBP", 100); «USD» → ("USD", 1)."""
+    cur = currency or "USD"
+    return (SUBUNITS[cur], 100.0) if cur in SUBUNITS else (cur, 1.0)

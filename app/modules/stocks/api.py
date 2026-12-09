@@ -31,6 +31,22 @@ def setup(ctx) -> APIRouter:
     async def discover(limit: int = 10):
         return await st.discover(limit)
 
+    @r.get("/search")
+    async def search(q: str = ""):
+        return await st.search(q)
+
+    @r.get("/best")
+    async def best(kind: str = "stock,etf,crypto"):
+        return await st.best(kind.split(","))
+
+    @r.get("/etfs")
+    async def etfs(limit: int = 10):
+        return await st.etf_top(limit)
+
+    @r.get("/crypto")
+    async def crypto(limit: int = 10):
+        return await st.crypto_top(limit)
+
     @r.get("/chart")
     async def chart(tickers: str, range: str = "anio"):
         try:
@@ -56,11 +72,16 @@ def setup(ctx) -> APIRouter:
 
     @r.post("/watchlist/{ticker}/buy")
     async def buy(ticker: str, request: Request):
-        return await run(st.buy(ticker, (await json_body(request)).get("invested_eur")))
+        b = await json_body(request)
+        return await run(st.buy(ticker, b.get("invested_eur"), b.get("quantity")))
 
     @r.post("/holdings/{ticker}/sell")
     async def sell(ticker: str):
         return await run(st.sell(ticker))
+
+    @r.delete("/holdings/{ticker}")
+    async def remove_holding(ticker: str):
+        return await run(st.remove_holding(ticker))
 
     @r.put("/cash")
     async def cash(request: Request):
