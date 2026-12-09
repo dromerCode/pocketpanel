@@ -11,7 +11,11 @@ IDLE = 60  # s sin pedir nada a Yahoo: se cierra la conexión (ver IdleSession)
 
 
 class YahooError(Exception):
-    pass
+    """Algo falló al preguntar (429, crumb, red…): puede ir bien al rato, así que no se guarda como respuesta."""
+
+
+class YahooNoData(YahooError):
+    """Yahoo contestó y no tiene eso (404, símbolo sin datos, sin fundamentales): esto sí es una respuesta."""
 
 
 class IdleSession:
@@ -99,7 +103,7 @@ class Yahoo:
         async with self.sem:
             r = await self.s.get(url, params=params)
         if r.status_code == 404:
-            raise YahooError("no existe")
+            raise YahooNoData("no existe")
         if r.status_code == 429:
             raise YahooError("Yahoo pide esperar (429)")
         try:
@@ -114,7 +118,7 @@ class Yahoo:
             res = (j.get("chart") or {}).get("result")
             if not res:
                 err = ((j.get("chart") or {}).get("error") or {}).get("description")
-                raise YahooError(err or "sin datos")
+                raise YahooNoData(err or "sin datos")
             res = res[0]
             ind = res.get("indicators", {})
             q = (ind.get("quote") or [{}])[0]
@@ -153,8 +157,8 @@ class Yahoo:
                     return res[0]
                 err = ((j.get("quoteSummary") or {}).get("error") or {}).get("code", "")
                 if "Unauthorized" not in str(err) and "Invalid Crumb" not in str(j):
-                    break
-            raise YahooError("sin fundamentales")
+                    raise YahooNoData("sin fundamentales")  # contestó: no los tiene
+            raise YahooError("Yahoo no acepta el crumb")  # dos veces sin permiso: al rato puede ir
         return await self.cached(f"summary:{ticker}:{modules}", ttl, compute)
 
     async def quotes(self, symbols: list[str], ttl: float) -> dict[str, dict]:

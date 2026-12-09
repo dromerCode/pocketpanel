@@ -12,7 +12,7 @@ from app.modules.stocks import engine as E
 from app.modules.stocks import indicators as I
 from app.modules.stocks import portfolio as P
 from app.modules.stocks.pngchart import price_chart
-from app.modules.stocks.yahoo import Yahoo, YahooError, unit
+from app.modules.stocks.yahoo import Yahoo, YahooError, YahooNoData, unit
 from tests.test_modules import ReadyDeps
 
 DAY = 86400
@@ -36,12 +36,15 @@ class FakeYahoo(Yahoo):
         self.kinds = kinds or {}  # instrumentType de las que no son cripto (ETF…); sin él, como antes, ninguno
         self.holdings = holdings or {}  # ETF → [(símbolo, nombre, peso 0-1)], lo que daría topHoldings
         self.summaries = []
+        self.flaky = set()  # tickers con los que Yahoo falla de momento (429): ni velas ni fundamentales
 
     async def chart(self, ticker, range_, interval, ttl=0):
+        if ticker in self.flaky:
+            raise YahooError("Yahoo pide esperar (429)")
         if ticker.startswith("EUR"):
             cs = [self.rate] * 30
         elif ticker not in self.prices:
-            raise YahooError("no existe")
+            raise YahooNoData("no existe")  # como Yahoo: 404
         else:
             cs = self.prices[ticker]
         t0 = 1_700_000_000
@@ -63,9 +66,11 @@ class FakeYahoo(Yahoo):
 
     async def summary(self, ticker, modules, ttl):
         self.summaries.append(ticker)
+        if ticker in self.flaky:
+            raise YahooError("Yahoo pide esperar (429)")
         if "topHoldings" in modules:
             if ticker not in self.holdings:
-                raise YahooError("sin fundamentales")
+                raise YahooNoData("sin fundamentales")
             return {"topHoldings": {"holdings": [{"symbol": s_, "holdingName": n, "holdingPercent": {"raw": w}}
                                                  for s_, n, w in self.holdings[ticker]]}}
         if "calendarEvents" in modules:
@@ -520,6 +525,31 @@ def test_etf_analysis_weights_its_companies():
     assert "solo técnica" in E.etf_verdict(asyncio.run(E.market_data(y2, "VWCE.DE")), low)["reason"].lower()
 
 
+def test_etf_transient_errors_are_not_cached():
+    # La composición: un 429 no es «sin composición»; no se guarda y a la siguiente se mira de nuevo
+    y = etf_yahoo()
+    y.flaky = {"VWCE.DE"}
+    with pytest.raises(YahooError):
+        asyncio.run(E.etf_holdings(y, "VWCE.DE"))
+    assert asyncio.run(E.etf_analysis(y, "VWCE.DE", cached_only=True)) is None
+    y.flaky = set()
+    assert asyncio.run(E.etf_analysis(y, "VWCE.DE"))["basis"] == "holdings"
+    # Una empresa que falla de momento: el análisis sale (marcado a medias) pero no se guarda 6 h
+    y = etf_yahoo()
+    y.flaky = {"B"}
+    an = asyncio.run(E.etf_analysis(y, "VWCE.DE"))
+    assert an["partial"] and an["n_data"] == 1 and "fallo de Yahoo" in an["note"]
+    assert asyncio.run(E.etf_analysis(y, "VWCE.DE", cached_only=True)) is None
+    y.flaky = set()
+    y._cache.pop("market-lite:B", None)
+    y._cache.pop("market:B", None)  # los datos de mercado con error duran sus 5 min, como siempre
+    an = asyncio.run(E.etf_analysis(y, "VWCE.DE"))
+    assert not an.get("partial") and an["n_data"] == 2
+    assert asyncio.run(E.etf_analysis(y, "VWCE.DE", cached_only=True)) == an  # ahora sí, 6 h
+    # Una empresa que Yahoo no tiene (C): eso no es un fallo; el análisis se guarda igual
+    assert "partial" not in an and an["holdings"][2]["verdict"] is None
+
+
 def test_etf_verdict_combines_technique_and_companies():
     m = market(asset="etf")  # en su zona automática (90-110)
     fav = {"basis": "holdings", "n": 10, "n_data": 10, "fav": 7, "unfav": 1, "fav_share": 70, "unfav_share": 10,
@@ -742,6 +772,21 @@ def test_yahoo_quotes_uses_crumb():
     q = asyncio.run(y.quotes(["BTC-EUR", "ETH-EUR"], 60))
     assert q["BTC-EUR"]["marketCap"] == 9e11
     assert y.s.urls[-1][1] == {"symbols": "BTC-EUR,ETH-EUR", "crumb": "abc"}
+    # quoteSummary: «no hay datos» es una respuesta (YahooNoData); dos veces sin permiso o un 429, un fallo pasajero
+    async def summary_with(body, status=200):
+        class S(Session):
+            async def get(self, url, params=None, **kw):
+                if "quoteSummary" in url:
+                    return R(status, body)
+                return await super().get(url, params, **kw)
+        return await Yahoo(session=S()).summary("VWCE.DE", "topHoldings", 60)
+
+    with pytest.raises(YahooNoData):
+        asyncio.run(summary_with({"quoteSummary": {"result": None, "error": {"code": "Not Found"}}}))
+    for body, status in (({"quoteSummary": {"result": None, "error": {"code": "Unauthorized"}}}, 200), ({}, 429)):
+        with pytest.raises(YahooError) as e:
+            asyncio.run(summary_with(body, status))
+        assert not isinstance(e.value, YahooNoData)
 
 
 # ---------- API ----------

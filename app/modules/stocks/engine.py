@@ -9,7 +9,7 @@ import unicodedata
 from datetime import date, datetime, timezone
 
 from . import indicators as ind
-from .yahoo import Yahoo, YahooError, raw
+from .yahoo import Yahoo, YahooError, YahooNoData, raw
 
 # Grandes cotizadas, líquidas y conocidas de varios sectores: de donde saca candidatos «Descubrir»
 DISCOVERY_POOL = {
@@ -206,12 +206,20 @@ HOLDINGS_TTL = 24 * 3600  # la composición la publican con retraso y cambia poc
 LOW_COVER = 0.10          # si lo analizado no llega al 10 % del fondo, solo cuenta la técnica del propio ETF
 
 
+class Partial(Exception):
+    """Un análisis a medias: se devuelve, pero sin guardarlo (y.cached no guarda lo que acaba en excepción)."""
+    def __init__(self, value):
+        super().__init__("análisis a medias")
+        self.value = value
+
+
 async def etf_holdings(y: Yahoo, ticker: str) -> dict | None:
     """Las principales posiciones y su peso según Yahoo (quoteSummary topHoldings, también para UCITS: suelen ser las
-    10 primeras). Lo que Yahoo no da no se inventa: None."""
+    10 primeras). Lo que Yahoo no da no se inventa: None. Pero solo si lo dice Yahoo: un fallo pasajero (429, crumb,
+    red) sale como YahooError, para no guardar 6 h un «sin composición» que no es verdad."""
     try:
         s = await y.summary(ticker, "topHoldings", HOLDINGS_TTL)
-    except (YahooError, Exception):  # noqa: BLE001
+    except YahooNoData:
         return None
     hs = []
     for h in (s.get("topHoldings") or {}).get("holdings") or []:
@@ -258,6 +266,8 @@ async def etf_analysis(y: Yahoo, ticker: str, cached_only: bool = False) -> dict
                          "signal": None if verdict is None else "fav" if verdict in FAVORABLE
                          else "unfav" if verdict in UNFAVORABLE else "neutral"})
         n_data = sum(1 for r in rows if r["verdict"])
+        # Una empresa sin datos porque Yahoo no la tiene (005935, 00939…) no cambia; si es un fallo pasajero, sí
+        partial = any("error" in m and not m.get("gone") for m in ms.values())
         out = {"holdings": rows, "covered": round(comp["covered"] * 100, 1), "analyzed": round(data_w * 100, 1),
                "n": len(rows), "n_data": n_data, "fav": fav, "unfav": unfav,
                "fav_share": round(fav_w / data_w * 100) if data_w else None,
@@ -270,8 +280,16 @@ async def etf_analysis(y: Yahoo, ticker: str, cached_only: bool = False) -> dict
             out["basis"] = "holdings"
             out["note"] = ("Las principales posiciones cubren poco del fondo: tómalo como una pista."
                            if data_w < 0.25 else "")
+        if partial:
+            out["partial"] = True
+            out["note"] = (out["note"] + " Faltan datos de alguna empresa por un fallo de Yahoo: se vuelve a mirar en la "
+                           "próxima carga.").strip()
+            raise Partial(out)
         return out
-    return await y.cached(key, ETF_TTL, compute)
+    try:
+        return await y.cached(key, ETF_TTL, compute)
+    except Partial as p:
+        return p.value
 
 
 def holdings_line(an: dict | None) -> list[str]:
@@ -383,7 +401,8 @@ async def market_data(y: Yahoo, ticker: str, light: bool = False) -> dict:
         try:
             d = await y.chart(ticker, "1y", "1d")
         except YahooError as e:
-            return {"error": f"sin datos de mercado para {ticker}: {e}"}
+            # «gone»: Yahoo dice que no lo tiene (no hace falta volver a preguntar); sin él, puede ir bien al rato
+            return {"error": f"sin datos de mercado para {ticker}: {e}", **({"gone": True} if isinstance(e, YahooNoData) else {})}
         closes = d["c"]
         if not closes:
             return {"error": f"sin datos de mercado para {ticker}"}
