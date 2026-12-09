@@ -73,9 +73,10 @@ CRYPTO_RE = re.compile(r"^([A-Z0-9]+)-(EUR|USD|USDT|GBP|BTC|ETH)$")
 
 
 def symbol(ticker: str) -> str:
-    """BTC-EUR → BTC, UNI7083-EUR → UNI: lo que se enseña de una cripto. Una acción se queda igual."""
+    """BTC-EUR → BTC, UNI7083-EUR → UNI: lo que se enseña de una cripto. Una acción se queda igual. Solo se quita el
+    número largo con que Yahoo distingue monedas con el mismo nombre (4 cifras o más): API3 y C98 son así de verdad."""
     m = CRYPTO_RE.match(ticker)
-    return re.sub(r"(?<=[A-Z])\d+$", "", m.group(1)) if m else ticker
+    return re.sub(r"(?<=[A-Z])\d{4,}$", "", m.group(1)) if m else ticker
 
 
 def looks_crypto(ticker: str) -> bool:
@@ -139,14 +140,14 @@ def is_stable(ticker: str) -> bool:
 
 
 def rp(x, crypto: bool = False):
-    """Redondeo de un precio. Acciones: a céntimos, como siempre. Cripto: 6 cifras significativas, para que una
-    moneda de 0,000003 € no se quede en 0 (y Bitcoin conserve los céntimos)."""
+    """Redondeo de un precio. Acciones: a céntimos, como siempre. Cripto: a céntimos desde 1 (Bitcoin 90123,46); por
+    debajo, 6 cifras significativas, para que una moneda de 0,000003 € no se quede en 0."""
     x = ind.finite(x)
     if x is None:
         return None
     if not crypto:
         return round(x, 2)
-    return round(x, 2) if abs(x) >= 1e5 else float(f"{x:.6g}")
+    return round(x, 2) if abs(x) >= 1 else float(f"{x:.6g}")
 
 
 def market_open(meta: dict, now: float | None = None) -> bool:

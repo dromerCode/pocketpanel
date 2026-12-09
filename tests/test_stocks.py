@@ -293,7 +293,11 @@ def test_crypto_helpers():
     assert E.is_crypto({"ticker": "X"}, {"asset": "crypto"}) and not E.is_crypto({"ticker": "BTC-EUR", "asset": "stock"})
     assert E.rp(151.8299) == 151.83 and E.rp(151.8299, True) == 151.83  # las acciones, a céntimos como siempre
     assert E.rp(3.0612345e-6, True) == 3.06123e-6 and E.rp(0.731549, True) == 0.731549
-    assert E.rp(43836.6123, True) == 43836.6 and E.rp(123456.789, True) == 123456.79
+    assert E.rp(43836.6123, True) == 43836.61 and E.rp(123456.789, True) == 123456.79 and E.rp(1.23456, True) == 1.23
+    assert E.rp(0.123456789, True) == 0.123457 and E.rp(-2.5, True) == -2.5
+    # Solo se quita el número largo de Yahoo, no el de monedas que lo llevan en el nombre
+    assert [E.symbol(t) for t in ("UNI7083-EUR", "HYPE32196-USD", "SUI20947-USD", "API3-EUR", "C98-USD", "BTC-EUR")] == \
+        ["UNI", "HYPE", "SUI", "API3", "C98", "BTC"]
     assert E.eur(3.06e-6, 1) == "0,00000306 €" and E.eur(0.5, 1) == "0,50 €" and E.eur(0.7315, 1) == "0,7315 €"
     assert E.eur(43836.61, 1) == "43.836,61 €"
 

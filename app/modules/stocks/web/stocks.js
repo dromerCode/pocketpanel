@@ -33,7 +33,7 @@ const price = (v) => (v == null || Math.abs(v) >= 1 || v === 0 ? money(v)
 // Lo apuntado al guardarlo, lo que dice Yahoo o, en lo guardado antes de que hubiera cripto, la forma del ticker
 const PAIR = /^[A-Z0-9]+-(EUR|USD|USDT|GBP|BTC|ETH)$/;
 const isCrypto = (x) => (x.asset || x.market?.asset || (PAIR.test(x.ticker || "") ? "crypto" : "stock")) === "crypto";
-const sym = (x) => (isCrypto(x) ? (x.market?.symbol || x.ticker.split("-")[0].replace(/([A-Z])\d+$/, "$1")) : x.ticker);
+const sym = (x) => (isCrypto(x) ? (x.market?.symbol || x.ticker.split("-")[0].replace(/([A-Z])\d{4,}$/, "$1")) : x.ticker);
 // Un ETF: lo apuntado al guardarlo o lo que dice Yahoo (lo guardado antes, como el ETF «BTC», no lleva «asset»)
 const isEtf = (x) => !isCrypto(x) && ((x.asset || x.market?.asset) === "etf" || x.market?.instrument === "ETF");
 const kindOf = (x) => (isCrypto(x) ? "crypto" : isEtf(x) ? "etf" : "stock");
@@ -178,7 +178,7 @@ function card(item, { rank, extra, actions, zone, lead } = {}) {
 function twin(item) {
   const t = item.market?.crypto_twin;
   if (!t || isCrypto(item)) return null;
-  const s = t.split("-")[0].replace(/([A-Z])\d+$/, "$1");
+  const s = t.split("-")[0].replace(/([A-Z])\d{4,}$/, "$1");
   const known = data && [...data.holdings, ...data.watchlist].some((x) => x.ticker === t);
   return el("p", { class: "stk-twin small" }, `Esto es «${item.ticker}» de bolsa (${KIND[item.market?.instrument] || "acción"}), no la criptomoneda ${s}. `,
     known ? el("span", { class: "muted" }, `${s} cripto ya está en tu lista.`)
