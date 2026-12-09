@@ -147,6 +147,16 @@ def test_discover_needs_valuation_for_buy_zone():
     assert hi > lo
 
 
+def test_pullback_needs_price_near_sma200():
+    near = market(price=85, rsi14=35)  # media de 50 sobre la de 200 (110 > 90); el precio, un 6 % por debajo
+    assert E.discover_verdict(near, None)["verdict"] == "POSIBLE ENTRADA"
+    far = market(price=79, rsi14=35)  # un 12 % por debajo: no es un retroceso en tendencia alcista
+    rec = E.discover_verdict(far, None)
+    assert rec["verdict"] not in ("POSIBLE ENTRADA", "MOMENTUM ALCISTA") and "12 % por debajo" in rec["detail"][0]
+    assert E.discover_verdict(market(price=79, rsi14=35, asset="crypto"), None)["verdict"] == "NEUTRAL"
+    assert E.etf_verdict(market(price=79, rsi14=35, asset="etf"), None)["verdict"] == "NEUTRAL"
+
+
 def test_market_open_uses_yahoo_session_hours():
     meta = {"currentTradingPeriod": {"regular": {"start": 100, "end": 200}}}
     assert E.market_open(meta, 150) and not E.market_open(meta, 250) and not E.market_open({}, 150)

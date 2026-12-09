@@ -539,6 +539,20 @@ def coarse_verdict(m: dict) -> dict:
             "detail": caveats(m) + [f"Precio ahora: {eur(m['price'], m['rate'])}"]}
 
 
+# Un «retroceso dentro de tendencia alcista» pide además que el precio no esté más de un 10 % por debajo de su media de
+# 200: la media de 50 tarda semanas en cruzar a la baja, y mientras tanto una caída fuerte (LINK, AVAX… a un 20 % de su
+# media de 200 en diciembre de 2026) seguía pasando por «tendencia alcista». Con 10 años de las acciones y ETFs de las
+# listas y 5 de las cripto, esto quita el 5 % de esas señales en bolsa y el 15 % en cripto. Es una regla de coherencia
+# (no se llama alcista a lo que cae), no de rentabilidad: en bolsa esos casos fueron incluso mejores a 60 sesiones
+# (sesgo de supervivencia: son las grandes de hoy), y en cripto la señal fue mala a cualquier distancia.
+PULLBACK_MAX_BELOW = 0.10
+
+
+def far_below_sma200(m: dict) -> bool:
+    sma200, price = m.get("sma200"), m.get("price")
+    return bool(sma200 and price is not None and price < sma200 * (1 - PULLBACK_MAX_BELOW))
+
+
 def oversold(m: dict, bb_limit: float = 20) -> bool:
     return m["rsi14"] < 40 or (m.get("bb_pct") is not None and m["bb_pct"] < bb_limit)
 
@@ -667,7 +681,10 @@ def discover_verdict(m: dict, val: dict | None) -> dict:
         return {"verdict": "ZONA DE COMPRA", "candidate": True,
                 "reason": "Precio dentro de la zona técnica y valoración/analistas a favor.",
                 "detail": why, "confidence": "ALTA" if oversold(m) and macd_bull else "MEDIA"}
-    if trend_up and oversold(m, 25):
+    if trend_up and oversold(m, 25) and far_below_sma200(m):
+        why.insert(0, f"La media de 50 sigue sobre la de 200, pero el precio está un {(1 - price / m['sma200']) * 100:.0f} % por "
+                      "debajo de la de 200: eso no es un retroceso dentro de una tendencia alcista.")
+    elif trend_up and oversold(m, 25):
         confirm = ("Sin fundamentales que lo confirmen." if m.get("asset") == "crypto"
                    else "La valoración no lo confirma: más débil que una zona de compra.")
         return {"verdict": "POSIBLE ENTRADA", "candidate": True,
@@ -677,7 +694,7 @@ def discover_verdict(m: dict, val: dict | None) -> dict:
         return {"verdict": "SOBREVENTA", "reason": "RSI/Bollinger muy bajos: posible rebote técnico, sin garantías.", "detail": why, "confidence": "BAJA"}
     if m["rsi14"] > 70 or (bb is not None and bb > 90):
         return {"verdict": "SOBRECALENTADO", "reason": "RSI/Bollinger altos: riesgo de corrección a corto plazo.", "detail": why, "confidence": "BAJA"}
-    if trend_up and macd_bull:
+    if trend_up and macd_bull and not far_below_sma200(m):  # muy por debajo de su media de 200 no es «al alza»
         return {"verdict": "MOMENTUM ALCISTA", "reason": "Tendencia y MACD al alza.", "detail": why, "confidence": "BAJA"}
     if m["trend"] == "bajista" and not macd_bull:
         return {"verdict": "MOMENTUM BAJISTA", "reason": "Tendencia y MACD a la baja.", "detail": why, "confidence": "BAJA"}
