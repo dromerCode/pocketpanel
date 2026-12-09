@@ -1,0 +1,33 @@
+<section id="view-asistente" class="view" data-view="asistente" hidden>
+  <div id="as-list-screen" class="cl-screen">
+    <header class="topbar">
+      <h1 class="ellipsis">Asistente IA</h1>
+      <button id="as-diag" class="btn btn-sm" title="Diagnóstico completo del servidor" aria-label="Diagnóstico completo del servidor">🩺<span class="as-diag-text"> Diagnóstico</span></button>
+      <button id="as-report" class="icon-btn" title="Resumen del servidor ahora" aria-label="Resumen del servidor ahora">📋</button>
+      <button id="as-new" class="btn btn-primary btn-sm">+ Nueva</button>
+    </header>
+    <div id="as-filters" class="as-filters" hidden></div>
+    <ul id="as-chats" class="cl-sessions scroll"></ul>
+  </div>
+  <div id="as-chat-screen" class="cl-screen" hidden>
+    <header class="topbar">
+      <button id="as-back" class="icon-btn" aria-label="Volver">←</button>
+      <div class="as-head">
+        <h1 id="as-title" class="ellipsis">Nueva conversación</h1>
+        <div id="as-badge" class="as-badge" hidden></div>
+      </div>
+      <button id="as-term" class="icon-btn" title="Abrir en terminal" aria-label="Abrir en terminal">⌨</button>
+    </header>
+    <div id="as-picker" class="as-picker" hidden></div>
+    <div id="as-msgs" class="cl-msgs scroll"></div>
+    <div id="as-files" class="cl-files" hidden></div>
+    <form id="as-form" class="composer">
+      <label class="btn btn-ghost" for="as-file" aria-label="Adjuntar archivo" title="Adjuntar">📎</label>
+      <input id="as-file" type="file" multiple hidden>
+      <textarea id="as-input" rows="1" placeholder="Escribe…" aria-label="Mensaje"></textarea>
+      <button id="as-send" class="btn btn-primary" type="submit" aria-label="Enviar">➤</button>
+      <button id="as-stop" class="btn btn-danger" type="button" hidden aria-label="Parar">■</button>
+    </form>
+  </div>
+  <div class="pane-empty" id="as-empty">Elige una conversación o empieza una nueva</div>
+</section>

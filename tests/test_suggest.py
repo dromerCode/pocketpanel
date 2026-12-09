@@ -61,7 +61,7 @@ def test_sites_from_npm_and_traefik():
                                   "https://www.example.org", "http://lan.example.org"]
 
 
-def test_backups_jellyfin_files_raid_claude():
+def test_backups_jellyfin_files_raid():
     assert run("backups")["source"]["value"] == "/srv/appdata"
     j = run("jellyfin", {"test -s": "yes\n"})
     assert j["jellyfin_url"]["value"] == "http://127.0.0.1:8097"
@@ -72,8 +72,6 @@ def test_backups_jellyfin_files_raid_claude():
         "device": {"value": "/dev/md0", "why": "el RAID activo de /proc/mdstat"},
         "sudo": {"value": True, "why": "tu usuario puede usar smartctl con sudo sin contraseña"}}
     assert run("raid", {"/proc/mdstat": "unused devices: <none>\n", "sudo": "yes\n"}) == {}
-    assert run("claude", {"command -v": "/opt/claude/bin/claude\n/home/u\n"})["bin"]["value"] == "/opt/claude/bin/claude"
-    assert run("claude", {"command -v": "/home/u/.local/bin/claude\n/home/u\n"}) == {}
 
 
 def test_nothing_without_docker_or_ssh():

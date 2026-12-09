@@ -10,7 +10,8 @@ from app.modules import MODULES
 
 ALL = """
 modules:
-  claude: {enabled: true}
+  asistente: {enabled: true}
+  asistente: {enabled: true}
   backups: {enabled: true, source: /srv/appdata, dest: "bk@nas:/backups"}
   raid: {enabled: true}
   sites: {enabled: true}
@@ -57,7 +58,7 @@ def test_me_lists_enabled_modules(tmp_path):
     me = client(tmp_path, ALL).get("/api/me").json()
     assert me["modules"] == MODULES
     assert me["backups"]["source"] == "/srv/appdata"
-    assert me["claude"]["diagnosis"]
+    assert me["asistente"]["diagnosis"]
 
 
 def test_core_only(tmp_path):

@@ -1,6 +1,7 @@
 // Tienda de módulos: activar, desactivar y configurar sin tocar config.yml a mano.
 import { api, el, toast } from "./api.js";
 import { watchJob } from "./ui.js";
+import { loaded } from "./registry.js";
 
 const $ = (id) => document.getElementById(id);
 let data = null;
@@ -231,10 +232,14 @@ function openModule(m) {
     }).catch(() => { found.hidden = true; });
   }
 
+  // Ajustes propios del módulo (su index.js exporta settings()): solo si está activo y su interfaz se ha cargado
+  const custom = m.enabled ? loaded.find((x) => x.name === m.name)?.def.settings?.() : null;
+
   sheet(m.icon, m.title, m.desc,
     el("div", { class: "switch-row" }, el("b", {}, "Activado"), enabled.node),
     found,
     fields.length ? el("div", { class: "form" }, fields.map(([, f]) => f.node)) : null,
+    custom,
     depsSection(m),
     el("div", {}, el("h2", { class: "section-title" }, "Requisitos"), checks,
       el("button", { class: "btn btn-sm", onclick: runChecks }, "Comprobar requisitos")),

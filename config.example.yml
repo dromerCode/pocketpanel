@@ -26,16 +26,21 @@ modules:
   packages:                    # paquetes del sistema (apt) por actualizar y actualizarlos desde Estado
     enabled: false             # en sudoers, sin contraseña: /usr/bin/apt update, /usr/bin/apt upgrade -y
 
-  claude:                      # chat con Claude Code en el host + informe diario por push
-    enabled: false             # necesita `claude` instalado y con sesión iniciada en el servidor
-    home: ""                   # HOME con el que usas claude; vacío = el de tu usuario
-    cwd: ""                    # carpeta donde trabaja; vacío = igual que home
-    bin: ""                    # vacío = <home>/.local/bin/claude
-    permission_mode: ""        # el chat no puede preguntarte: para que ejecute comandos pon "auto" o "bypassPermissions"
-                               # (vacío = lo que diga tu configuración de Claude Code)
-    report_at: "09:00"         # null = sin informe diario
-    report_notes: ""           # cosas que Claude debe saber al revisar ("el disco /mnt/viejo al 95% es normal")
-    diagnosis: ""              # prompt del botón Diagnóstico; vacío = uno genérico
+  asistente:                   # chat con la IA del servidor (Claude Code, agy…) + diagnóstico + resumen diario
+    enabled: false             # necesita al menos un motor instalado en el servidor; la sesión se inicia desde ⚙
+    default_engine: claude
+    engines:                   # cada uno: enabled, bin/home/cwd (vacío = autodetectar), level y modelo por defecto
+      claude: {enabled: true, bin: "", home: "", cwd: "", level: read, model: sonnet, effort: ""}
+      agy: {enabled: false, bin: "", home: "", cwd: "", level: read, model: "", effort: ""}
+                               # level: read (solo mirar) | edit (editar archivos) | all (todo, sin preguntar)
+    report:                    # resumen diario por push (at: null = no hacerlo); siempre en solo mirar
+      at: "09:00"
+      engine: claude
+      model: ""
+      effort: ""
+      checks: [containers, disks, backups, updates]
+      notes: ""                # cosas que debe saber al revisar ("el disco /mnt/viejo al 95% es normal")
+    diagnosis: ""              # prompt del botón 🩺 (vacío = uno genérico)
 
   backups:                     # copia incremental diaria (rsync + hardlinks) a otra máquina por SSH
     enabled: false

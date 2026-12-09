@@ -40,11 +40,6 @@ def test_raid_remote_is_wrapped_in_ssh():
     assert s.startswith("ssh ") and "root@nas" in s
 
 
-def test_claude_defaults_to_user_home():
-    s, labels = script_for("claude", {"home": "", "cwd": "", "bin": "", "permission_mode": ""})
-    assert '"$HOME/.local/bin/claude"' in s and "bin" in labels
-
-
 async def test_check_module_runs_over_ssh():
     ssh = SSH("PPCHK|tmux|0|warn|\n")
     r = await check_module("terminal", {}, ssh)

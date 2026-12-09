@@ -79,8 +79,8 @@ def test_writes_in_place(tmp_path):
 
 def test_report_at_null_from_ui(tmp_path):
     p = tmp_path / "config.yml"
-    apply_changes(str(p), env(tmp_path), module="claude", enabled=True, values={"report_at": None})
-    assert load_config(str(p), env(tmp_path)).mod("claude")["report_at"] is None
+    apply_changes(str(p), env(tmp_path), module="asistente", enabled=True, values={"report": {"at": None}})
+    assert load_config(str(p), env(tmp_path)).mod("asistente")["report"]["at"] is None
 
 
 def test_secrets_saved_private_and_loaded(tmp_path):
@@ -97,3 +97,14 @@ def test_secrets_saved_private_and_loaded(tmp_path):
 def test_env_secret_is_fallback(tmp_path):
     c = load_config(str(tmp_path / "none.yml"), {"PANEL_DATA": str(tmp_path), "PANEL_JFA_USER": "env-user"})
     assert c.jfa_user == "env-user"
+
+
+def test_afternoon_times_are_saved_as_text(tmp_path):
+    # ruamel (YAML 1.2) escribiría 21:30 sin comillas y PyYAML lo leería como 1290
+    p = tmp_path / "config.yml"
+    p.write_text(YML)
+    apply_changes(str(p), env(tmp_path), modules={
+        "updates": {"enabled": True, "values": {"check_at": "21:30"}},
+        "asistente": {"enabled": True, "values": {"report": {"at": "10:05", "engine": "claude"}}}})
+    c = load_config(str(p), env(tmp_path))
+    assert c.mod("updates")["check_at"] == "21:30" and c.mod("asistente")["report"]["at"] == "10:05"

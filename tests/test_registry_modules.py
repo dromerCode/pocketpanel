@@ -53,7 +53,8 @@ def test_defaults_come_from_fields():
 
 @pytest.mark.parametrize("yml, err", [
     ("modules: {backups: {enabled: true, dest: 'a@b:/c'}}", "modules.backups.source: obligatorio"),
-    ("modules: {claude: {enabled: true, permission_mode: yolo}}", "modules.claude.permission_mode: tiene que ser uno de"),
+    ("modules: {asistente: {enabled: true, engines: {claude: {level: yolo}}}}",
+     "modules.asistente.engines.claude.level: tiene que ser uno de"),
     ("modules: {updates: {enabled: true, check_at: '25:00'}}", "modules.updates.check_at: hora no válida"),
     ("modules: {sites: {enabled: true, interval: 'cinco'}}", "modules.sites.interval: tipo no válido"),
     ("modules: {raid: {enabled: true, disco: /dev/md0}}", "modules.raid.disco: opción desconocida"),
@@ -67,8 +68,8 @@ def test_validation_comes_from_manifest(tmp_path, yml, err):
 
 def test_nullable_time(tmp_path):
     p = tmp_path / "config.yml"
-    p.write_text("modules: {claude: {enabled: true, report_at: null}}")
-    assert load_config(str(p), {"PANEL_DATA": str(tmp_path)}).mod("claude")["report_at"] is None
+    p.write_text("modules: {asistente: {enabled: true, report: {at: null}}}")
+    assert load_config(str(p), {"PANEL_DATA": str(tmp_path)}).mod("asistente")["report"]["at"] is None
 
 
 def test_web_served_only_for_enabled_modules(tmp_path):
@@ -89,3 +90,29 @@ def test_core_page_has_no_module_markup():
     for gone in ("view-terminal", "view-claude", "view-users", "view-downloads", 'id="raid"', 'id="backup"',
                  "xterm", "marked", "dompurify", "data-module="):
         assert gone not in html, gone
+
+
+def test_module_options_are_validated_by_the_module(tmp_path, monkeypatch):
+    from app import config
+
+    def val(m):
+        if m["opts"].get("n", 1) < 0:
+            raise ValueError("opts.n: no puede ser negativo")
+        return {**m, "opts": {"n": 1, **m["opts"]}}
+
+    mod = Module(icon="x", title="X", desc="d", options={"opts": {"n": 1}}, validate=val, name="xx")
+    assert mod.defaults() == {"enabled": False, "opts": {"n": 1}}
+    monkeypatch.setitem(config.REGISTRY, "xx", mod)
+    monkeypatch.setitem(config.MODULE_DEFAULTS, "xx", mod.defaults())
+    p = tmp_path / "c.yml"
+    env = {"PANEL_DATA": str(tmp_path)}
+    p.write_text("modules: {xx: {enabled: true, opts: {}}}")
+    assert load_config(str(p), env).mod("xx")["opts"] == {"n": 1}
+    p.write_text("modules: {xx: {enabled: true, opts: {n: -1}}}")
+    with pytest.raises(ConfigError, match=r"modules\.xx\.opts\.n: no puede ser negativo"):
+        load_config(str(p), env)
+    p.write_text("modules: {xx: {enabled: true, opts: [1]}}")
+    with pytest.raises(ConfigError, match=r"modules\.xx\.opts: tipo no válido"):
+        load_config(str(p), env)
+    p.write_text("modules: {xx: {enabled: false, opts: {n: -1}}}")  # apagado: no se valida
+    assert not load_config(str(p), env).enabled("xx")

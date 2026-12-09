@@ -1,5 +1,7 @@
 """Configuración: `.env` (cableado con el host y secretos, lo escribe install.sh) + `config.yml` (lo edita el usuario)."""
 import copy
+import io
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -20,6 +22,9 @@ def _load_auth(data_dir: str) -> dict:
         return {}
 
 
+log = logging.getLogger("pocketpanel.config")
+
+
 class ConfigError(Exception):
     pass
 
@@ -29,7 +34,7 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # Valores por defecto de cada módulo, sacados de su manifiesto (app/modules/<nombre>/__init__.py)
 MODULE_DEFAULTS: dict[str, dict] = {name: m.defaults() for name, m in REGISTRY.items()}
 # Módulos que ya no lo son: un config.yml que aún los tenga tiene que seguir arrancando
-RETIRED_MODULES = {"tailscale"}
+RETIRED_MODULES = {"tailscale", "claude"}
 
 TOP_DEFAULTS = {"name": "servidor", "timezone": "Europe/Madrid", "disks": [], "disk_alert_percent": 90,
                 "host_env": {}, "push_contact": "mailto:admin@example.com", "services": {}}
@@ -109,11 +114,73 @@ def _modules(raw) -> dict:
         for f in REGISTRY[name].fields:
             if f.get("required") and not m[f["key"]]:
                 raise ConfigError(f"modules.{name}.{f['key']}: obligatorio")
+        if REGISTRY[name].validate:
+            try:
+                m = REGISTRY[name].validate(m)
+            except ValueError as e:
+                raise ConfigError(f"modules.{name}.{e}") from e
         out[name] = m
     for name in raw:
         if name not in MODULE_DEFAULTS and name not in RETIRED_MODULES:
             raise ConfigError(f"modules.{name}: módulo desconocido")
     return out
+
+
+def yaml_safe(v):
+    """Pone comillas a los textos que PyYAML leería como otra cosa (21:30 es 1290 en YAML 1.1, «yes» es True…):
+    ruamel escribe en YAML 1.2 y no los entrecomilla."""
+    from ruamel.yaml.scalarstring import DoubleQuotedScalarString
+    if isinstance(v, dict):
+        return {k: yaml_safe(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [yaml_safe(x) for x in v]
+    if isinstance(v, str) and not isinstance(v, DoubleQuotedScalarString):
+        try:
+            same = yaml.safe_load(v) == v
+        except yaml.YAMLError:
+            same = False
+        return v if same else DoubleQuotedScalarString(v)
+    return v
+
+
+def migrate_claude(path: Path, raw: dict, data_dir: str = "/data") -> dict:
+    """config.yml de antes del Asistente IA: modules.claude → modules.asistente. Se hace una vez: reescribe el
+    fichero (conservando comentarios) y deja la copia en <config>.bak-asistente, o en la carpeta de datos si la del
+    config no se puede escribir (en Docker config.yml va montado suelto)."""
+    mods = raw.get("modules")
+    if not isinstance(mods, dict) or "claude" not in mods:
+        return raw
+    from .modules.asistente import from_claude
+    old = mods.get("claude") if isinstance(mods.get("claude"), dict) else {}
+    new = None if "asistente" in mods else from_claude(old)
+    try:
+        from ruamel.yaml import YAML
+        y = YAML()
+        y.preserve_quotes = True
+        y.indent(mapping=2, sequence=4, offset=2)
+        text = path.read_text()
+        data = y.load(text)
+        m = data["modules"]
+        if new is not None:
+            m.insert(list(m.keys()).index("claude"), "asistente", yaml_safe(new))
+        del m["claude"]
+        buf = io.StringIO()
+        y.dump(data, buf)
+        bak = Path(f"{path}.bak-asistente")
+        try:
+            bak.write_text(text)
+        except OSError:
+            bak = Path(data_dir) / bak.name
+            bak.write_text(text)
+        with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero
+            fh.write(buf.getvalue())
+        log.info("config.yml: modules.claude pasa a modules.asistente (copia en %s)", bak)
+    except Exception as e:  # noqa: BLE001 — sin poder escribir, se migra solo en memoria
+        log.warning("config.yml: no se pudo reescribir para el Asistente IA (%s); migrado solo en memoria", e)
+    mods = {k: v for k, v in mods.items() if k != "claude"}
+    if new is not None:
+        mods["asistente"] = new
+    return {**raw, "modules": mods}
 
 
 def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
@@ -128,6 +195,7 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
             raise ConfigError(f"config.yml no es YAML válido: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError("config.yml: tiene que ser un diccionario")
+        raw = migrate_claude(p, raw, env.get("PANEL_DATA", "/data"))
     top = {}
     for k, d in TOP_DEFAULTS.items():
         v = raw.get(k, d)

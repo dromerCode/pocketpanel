@@ -4,13 +4,13 @@ from fastapi import APIRouter, WebSocket
 
 from ... import auth
 from ...ssh import SSHError
-from .terminal import bridge, term_command
+from .terminal import bridge, shell_command, tmux_command
 
 
 def setup(ctx) -> APIRouter:
     r = APIRouter()
     cfg = ctx.cfg
-    ctx.info["terminal"] = {"tmux": cfg.enabled("claude")}
+    ctx.info["terminal"] = {"tmux": cfg.enabled("asistente") and cfg.mod("asistente")["engines"]["claude"]["enabled"]}
 
     @r.websocket("/ws/term")
     async def ws_term(ws: WebSocket, mode: str = "shell", session: str | None = None, cols: int = 80, rows: int = 24):
@@ -19,10 +19,10 @@ def setup(ctx) -> APIRouter:
         await ws.accept()
         try:
             if mode == "shell":
-                cmd = term_command(mode, session, "", "", "")
-            elif ctx.claude_paths:
-                p = await ctx.claude_paths.resolve()
-                cmd = term_command(mode, session, p["home"], p["cwd"], p["bin"])
+                cmd = shell_command()
+            elif ctx.asistente and mode in ("tmux", "resume", "login"):
+                name, cwd, inner = await ctx.asistente.terminal(mode, session)
+                cmd = tmux_command(name, cwd, f"{inner}; exec bash -l" if mode == "login" else inner)
             else:
                 raise ValueError("modo no válido")
             await bridge(ws, ctx.ssh, cmd, cols, rows)

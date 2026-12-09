@@ -39,6 +39,12 @@ MODULE = Module(
 Field types: `str`, `int`, `bool`, `time` (`HH:MM`, `nullable=True` allows null), `list`, `choice` (`choices=[…]`)
 and `secret`. The defaults, the validation of `config.yml` and the form in the store all come from this list.
 
+Options that don't fit a form field (nested dictionaries, lists of objects…) go in `options={"key": default}`, and
+`validate=fn` checks them: `fn(values) -> values` gets the module's values already merged with the defaults (only
+when the module is on), returns them completed, and raises `ValueError("key.sub: why")` when something is wrong.
+The generic form doesn't show them: the module's own interface edits them (see `settings` below). Keep `fn` in the
+manifest itself: the manifest is always imported and must not import the rest of the module.
+
 ## Backend (`api.py`)
 
 ```python
@@ -148,6 +154,9 @@ export default {
   `slow` every 30 s while it is visible.
 - **A view** is an HTML fragment with a `<section class="view" data-view="<name>" hidden>`; with `tab` it also gets
   a button in the tab bar. It is reachable at `#<name>` (the module name, or `view.name`).
+- **`settings()`** returns a node the module's ⚙ sheet shows under its fields (only while the module is on). Use
+  it for options a form field can't hold (the `options` of the manifest); it saves them itself through the
+  module's API, usually without restarting the panel.
 - **Hooking into other screens**: `/js/services.js` exports `addFilter`, `addHeader`, `addInfo`,
   `addSheetButton`, `onShow`, `current` and `reload` (the updates and backups modules use them), and `/js/ui.js`
   has the shared sheet (`openSheet`) and the output window (`openRunner`, `watchJob`).
