@@ -193,8 +193,9 @@ RAID, asistente IA, usuarios de Jellyfin…): tocas uno, lo activas, rellenas su
 segundos. En "Ajustes generales" cambias el nombre del servidor, los discos que se ven, etc.
 
 **Con el Asistente IA** (Claude Code o `agy`, la CLI de Google Antigravity, instalados en el servidor): actívalo en
-⚙ y, en su ficha, enciende los motores que tengas. Si alguno no tiene la sesión iniciada, «Iniciar sesión» te abre
-la Terminal con los pasos. Cada motor tiene sus permisos (🔒 solo mirar, ✏️ editar archivos o ⚠️ todo) porque el chat
+⚙ y, en su ficha, enciende los motores que tengas (los cambios se guardan solos). Si alguno no tiene la sesión
+iniciada, «Iniciar sesión» te da el enlace para entrar con tu cuenta y una caja para pegar el código, sin salir de
+la ficha. Cada motor tiene sus permisos (🔒 solo mirar, ✏️ editar archivos o ⚠️ todo) porque el chat
 no puede preguntarte antes de hacer algo. En la pestaña ✦ Asistente eliges con quién hablas (proveedor, modelo y
 esfuerzo), puedes tener varias conversaciones a la vez y hay un resumen diario por push que configuras en la misma
 ficha (a qué hora, qué revisa y con qué motor). Si tenías el módulo de Claude, tu `config.yml` se pasa solo al
