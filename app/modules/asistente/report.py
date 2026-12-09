@@ -5,7 +5,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from ...system import SYSTEM_SCRIPT, parse_system
+from ...system import DF_SCRIPT, SYSTEM_SCRIPT, parse_system
 from .chat import summary
 
 log = logging.getLogger("pocketpanel.report")
@@ -93,7 +93,7 @@ class Report:
         ctx = self.ctx
         out = {"fecha": datetime.now(ctx.tz).isoformat(timespec="minutes")}
         if "containers" in checks or "disks" in checks:
-            sysinfo, _ = parse_system(await ctx.ssh.run(SYSTEM_SCRIPT), None, ctx.cfg.disks)
+            sysinfo, _ = parse_system(await ctx.ssh.run(SYSTEM_SCRIPT + DF_SCRIPT), None, ctx.cfg.disks)
             sysinfo.pop("cpu", None)
             out["sistema"] = sysinfo
         if "containers" in checks:

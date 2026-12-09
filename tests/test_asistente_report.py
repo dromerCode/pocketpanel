@@ -9,7 +9,9 @@ from app.modules.asistente.report import Report, extract_summary
 
 class SSH:
     async def run(self, cmd, timeout=15):
-        return "@mem\nMemTotal: 100 kB\nMemAvailable: 50 kB\n@df\nFilesystem\n"
+        df = ("@df\nFilesystem 1-blocks Used Available Capacity Mounted on\n"
+              "/dev/sda1 1000 900 100 90% /srv\n") if "df -P" in cmd else ""
+        return "@mem\nMemTotal: 100 kB\nMemAvailable: 50 kB\n" + df
 
 
 class Docker:
@@ -204,3 +206,12 @@ async def test_engines_that_cant_run_commands_in_read_are_told_not_to_try(tmp_pa
     agy, claude = ch.started[0]["text"], ch.started[1]["text"]
     assert "SIN HERRAMIENTAS" in agy and "opcional" not in agy
     assert "SIN HERRAMIENTAS" not in claude and "docker ps/logs" in claude
+
+
+async def test_disks_are_in_the_data(tmp_path):
+    ch = Chats()
+    r = make(tmp_path, ch, checks=["disks"])
+    r.ctx.cfg.disks = ["/srv"]
+    await r.run()
+    data = json.loads(next(tmp_path.glob("informe-*.json")).read_text())
+    assert [d["mount"] for d in data["sistema"]["disks"]] == ["/srv"]
