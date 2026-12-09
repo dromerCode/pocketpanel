@@ -17,12 +17,14 @@ class ModelCache:
     async def get(self, eid: str, fetch, refresh: bool = False) -> dict:
         data = self._load()
         hit = data.get(eid)
-        if hit and not refresh and time.time() - hit.get("at", 0) < self.ttl:
+        if hit and hit.get("models") and not refresh and time.time() - hit.get("at", 0) < self.ttl:
             return {"models": hit["models"], "error": None}
         try:
             models = await fetch()
         except Exception as e:  # noqa: BLE001
             return {"models": (hit or {}).get("models", []), "error": f"{type(e).__name__}: {e}"}
+        if not models:  # sin sesión o sin red sale vacía: no se guarda, para que la próxima vez se pida de nuevo
+            return {"models": (hit or {}).get("models", []), "error": None}
         data[eid] = {"at": time.time(), "models": models}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(data, ensure_ascii=False))

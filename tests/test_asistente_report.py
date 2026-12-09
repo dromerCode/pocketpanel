@@ -193,3 +193,14 @@ async def test_two_runs_at_once_only_one_starts(tmp_path):
     assert await asyncio.wait_for(r.run(), 1) is False
     gate.set()
     assert await first is True and len(ch.started) == 1
+
+
+async def test_engines_that_cant_run_commands_in_read_are_told_not_to_try(tmp_path):
+    # agy en «Solo mirar» no ejecuta nada: si se le deja intentarlo, acaba sin responder
+    ch = Chats()
+    await make(tmp_path, ch).run()
+    (tmp_path / "c").mkdir()
+    await make(tmp_path / "c", ch, engine="claude").run()
+    agy, claude = ch.started[0]["text"], ch.started[1]["text"]
+    assert "SIN HERRAMIENTAS" in agy and "opcional" not in agy
+    assert "SIN HERRAMIENTAS" not in claude and "docker ps/logs" in claude

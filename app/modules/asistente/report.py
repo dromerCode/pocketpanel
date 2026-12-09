@@ -22,10 +22,7 @@ CHECK_TEXT = {
 
 PROMPT = """Revisión diaria del servidor (te la pide pocketpanel de forma automática).
 
-Reglas: SOLO LECTURA. No reinicies, no actualices, no borres ni cambies nada; si algo necesita arreglo, dilo y ya
-lo decidirá el administrador. Los datos ya van abajo, así que ejecutar comandos es opcional: si puedes lanzar comandos
-de solo lectura (docker ps/logs/inspect, df…), úsalos para entender mejor lo que veas; si no te dejan o no puedes,
-no insistas y responde igualmente con los datos de abajo. No hagas un plan: responde directamente.
+Reglas: {rules}
 
 Revisa:
 {checks}
@@ -36,6 +33,15 @@ Datos que ha recogido pocketpanel (también en {path}):
 Cuenta los detalles como quieras y TERMINA con una línea que empiece exactamente por "RESUMEN:" seguida del resumen
 para la notificación del móvil: máximo 3 líneas cortas, texto plano sin markdown, español de España, empezando por ✅
 si todo está bien o ⚠️ si hay algo que mirar."""
+
+
+RULES_TOOLS = """SOLO LECTURA. No reinicies, no actualices, no borres ni cambies nada; si algo necesita arreglo, dilo y ya
+lo decidirá el administrador. Los datos ya van abajo, así que ejecutar comandos es opcional: si puedes lanzar comandos
+de solo lectura (docker ps/logs/inspect, df…), úsalos para entender mejor lo que veas; si no te dejan o no puedes,
+no insistas y responde igualmente con los datos de abajo. No hagas un plan: responde directamente."""
+# Para los motores que en «Solo mirar» no pueden ejecutar nada (agy): si se les deja probar, se quedan sin responder
+RULES_NO_TOOLS = """SOLO LECTURA y SIN HERRAMIENTAS: no puedes ejecutar comandos ni leer archivos, así que no lo
+intentes. Todo lo que necesitas son los datos de abajo: respóndeme directamente con ellos. No hagas un plan."""
 
 
 def extract_summary(text: str) -> str:
@@ -139,7 +145,10 @@ class Report:
         for old in sorted(self.dir.glob("informe-*.json"))[:-7]:
             old.unlink()
         inline = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+        from .engines import ENGINES
+        eng = ENGINES.get(o["engine"])
         prompt = PROMPT.format(
+            rules=RULES_TOOLS if eng is None or eng.read_tools else RULES_NO_TOOLS,
             checks="\n".join(f"{i}. {CHECK_TEXT[c]}" for i, c in enumerate(o["checks"], 1)) or "1. Lo que veas raro.",
             notes=f"\nNotas del administrador: {o['notes'].strip()}\n" if o["notes"].strip() else "",
             path=f"{self.ctx.cfg.host_dir}/data/{path.name}",

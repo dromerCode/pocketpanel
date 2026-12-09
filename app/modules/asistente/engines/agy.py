@@ -18,6 +18,7 @@ class Agy(Engine):
                    "Abre el enlace que sale, entra con tu cuenta de Google y copia el código.",
                    "Pega el código en la Terminal; cuando agy esté listo, sal con /exit (o Ctrl+C dos veces).",
                    "Vuelve aquí: se comprueba solo.")
+    read_tools = False  # --mode plan no ejecuta nada
     login_site = "Google"
     login_url = re.compile(r"https://accounts\.google\.com/\S+")
     login_keys = (("Select login method", "\r"),)  # 1. Google OAuth

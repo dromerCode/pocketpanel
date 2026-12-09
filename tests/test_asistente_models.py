@@ -36,3 +36,14 @@ async def test_expired_entries_are_fetched_again(tmp_path):
     await c.get("x", ok)
     await c.get("x", ok)
     assert len(n) == 2
+
+
+async def test_empty_list_is_not_cached(tmp_path):
+    from app.modules.asistente.models import ModelCache
+    c, answers = ModelCache(str(tmp_path / "m.json")), [[], [{"id": "a", "label": "A"}]]
+
+    async def fetch():
+        return answers.pop(0)
+
+    assert (await c.get("agy", fetch))["models"] == []
+    assert (await c.get("agy", fetch))["models"] == [{"id": "a", "label": "A"}]

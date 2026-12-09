@@ -77,6 +77,7 @@ class Engine:
     login_url = re.compile(r"https://\S+")  # el enlace que pinta el CLI al iniciar sesión
     login_keys: tuple = ()    # (texto, teclas): menús que salen antes del enlace y cómo contestarlos
     install_hint = ""         # cómo se instala en el servidor
+    read_tools = True         # en «Solo mirar» puede ejecutar comandos que no cambian nada
     level_help = {"read": "Solo mirar", "edit": "Editar archivos", "all": "Todo"}
 
     def __init__(self):
