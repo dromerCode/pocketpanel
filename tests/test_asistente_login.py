@@ -96,3 +96,14 @@ async def test_code_times_out():
     ok, msg = await s.send_code("abc", timeout=0.1)
     assert not ok and msg
     s.close()
+
+
+async def test_url_split_across_reads_is_not_cut():
+    p = Pty()
+    s = LoginSession(Eng(), p, checker([]))
+    p.show("Open: https://accounts.example.com/o/auth?a=1&res")
+    await asyncio.sleep(0.05)
+    assert s.url is None
+    p.show("ponse_type=code\r\n")
+    assert await s.wait_url(1) == "https://accounts.example.com/o/auth?a=1&response_type=code"
+    s.close()

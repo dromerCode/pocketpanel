@@ -38,7 +38,9 @@ class LoginSession:
                     if needle not in self._answered and needle in self.text:
                         self._answered.add(needle)
                         self.proc.stdin.write(keys)
-                if self.url is None and (m := self.engine.login_url.search(self.text)):
+                # Solo cuando el enlace ya ha terminado (le sigue algo): puede llegar partido en varios trozos
+                m = self.engine.login_url.search(self.text)
+                if self.url is None and m and m.end() < len(self.text):
                     self.url = m.group(0)
                     self._url_seen.set()
         except Exception:  # noqa: BLE001 — la conexión se ha caído: la sesión termina
