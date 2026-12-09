@@ -107,12 +107,48 @@
 .as-refresh { flex: none; border: 1px solid var(--line); background: none; border-radius: 8px; padding: 0 10px; cursor: pointer; color: inherit; }
 .as-level { margin: 8px 0 0; }
 /* ⚙ */
-.as-engine { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--line)); border-radius: 10px; padding: 10px 12px;
-  margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
-.as-levels { display: flex; flex-direction: column; gap: 4px; }
-.as-levels label { display: flex; gap: 8px; align-items: flex-start; }
-.as-levels label .help { display: block; }
-.as-login { background: var(--surface); border-radius: 8px; padding: 8px 12px; }
-.as-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.as-settings { display: flex; flex-direction: column; gap: 10px; }
+.as-settings input[type=text], .as-settings input[type=password], .as-settings input[type=time], .as-settings select, .as-settings textarea {
+  min-height: 44px; padding: 0 12px; font-size: 15px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 10px; outline: none; min-width: 0; }
+.as-settings textarea { padding: 10px 12px; font: 14px var(--sans); resize: vertical; width: 100%; }
+.as-settings input:focus, .as-settings select:focus, .as-settings textarea:focus { border-color: var(--accent); }
+.as-settings label { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
+.as-settings label.inline { display: flex; align-items: center; gap: 8px; }
+.as-engine { border: 1px solid var(--line); border-left: 4px solid var(--c, var(--accent)); border-radius: 12px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 14px; background: var(--bg); }
+.as-engine.off { border-left-color: var(--line); padding: 10px 14px; }
+.as-engine.off .as-engine-head b { color: var(--muted); }
+.as-engine-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.as-engine-head b { font-size: 15px; }
+.as-engine-head .help { display: block; font-size: 12px; color: var(--muted); margin-top: 2px; }
+.as-state { display: flex; flex-direction: column; gap: 10px; }
+.as-status { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.as-status::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.as-status.ok { color: var(--accent); } .as-status.ok::before { background: var(--accent); }
+.as-status.warn { color: var(--warn); } .as-status.warn::before { background: var(--warn); }
+.as-status.bad { color: var(--danger); } .as-status.bad::before { background: var(--danger); }
+.as-status:has(.spinner)::before { display: none; }
+.as-big { min-height: 48px; font-size: 15px; width: 100%; display: flex; align-items: center; justify-content: center; text-decoration: none; }
+.as-steps { margin: 0; padding: 0; list-style: none; counter-reset: st; display: flex; flex-direction: column; gap: 14px; }
+.as-step { counter-increment: st; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 8px 10px; align-items: center; }
+.as-step::before { content: counter(st); width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--c, var(--accent)) 25%, var(--surface)); font-weight: 700; font-size: 13px; }
+.as-step > :not(b) { grid-column: 2; min-width: 0; }
+.as-alt { margin: 0; color: var(--muted); }
+.as-alt a { color: var(--muted); }
+.as-pre { white-space: pre-wrap; font-size: 13px; }
+.as-field { display: flex; flex-direction: column; gap: 6px; }
+.as-field > b { font-size: 13px; color: var(--muted); font-weight: 600; }
+.as-field .help { margin: 0; font-size: 12px; color: var(--muted); }
+.as-seg { display: flex; }
+.as-seg .seg-btn { flex: 1; padding: 8px 6px; }
+.as-more summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.as-more[open] summary { margin-bottom: 10px; }
+.as-more .help { font-size: 12px; color: var(--muted); }
 .as-inline { display: flex; gap: 8px; align-items: center; }
-.as-inline input { flex: 1; min-width: 0; }
+.as-inline > input, .as-inline > select { flex: 1; min-width: 0; }
+.as-row { flex-wrap: wrap; }
+.as-row label.inline { flex: 1 1 140px; }
+.as-row label.inline > input, .as-row label.inline > select { flex: 1; }
+.as-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }

@@ -91,7 +91,7 @@ async def test_resolver_does_not_cache_a_missing_binary():
     assert n == 2  # se vuelve a buscar: quizá lo instalan luego
 
 
-async def test_resolver_env_home_only_for_claude():
+async def test_resolver_env_home_for_every_engine():
     seen = []
 
     async def run(cmd, timeout=15, input=None):
@@ -104,8 +104,8 @@ async def test_resolver_env_home_only_for_claude():
     r = Resolver(run, env_home="/home/r", env_cwd="/srv/r")
     assert (await r.paths(C(), {"home": "", "cwd": "", "bin": ""})).cwd == "/srv/r"
     assert "/home/r" in seen[0]
-    assert (await r.paths(Fake(), {"home": "", "cwd": "", "bin": ""})).cwd == "/home/r"
-    assert "/home/r" not in seen[1]
+    assert (await r.paths(Fake(), {"home": "", "cwd": "", "bin": ""})).cwd == "/srv/r"
+    assert "/home/r" in seen[1]
 
 
 async def test_remote_proc_spawn_sends_input_on_stdin_and_closes_it():

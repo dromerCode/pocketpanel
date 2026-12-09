@@ -1,12 +1,24 @@
-// ⚙ del Asistente IA: una tarjeta por motor (activar, estado, iniciar sesión, permisos, modelo), el motor por
-// defecto y el resumen diario. Se guarda sin reiniciar el panel (PUT /api/asistente/config).
+// ⚙ del Asistente IA: una tarjeta por motor (encender, estado, iniciar sesión, permisos, modelo), el motor por
+// defecto y el resumen diario. Cada cambio se guarda solo y solo manda lo tocado (PUT parcial a /api/asistente/config).
 import { api, el, toast } from "/js/api.js";
-import { LEVELS, loadModels } from "./picker.js";
+import { loadModels } from "./picker.js";
 
+const LEVEL_SHORT = { read: "🔒 Mirar", edit: "✏️ Editar", all: "⚠️ Todo" };
 const CHECK_NAMES = { containers: "Contenedores", disks: "Discos y RAID", backups: "Backups", updates: "Actualizaciones" };
 
-function toggle(checked) {
-  const input = el("input", { type: "checkbox", role: "switch" });
+async function save(body) {
+  try {
+    const c = await api("/api/asistente/config", { method: "PUT", body });
+    toast("Guardado");
+    return c;
+  } catch (e) {
+    toast(e.message, true);
+    throw e;
+  }
+}
+
+function toggle(checked, label) {
+  const input = el("input", { type: "checkbox", role: "switch", "aria-label": label });
   input.checked = !!checked;
   return { node: el("span", { class: "switch" }, input, el("span", {})), input };
 }
@@ -17,138 +29,236 @@ function text(value, placeholder) {
   return i;
 }
 
-function engineCard(e) {
-  const on = toggle(e.enabled);
-  const state = el("div", { class: "as-state muted small" });
-  const login = el("div", { class: "as-login", hidden: true });
-  const levels = el("div", { class: "as-levels", role: "radiogroup", "aria-label": `Permisos de ${e.label}` },
-    Object.entries(LEVELS).map(([k, label]) => {
-      const r = el("input", { type: "radio", name: `lvl-${e.id}`, value: k });
-      r.checked = e.level === k;
-      return el("label", {}, r, el("span", {}, el("b", {}, label), el("span", { class: "help" }, e.level_help?.[k] || "")));
-    }));
-  const model = text(e.model, "por defecto");
-  const list = el("datalist", { id: `as-models-${e.id}` });
-  model.setAttribute("list", list.id);
-  let effort = null;
-  if (e.efforts?.length) {
-    effort = el("select", {}, el("option", { value: "" }, "por defecto"), e.efforts.map((x) => el("option", { value: x }, x)));
-    effort.value = e.effort || "";
+// Botones de una sola elección (permisos)
+function seg(options, value, onpick) {
+  const box = el("div", { class: "seg as-seg", role: "radiogroup" });
+  const paint = (v) => box.querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("active", b.dataset.v === v);
+    b.setAttribute("aria-checked", String(b.dataset.v === v));
+  });
+  for (const [v, label] of options) {
+    box.append(el("button", { type: "button", class: "seg-btn", role: "radio", "data-v": v, onclick: () => {
+      paint(v);
+      onpick(v);
+    } }, label));
   }
-  const key = e.key ? el("input", { type: "password", autocomplete: "new-password",
-    placeholder: e.key_set ? "•••••• (guardada; escribe para cambiarla)" : "opcional" }) : null;
-  let cleared = false;  // «Quitar clave»: se manda null al guardar
-  const unkey = key && e.key_set ? el("button", { type: "button", class: "btn btn-sm", onclick: () => {
-    cleared = true;
-    key.value = "";
-    key.disabled = true;
-    key.placeholder = "se quitará al guardar";
-    unkey.disabled = true;
-  } }, "Quitar clave") : null;
-  const fillList = (r) => list.replaceChildren(...r.models.map((m) => el("option", { value: m.id }, m.label)));
-  const refresh = el("button", { type: "button", class: "btn btn-sm", title: "Actualizar la lista de modelos",
-    "aria-label": "Actualizar la lista de modelos", onclick: async () => {
-      refresh.disabled = true;
-      fillList(await loadModels(e.id, true));
-      refresh.disabled = false;
-    } }, "↻");
-  const adv = { bin: text(e.bin, "autodetectar"), home: text(e.home, "el de tu usuario"), cwd: text(e.cwd, "igual que el HOME") };
-
-  async function check() {
-    state.textContent = "Comprobando en el servidor…";
-    try {
-      paint(await api(`/api/asistente/engines/${e.id}/status`));
-    } catch (x) {
-      state.textContent = x.message;
-    }
-  }
-
-  function paint(s) {
-    state.replaceChildren(
-      s.installed ? `✅ instalado (${s.version})` : `❌ no está instalado${s.detail ? `: ${s.detail}` : ""}`, " · ",
-      s.logged_in ? "✅ sesión iniciada" : "❌ sin sesión",
-      ...(!s.logged_in && s.installed ? [" ", el("button", { type: "button", class: "btn btn-sm", onclick: openLogin }, "Iniciar sesión")] : []));
-  }
-
-  async function openLogin() {
-    login.hidden = false;
-    login.replaceChildren(el("p", { class: "muted small" }, "Cargando los pasos…"));
-    let g;
-    try {
-      g = await api(`/api/asistente/engines/${e.id}/login`);
-    } catch (x) {
-      login.replaceChildren(el("p", { class: "form-error" }, x.message));
-      return;
-    }
-    login.replaceChildren(
-      el("ol", {}, g.steps.map((s) => el("li", {}, s))),
-      el("div", { class: "row" },
-        el("button", { type: "button", class: "btn btn-primary btn-sm", onclick: () => {
-          document.getElementById("ms-close")?.click();
-          location.hash = g.terminal;
-        } }, "Abrir en Terminal"),
-        el("button", { type: "button", class: "btn btn-sm", onclick: check }, "Ya está, comprobar")),
-      g.key ? el("p", { class: "help" }, g.key_help) : null);
-  }
-
-  if (e.enabled) {
-    check();
-    loadModels(e.id).then(fillList);
-  } else {
-    state.textContent = "Desactivado";
-  }
-
-  const node = el("div", { class: "as-engine", style: `--c:${e.color}` },
-    el("div", { class: "switch-row" }, el("b", {}, `${e.icon} ${e.label}`), on.node),
-    state, login,
-    el("div", {}, el("b", {}, "Permisos"), levels),
-    el("div", { class: "form" },
-      el("label", {}, "Modelo por defecto", el("span", { class: "as-inline" }, model, e.enabled ? refresh : null), list),
-      effort ? el("label", {}, "Esfuerzo por defecto", effort) : null,
-      key ? el("label", {}, "Clave de API", el("span", { class: "as-inline" }, key, unkey), el("span", { class: "help" }, e.key_help)) : null),
-    el("details", {}, el("summary", {}, "Avanzado"),
-      el("div", { class: "form" }, el("label", {}, "Ruta del programa", adv.bin), el("label", {}, "HOME", adv.home),
-        el("label", {}, "Carpeta de trabajo", adv.cwd))),
-    el("button", { type: "button", class: "btn btn-sm", onclick: check }, "Comprobar"));
-
-  return {
-    id: e.id, node,
-    key: () => (cleared ? null : key?.value.trim() || ""),
-    get: () => ({ enabled: on.input.checked, level: levels.querySelector("input:checked")?.value || "read",
-      model: model.value.trim(), effort: effort?.value || "", bin: adv.bin.value.trim(), home: adv.home.value.trim(),
-      cwd: adv.cwd.value.trim() }),
-  };
+  paint(value);
+  return box;
 }
 
-function reportSection(c) {
-  const r = c.report;
-  const on = toggle(r.at !== null);
-  const at = el("input", { type: "time" });
-  at.value = r.at || "09:00";
-  const checks = c.checks.map((k) => {
-    const i = el("input", { type: "checkbox" });
-    i.checked = r.checks.includes(k);
-    return [k, i];
-  });
-  const engine = el("select", {}, c.ready.map((id) => el("option", { value: id }, c.engines[id].label)));
-  engine.value = r.engine;
-  const model = text(r.model, "por defecto");
-  const effort = text(r.effort, "por defecto");
-  const notes = el("textarea", { rows: 2, placeholder: "cosas que debe saber al revisar (el disco /mnt/viejo al 95% es normal…)" });
-  notes.value = r.notes;
-  const node = el("div", { class: "form" },
-    el("label", { class: "inline" }, el("span", {}, "Resumen cada día por push"), on.node),
-    el("label", {}, "A las", at),
-    el("div", {}, el("b", {}, "Qué revisa"),
-      el("div", { class: "as-checks" }, checks.map(([k, i]) => el("label", { class: "inline" }, i, CHECK_NAMES[k] || k)))),
-    el("label", {}, "Con", engine), el("label", {}, "Modelo", model), el("label", {}, "Esfuerzo", effort),
-    el("label", {}, "Notas", notes),
-    el("p", { class: "help" }, "Siempre en «Solo mirar», tenga el motor los permisos que tenga."));
-  return {
-    node,
-    get: () => ({ at: on.input.checked ? at.value || "09:00" : null, engine: engine.value, model: model.value.trim(),
-      effort: effort.value.trim(), checks: checks.filter(([, i]) => i.checked).map(([k]) => k), notes: notes.value.trim() }),
+function engineCard(e, ctx) {
+  const node = el("div", { class: "as-engine", style: `--c:${e.color}` });
+  const on = toggle(e.enabled, `Activar ${e.label}`);
+  on.input.onchange = async () => {
+    on.input.disabled = true;
+    try {
+      await ctx.update({ engines: { [e.id]: { enabled: on.input.checked } } });
+    } catch {
+      on.input.checked = !on.input.checked;
+    } finally {
+      on.input.disabled = false;
+    }
   };
+  const head = el("div", { class: "as-engine-head" }, el("b", {}, `${e.icon} ${e.label}`), on.node);
+  if (!e.enabled) {
+    node.classList.add("off");
+    node.append(head);
+    return node;
+  }
+
+  const state = el("div", { class: "as-state" }, el("span", { class: "muted small" }, "Comprobando en el servidor…"));
+  const opts = (fields) => ctx.update({ engines: { [e.id]: fields } }, false);
+
+  // --- estado e inicio de sesión ---
+  async function check() {
+    state.replaceChildren(el("span", { class: "muted small" }, "Comprobando en el servidor…"));
+    let s;
+    try {
+      s = await api(`/api/asistente/engines/${e.id}/status`);
+    } catch (x) {
+      state.replaceChildren(el("p", { class: "form-error" }, x.message));
+      return;
+    }
+    if (!s.installed) {
+      state.replaceChildren(
+        el("div", { class: "as-status bad" }, "No está instalado en el servidor"),
+        e.install_hint ? el("p", { class: "help" }, e.install_hint) : null,
+        s.detail ? el("p", { class: "help" }, s.detail) : null,
+        el("button", { type: "button", class: "btn btn-sm", onclick: check }, "Comprobar otra vez"));
+    } else if (s.logged_in) {
+      state.replaceChildren(el("div", { class: "as-status ok" }, "Listo", el("span", { class: "muted small" }, ` · ${s.version}`)));
+    } else {
+      loginStart();
+    }
+  }
+
+  function loginStart() {
+    const go = el("button", { type: "button", class: "btn btn-primary as-big" },
+      e.login_site ? `Iniciar sesión con ${e.login_site}` : "Iniciar sesión");
+    go.onclick = () => loginFlow();
+    state.replaceChildren(el("div", { class: "as-status warn" }, "Falta iniciar sesión"), go, altLinks());
+  }
+
+  function altLinks(cancel) {
+    return el("p", { class: "as-alt small" },
+      cancel ? el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); cancel(); } }, "Cancelar") : null,
+      cancel ? " · " : null,
+      el("a", { href: `#terminal/login/${e.id}`, onclick: () => document.getElementById("ms-close")?.click() }, "Hacerlo en la Terminal"),
+      e.key ? " · " : null,
+      e.key ? el("a", { href: "#", onclick: (ev) => { ev.preventDefault(); more.open = true; keyInput.focus(); } }, "Usar una clave de API") : null);
+  }
+
+  async function loginFlow() {
+    state.replaceChildren(el("div", { class: "as-status" }, el("span", { class: "spinner" }), " Preparando el inicio de sesión…"));
+    let r;
+    try {
+      r = await api(`/api/asistente/engines/${e.id}/login`, { method: "POST" });
+    } catch (x) {
+      state.replaceChildren(el("p", { class: "form-error as-pre" }, x.message), altLinks());
+      state.prepend(el("button", { type: "button", class: "btn btn-sm", onclick: loginFlow }, "Probar otra vez"));
+      return;
+    }
+    const cancel = () => {
+      api(`/api/asistente/engines/${e.id}/login`, { method: "DELETE" }).catch(() => {});
+      loginStart();
+    };
+    const code = el("input", { type: "text", placeholder: "Pega aquí el código", autocapitalize: "off", autocomplete: "off",
+      spellcheck: "false", "aria-label": "Código de inicio de sesión" });
+    const send = el("button", { type: "button", class: "btn btn-primary" }, "Entrar");
+    const err = el("p", { class: "form-error", role: "alert" });
+    const step2 = el("li", { class: "as-step" }, el("b", {}, "Pega aquí el código que te da"),
+      el("div", { class: "as-inline" }, code, send), err);
+    send.onclick = async () => {
+      err.textContent = "";
+      send.disabled = code.disabled = true;
+      send.textContent = "Comprobando…";
+      try {
+        const res = await api(`/api/asistente/engines/${e.id}/login/code`, { method: "POST", body: { code: code.value } });
+        if (res.ok) {
+          toast(`Sesión iniciada en ${e.label}`);
+          ctx.changed();
+          return check();
+        }
+        err.textContent = res.msg || "No ha funcionado.";
+        if (!res.retry) {  // el programa se ha cerrado: hay que pedir otro enlace
+          step2.querySelector(".as-inline").replaceChildren(
+            el("button", { type: "button", class: "btn btn-primary as-big", onclick: loginFlow }, "Volver a empezar"));
+          return;
+        }
+      } catch (x) {
+        err.textContent = x.message;
+        if (/caducado/.test(x.message)) return loginStart();
+      }
+      send.disabled = code.disabled = false;
+      send.textContent = "Entrar";
+    };
+    code.onkeydown = (ev) => { if (ev.key === "Enter") send.click(); };
+    state.replaceChildren(
+      el("ol", { class: "as-steps" },
+        el("li", { class: "as-step" }, el("b", {}, `Entra con tu cuenta de ${r.site || e.label}`),
+          el("a", { class: "btn btn-primary as-big", href: r.url, target: "_blank", rel: "noopener",
+            onclick: () => setTimeout(() => code.focus(), 300) }, `Abrir ${r.site || "la página"} ↗`)),
+        step2),
+      altLinks(cancel));
+  }
+
+  // --- permisos y modelo ---
+  const help = el("p", { class: "help" }, e.level_help?.[e.level] || "");
+  const levels = seg(Object.entries(LEVEL_SHORT), e.level, (v) => {
+    help.textContent = e.level_help?.[v] || "";
+    opts({ level: v }).catch(() => {});
+  });
+
+  const model = el("select", { "aria-label": `Modelo de ${e.label}` }, el("option", { value: "" }, "El que venga por defecto"));
+  if (e.model) model.append(el("option", { value: e.model }, e.model));
+  model.value = e.model || "";
+  model.onchange = () => opts({ model: model.value }).catch(() => {});
+  loadModels(e.id).then((r) => {
+    const cur = model.value;
+    model.replaceChildren(el("option", { value: "" }, "El que venga por defecto"),
+      ...r.models.map((m) => el("option", { value: m.id }, m.label)));
+    if (cur && !r.models.some((m) => m.id === cur)) model.append(el("option", { value: cur }, cur));
+    model.value = cur;
+  }).catch(() => {});
+  let effort = null;
+  if (e.efforts?.length) {
+    effort = el("select", { "aria-label": `Esfuerzo de ${e.label}` }, el("option", { value: "" }, "por defecto"),
+      e.efforts.map((x) => el("option", { value: x }, x)));
+    effort.value = e.effort || "";
+    effort.onchange = () => opts({ effort: effort.value }).catch(() => {});
+  }
+
+  // --- más opciones ---
+  const keyInput = el("input", { type: "password", autocomplete: "new-password",
+    placeholder: e.key_set ? "•••••• guardada (escribe otra para cambiarla)" : "opcional" });
+  const keyRow = e.key ? el("label", {}, "Clave de API",
+    el("span", { class: "as-inline" }, keyInput,
+      el("button", { type: "button", class: "btn btn-sm", onclick: async () => {
+        if (!keyInput.value.trim()) return keyInput.focus();
+        await ctx.update({ keys: { [e.id]: keyInput.value.trim() } }).catch(() => {});
+      } }, "Guardar"),
+      e.key_set ? el("button", { type: "button", class: "btn btn-sm", onclick: () => ctx.update({ keys: { [e.id]: null } }).catch(() => {}) }, "Quitar") : null),
+    el("span", { class: "help" }, e.key_help)) : null;
+  const same = e.id === "claude" ? "el de tu usuario" : "el mismo que Claude";
+  const adv = { bin: text(e.bin, "lo busca solo"), home: text(e.home, same), cwd: text(e.cwd, e.id === "claude" ? "igual que el HOME" : "la misma que Claude") };
+  for (const [k, i] of Object.entries(adv)) {
+    i.onchange = () => ctx.update({ engines: { [e.id]: { [k]: i.value.trim() } } }).catch(() => {});
+  }
+  const more = el("details", { class: "as-more" }, el("summary", {}, "Más opciones"),
+    el("div", { class: "form" }, keyRow,
+      el("label", {}, "HOME en el servidor", adv.home), el("label", {}, "Carpeta de trabajo", adv.cwd),
+      el("label", {}, "Ruta del programa", adv.bin)));
+
+  node.append(head, state,
+    el("div", { class: "as-field" }, el("b", {}, "Qué puede hacer"), levels, help),
+    el("div", { class: "as-field" }, el("b", {}, "Modelo"), el("div", { class: "as-inline" }, model, effort)),
+    more);
+  check();
+  return node;
+}
+
+function reportSection(c, ctx) {
+  const r = c.report;
+  const node = el("div", { class: "as-engine as-report" });
+  const on = toggle(r.at !== null, "Resumen diario");
+  const head = el("div", { class: "as-engine-head" }, el("span", {}, el("b", {}, "Resumen diario por push"),
+    el("span", { class: "help" }, "Revisa el servidor cada día, siempre en «Solo mirar».")), on.node);
+  on.input.onchange = () => ctx.update({ report: { at: on.input.checked ? "09:00" : null } }).catch(() => (on.input.checked = !on.input.checked));
+  node.append(head);
+  if (r.at === null) {
+    node.classList.add("off");
+    return node;
+  }
+  const set = (fields) => ctx.update({ report: fields }, false).catch(() => {});
+  const at = el("input", { type: "time", "aria-label": "Hora del resumen" });
+  at.value = r.at;
+  at.onchange = () => at.value && set({ at: at.value });
+  const checks = el("div", { class: "chips" }, c.checks.map((k) => {
+    const b = el("button", { type: "button", class: r.checks.includes(k) ? "on" : "" }, CHECK_NAMES[k] || k);
+    b.onclick = () => {
+      b.classList.toggle("on");
+      set({ checks: [...checks.querySelectorAll("button")].map((x, i) => x.classList.contains("on") && c.checks[i]).filter(Boolean) });
+    };
+    return b;
+  }));
+  const usable = c.ready.filter((id) => c.engines[id].enabled);
+  const engine = el("select", { "aria-label": "Motor del resumen" }, usable.map((id) => el("option", { value: id }, c.engines[id].label)));
+  engine.value = usable.includes(r.engine) ? r.engine : usable[0] || "";
+  engine.onchange = () => set({ engine: engine.value, model: "", effort: "" });
+  const model = text(r.model, "el del motor");
+  model.onchange = () => set({ model: model.value.trim() });
+  const effort = text(r.effort, "el del motor");
+  effort.onchange = () => set({ effort: effort.value.trim() });
+  const notes = el("textarea", { rows: 3, placeholder: "cosas que debe saber al revisar (el disco /mnt/viejo al 95% es normal…)" });
+  notes.value = r.notes;
+  notes.onchange = () => set({ notes: notes.value.trim() });
+  node.append(
+    el("div", { class: "as-inline as-row" }, el("label", { class: "inline" }, "A las", at), el("label", { class: "inline" }, "con", engine)),
+    el("div", { class: "as-field" }, el("b", {}, "Qué revisa"), checks),
+    el("label", {}, "Notas para la revisión", notes),
+    el("details", { class: "as-more" }, el("summary", {}, "Más opciones"),
+      el("div", { class: "form" }, el("label", {}, "Modelo", model), el("label", {}, "Esfuerzo", effort))));
+  return node;
 }
 
 async function fill(box) {
@@ -159,41 +269,27 @@ async function fill(box) {
     box.replaceChildren(el("p", { class: "form-error" }, e.message));
     return;
   }
-  const cards = c.ready.map((id) => engineCard(c.engines[id]));
-  const def = el("select", {}, c.ready.map((id) => el("option", { value: id }, c.engines[id].label)));
-  def.value = c.default_engine;
-  const rep = reportSection(c);
-  const error = el("p", { class: "form-error", role: "alert" });
-  const save = el("button", { type: "button", class: "btn btn-primary" }, "Guardar ajustes del asistente");
-  save.onclick = async () => {
-    error.textContent = "";
-    const body = {
-      default_engine: def.value,
-      engines: { ...Object.fromEntries(Object.entries(c.engines).filter(([id]) => !c.ready.includes(id))
-        .map(([id, e]) => [id, { enabled: e.enabled, bin: e.bin, home: e.home, cwd: e.cwd, level: e.level, model: e.model, effort: e.effort }])),
-      ...Object.fromEntries(cards.map((k) => [k.id, k.get()])) },
-      report: rep.get(),
-      keys: Object.fromEntries(cards.filter((k) => k.key() !== "").map((k) => [k.id, k.key()])),
-    };
-    save.disabled = true;
-    try {
-      await api("/api/asistente/config", { method: "PUT", body });
-      toast("Ajustes del asistente guardados");
-      fill(box);
-    } catch (e) {
-      error.textContent = e.message;
-    } finally {
-      save.disabled = false;
-    }
+  const ctx = {
+    // Guarda y, si hace falta (encender/apagar, rutas, clave), vuelve a pintar con lo que dice el servidor
+    async update(body, redraw = true) {
+      c = await save(body);
+      if (redraw) paint();
+      return c;
+    },
+    changed() {},
   };
-  box.replaceChildren(
-    el("h2", { class: "section-title" }, "Motores"),
-    el("p", { class: "muted small" }, "Activa los que tengas instalados en el servidor. El chat no puede preguntarte antes de hacer algo: los permisos de cada uno se fijan aquí."),
-    ...cards.map((k) => k.node),
-    el("label", {}, "Motor por defecto", def),
-    el("h2", { class: "section-title" }, "Resumen diario"), rep.node,
-    error, save,
-    el("p", { class: "muted small" }, "Estos ajustes se guardan con su botón, sin reiniciar. «Guardar y reiniciar» de abajo es para activar o apagar el módulo."));
+  function paint() {
+    const enabled = c.ready.filter((id) => c.engines[id].enabled);
+    const def = el("select", { "aria-label": "Motor por defecto" }, enabled.map((id) => el("option", { value: id }, c.engines[id].label)));
+    def.value = c.default_engine;
+    def.onchange = () => ctx.update({ default_engine: def.value }, false).catch(() => {});
+    box.replaceChildren(
+      el("p", { class: "muted small" }, "Enciende los motores que quieras usar. Los cambios se guardan solos."),
+      ...c.ready.map((id) => engineCard(c.engines[id], ctx)),
+      enabled.length > 1 ? el("label", { class: "inline as-row" }, "Para conversaciones nuevas usa", def) : null,
+      reportSection(c, ctx));
+  }
+  paint();
 }
 
 export function settings() {

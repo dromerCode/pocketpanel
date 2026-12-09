@@ -42,6 +42,9 @@ class Claude(Engine):
                    "Abre el enlace que sale, entra con tu cuenta de Claude y copia el código.",
                    "Pega el código en la Terminal y pulsa Intro.",
                    "Vuelve aquí: se comprueba solo.")
+    login_site = "Claude"
+    login_url = re.compile(r"https://(?:claude\.com|claude\.ai|platform\.claude\.com|console\.anthropic\.com)/\S+")
+    install_hint = "En el servidor: curl -fsSL https://claude.ai/install.sh | bash"
     level_help = {"read": "Mira archivos y ejecuta comandos que no cambian nada (modo plan).",
                   "edit": "Además puede crear y editar archivos.",
                   "all": "Puede ejecutar cualquier comando sin preguntarte."}

@@ -1,4 +1,5 @@
 """agy, la CLI de Google Antigravity (`agy -p … --output-format stream-json`)."""
+import re
 import shlex
 
 from .base import Engine, Paths, clip
@@ -17,6 +18,10 @@ class Agy(Engine):
                    "Abre el enlace que sale, entra con tu cuenta de Google y copia el código.",
                    "Pega el código en la Terminal; cuando agy esté listo, sal con /exit (o Ctrl+C dos veces).",
                    "Vuelve aquí: se comprueba solo.")
+    login_site = "Google"
+    login_url = re.compile(r"https://accounts\.google\.com/\S+")
+    login_keys = (("Select login method", "\r"),)  # 1. Google OAuth
+    install_hint = "Instala la CLI de Antigravity en el servidor (antigravity.google) y pulsa Comprobar."
     level_help = {"read": "Lee archivos, pero no ejecuta comandos ni cambia nada (agy no tiene un modo intermedio).",
                   "edit": "Además puede crear y editar archivos.",
                   "all": "Puede ejecutar cualquier comando sin preguntarte."}

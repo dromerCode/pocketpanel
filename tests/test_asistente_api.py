@@ -268,3 +268,68 @@ def test_ws_bad_types_and_failing_stop_dont_kill_the_socket(app_):
         time.sleep(1.7)  # el fallo del stop tampoco cierra el socket
         ws.send_json({"attach": None})
         assert ws.receive_json()["t"] == "state"
+
+
+def test_engine_without_home_uses_claudes(app_):
+    app_.put("/api/asistente/config", json={"engines": {"claude": {"home": "/srv/ia", "cwd": "/srv"}}})
+    st = app_.get("/api/asistente/engines/agy/status").json()
+    assert any("H=/srv/ia" in c for c in app_.ran) and st["cwd"] == "/srv"
+
+
+def test_put_only_changes_what_it_gets(app_):
+    app_.put("/api/asistente/config", json={"engines": {"agy": {"level": "edit"}}})
+    r = app_.put("/api/asistente/config", json={"engines": {"agy": {"model": "x"}}, "report": {"notes": "hola"}}).json()
+    assert r["engines"]["agy"]["level"] == "edit" and r["engines"]["agy"]["model"] == "x"
+    assert r["engines"]["agy"]["enabled"] and r["engines"]["claude"]["enabled"]
+    assert r["report"]["notes"] == "hola" and r["report"]["at"] == "09:00"
+    assert app_.put("/api/asistente/config", json={"engines": {"agy": "x"}}).status_code == 400
+
+
+class LoginPty:
+    """El login de agy de mentira: menú, enlace y, tras el código, se queda esperando."""
+    def __init__(self):
+        self.stdout, self.stdin = self, self
+        self.q = asyncio.Queue()
+        for s in ("Select login method:\r\n> 1. Google OAuth", "\x1b[2J"):
+            self.q.put_nowait(s)
+        self.written = []
+
+    async def read(self, n):
+        return await self.q.get()
+
+    def write(self, s):
+        self.written.append(s)
+        if s == "\r" and len(self.written) == 1:
+            self.q.put_nowait("Open the URL:\r\n https://accounts.google.com/o/oauth2/auth?x=1\r\n")
+
+    def close(self):
+        self.q.put_nowait("")
+
+
+def test_guided_login(app_, monkeypatch):
+    from app import ssh as ssh_mod
+    pty, logged = LoginPty(), []
+
+    async def process(self, cmd, **kw):
+        assert kw["term_size"][0] >= 500  # ancha: el enlace sale en una sola línea
+        return pty
+
+    old_run = ssh_mod.SSH.run
+
+    async def run(self, cmd, timeout=15, input=None):
+        if cmd.startswith("if test -s"):
+            return "login:yes\n" if logged else ""
+        return await old_run(self, cmd, timeout, input)
+
+    monkeypatch.setattr(ssh_mod.SSH, "process", process)
+    monkeypatch.setattr(ssh_mod.SSH, "run", run)
+    r = app_.post("/api/asistente/engines/agy/login").json()
+    assert r == {"url": "https://accounts.google.com/o/oauth2/auth?x=1", "site": "Google"}
+    assert app_.post("/api/asistente/engines/agy/login/code", json={"code": ""}).status_code == 400
+    logged.append(1)
+    r = app_.post("/api/asistente/engines/agy/login/code", json={"code": "4/abc"}).json()
+    assert r == {"ok": True, "msg": "", "retry": False} and "4/abc" in pty.written
+    gone = app_.post("/api/asistente/engines/agy/login/code", json={"code": "4/abc"})
+    assert gone.status_code == 400 and "caducado" in gone.json()["detail"]
+    assert app_.delete("/api/asistente/engines/agy/login").json() == {"stopped": True}
+    assert app_.post("/api/asistente/engines/nope/login").status_code == 404

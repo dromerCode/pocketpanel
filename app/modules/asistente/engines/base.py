@@ -1,4 +1,5 @@
 """Lo común a los motores: la interfaz, las rutas en el host y la orden de shell."""
+import re
 import shlex
 from dataclasses import dataclass, replace
 
@@ -71,7 +72,11 @@ class Engine:
     efforts: tuple = ()     # esfuerzos que admite (vacío = no hay desplegable de esfuerzo)
     key_env: str | None = None  # variable de entorno de su clave de API, si admite una
     key_help = ""
-    login_steps: tuple = ()
+    login_steps: tuple = ()  # para hacerlo a mano en la Terminal
+    login_site = ""           # dónde se entra en el login guiado («Google», «Claude»)
+    login_url = re.compile(r"https://\S+")  # el enlace que pinta el CLI al iniciar sesión
+    login_keys: tuple = ()    # (texto, teclas): menús que salen antes del enlace y cómo contestarlos
+    install_hint = ""         # cómo se instala en el servidor
     level_help = {"read": "Solo mirar", "edit": "Editar archivos", "all": "Todo"}
 
     def __init__(self):
@@ -126,12 +131,13 @@ class Engine:
         """Lo que necesita la interfaz para pintarlo."""
         return {"id": self.id, "label": self.label, "icon": self.icon, "color": self.color,
                 "efforts": list(self.efforts), "key": bool(self.key_env), "key_help": self.key_help,
-                "login_steps": list(self.login_steps), "level_help": self.level_help}
+                "login_steps": list(self.login_steps), "level_help": self.level_help,
+                "login_site": self.login_site, "install_hint": self.install_hint}
 
 
 class Resolver:
     """Dónde está cada motor en el host. Vacío en la config = autodetectar (se pregunta por SSH y se guarda; si no
-    se encuentra el binario no se guarda, por si lo instalan luego). CLAUDE_HOME/CLAUDE_CWD del .env, solo para claude."""
+    se encuentra el binario no se guarda, por si lo instalan luego). CLAUDE_HOME/CLAUDE_CWD del .env valen para todos."""
 
     def __init__(self, run, env_home: str = "", env_cwd: str = ""):
         self.run, self.env_home, self.env_cwd = run, env_home, env_cwd
@@ -141,12 +147,11 @@ class Resolver:
         key = (engine.id, opts.get("home", ""), opts.get("cwd", ""), opts.get("bin", ""))
         if key in self._cache:
             return self._cache[key]
-        is_claude = engine.id == "claude"
-        home = opts.get("home") or (self.env_home if is_claude else "")
+        home = opts.get("home") or self.env_home
         out = [l.strip() for l in (await self.run(find_script(home, engine.bins, engine.bin_dirs))).splitlines()]
         h = (out[0] if out and out[0] else home) or "/root"
         found = out[1] if len(out) > 1 else ""
-        cwd = opts.get("cwd") or (self.env_cwd if is_claude else "") or h
+        cwd = opts.get("cwd") or self.env_cwd or h
         b = opts.get("bin") or found or f"{h}/{engine.bin_dirs[0]}/{engine.bins[0]}"
         p = Paths(h, cwd, b)
         if opts.get("bin") or found:

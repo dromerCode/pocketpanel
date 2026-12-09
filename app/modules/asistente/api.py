@@ -14,6 +14,7 @@ from ...secrets import load_secrets, save_secrets
 from ...ssh import RemoteProc, SSHError
 from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY
 from .chat import Chats, summary
+from .login import LoginSession
 from .engines import ENGINES
 from .engines.base import Resolver, for_record, parse_status
 from .models import ModelCache
@@ -55,6 +56,7 @@ class Asistente:
         self.chats = Chats(self.store, lambda cmd, inp: RemoteProc.spawn(ctx.ssh, cmd, inp),
                            self.engine, self.paths, self.secrets)
         self.report = Report(ctx, self.chats, lambda: self.opts()["report"])
+        self.logins: dict = {}  # motor → LoginSession en marcha
 
     def opts(self) -> dict:
         return self.ctx.cfg.mod("asistente")
@@ -65,6 +67,9 @@ class Asistente:
         o = self.opts()["engines"][eid]
         if need_enabled and not o["enabled"]:
             raise ValueError(f"{ENGINES[eid].label} está desactivado en ⚙")
+        if eid != "claude":  # sin HOME ni carpeta propios: los de Claude (en el servidor suelen ir juntos)
+            c = self.opts()["engines"].get("claude") or {}
+            o = {**o, "home": o.get("home") or c.get("home") or "", "cwd": o.get("cwd") or c.get("cwd") or ""}
         return ENGINES[eid](), o
 
     async def paths(self, engine, opts):
@@ -105,6 +110,44 @@ class Asistente:
             p = await self.paths(engine, o)
             return f"login-{engine.id}", p.cwd, engine.login_cmd(p)
         raise ValueError("modo no válido")
+
+    async def login_start(self, eid: str) -> dict:
+        """Arranca el login guiado y espera al enlace."""
+        self.login_stop(eid)
+        engine, o = self.engine(eid, need_enabled=False)
+        p = await self.paths(engine, o)
+        proc = await self.ctx.ssh.process(engine.login_cmd(p), term_type="xterm-256color", term_size=(1000, 100))
+
+        async def check() -> bool:
+            try:
+                out = await self.ctx.ssh.run(f"if {engine.login_check(p)} >/dev/null 2>&1; then echo login:yes; fi")
+            except SSHError:
+                return False
+            return "login:yes" in out
+
+        s = self.logins[eid] = LoginSession(engine, proc, check)
+        asyncio.get_running_loop().call_later(600, lambda: self.logins.get(eid) is s and self.login_stop(eid))
+        url = await s.wait_url(25)
+        if not url:
+            self.login_stop(eid)
+            raise ValueError("No ha salido el enlace para iniciar sesión" + (f":\n{s.tail()}" if s.tail() else "."))
+        return {"url": url, "site": engine.login_site}
+
+    async def login_code(self, eid: str, code: str) -> dict:
+        s = self.logins.get(eid)
+        if not s:
+            raise ValueError("El inicio de sesión ha caducado: vuelve a empezar.")
+        if not code.strip() or len(code) > 2000:
+            raise ValueError("Pega el código que te ha dado la página.")
+        ok, msg = await s.send_code(code)
+        if ok or s.ended.is_set():
+            self.logins.pop(eid, None)
+        return {"ok": ok, "msg": msg, "retry": not ok and not s.ended.is_set()}
+
+    def login_stop(self, eid: str) -> None:
+        s = self.logins.pop(eid, None)
+        if s:
+            s.close()
 
     def reload(self) -> None:
         cfg = self.ctx.cfg
@@ -210,17 +253,49 @@ def setup(ctx) -> APIRouter:
         return {"cmd": cmd, "steps": list(engine.login_steps), "terminal": f"#terminal/login/{eid}",
                 "key": bool(engine.key_env), "key_help": engine.key_help}
 
+    @r.post("/api/asistente/engines/{eid}/login", dependencies=authed)
+    async def login_start(eid: str):
+        known(eid)
+        try:
+            return await a.login_start(eid)
+        except (ValueError, SSHError) as e:
+            raise HTTPException(400, str(e))
+
+    @r.post("/api/asistente/engines/{eid}/login/code", dependencies=authed)
+    async def login_code(eid: str, request: Request):
+        known(eid)
+        try:
+            return await a.login_code(eid, str((await json_body(request)).get("code") or ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @r.delete("/api/asistente/engines/{eid}/login", dependencies=authed)
+    async def login_stop(eid: str):
+        known(eid)
+        a.login_stop(eid)
+        return {"stopped": True}
+
     @r.get("/api/asistente/config", dependencies=authed)
     async def get_config():
         return a.config_view()
 
     @r.put("/api/asistente/config", dependencies=authed)
     async def put_config(request: Request):
+        # Solo cambia lo que llega (un campo suelto vale): lo demás se queda como está ahora en config.yml, así una
+        # página abierta desde hace rato no pisa lo que se cambió desde otro sitio
         b = await json_body(request)
-        values = {k: b[k] for k in ("default_engine", "engines", "report") if k in b}
-        if "engines" in values and isinstance(values["engines"], dict):  # solo lo que va en config.yml
-            values["engines"] = {eid: {k: v for k, v in (e or {}).items() if k in ENGINE_DEFAULT}
-                                 if isinstance(e, dict) else e for eid, e in values["engines"].items()}
+        o = a.opts()
+        values = {}
+        if "default_engine" in b:
+            values["default_engine"] = b["default_engine"]
+        if isinstance(b.get("engines"), dict):
+            values["engines"] = {eid: {k: v for k, v in e.items() if k in ENGINE_DEFAULT} for eid, e in o["engines"].items()}
+            for eid, e in b["engines"].items():
+                if not isinstance(e, dict):
+                    raise HTTPException(400, f"engines.{eid}: tiene que ser un diccionario")
+                values["engines"].setdefault(eid, {}).update({k: v for k, v in e.items() if k in ENGINE_DEFAULT})
+        if isinstance(b.get("report"), dict):
+            values["report"] = {**o["report"], **b["report"]}
         try:
             apply_changes(cfg.config_path, {"PANEL_DATA": cfg.data_dir}, module="asistente", values=values)
         except ConfigError as e:
