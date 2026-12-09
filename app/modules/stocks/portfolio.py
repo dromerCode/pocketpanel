@@ -269,7 +269,15 @@ class Stocks:
             hs["estimated_commissions_eur"] = round(hs.get("estimated_commissions_eur", 0) + self.commission(), 2)
             hs["updated"] = sale["sold_at"]
             self.store.write("holdings.json", hs)
+            self._forget_alert(f"holding:{t}")
         return sale
+
+    def _forget_alert(self, key: str) -> None:
+        """Si vuelves a comprarlo, el primer aviso no debe compararse con el veredicto de la posición que ya no tienes."""
+        state = self.store.read("alerts.json", {})
+        if key in state:
+            del state[key]
+            self.store.write("alerts.json", state)
 
     # ---------- Descubrir ----------
 
@@ -337,6 +345,7 @@ class Stocks:
             hs.setdefault("removed", []).append({**h, "removed": now_iso(), "reason": "Quitado sin venta (apunte erróneo)"})
             hs["updated"] = now_iso()
             self.store.write("holdings.json", hs)
+            self._forget_alert(f"holding:{t}")
         return {"ticker": t, "cash_eur": hs["cash_eur"]}
 
     # ---------- Buscar ----------
@@ -359,21 +368,27 @@ class Stocks:
         up = q.upper()
         opts: list[dict] = []
         etfs = E.etf_matches(q)
+        pairs: list[str] = []
         if E.looks_crypto(up):  # ya viene el par (BTC-EUR): no hay duda
             cry = [up]
         else:
             cry = E.crypto_matches(q)[:4]
             if not cry and not etfs and E.TICKER_RE.match(up) and len(up) <= 10:
-                # Una moneda fuera del top: se prueba el par en euros y, si no, en dólares
-                for pair in (f"{up}-EUR", f"{up}-USD"):
-                    meta = await self._probe(pair)
-                    if meta and meta.get("instrumentType") == "CRYPTOCURRENCY":
-                        cry = [pair]
-                        break
+                pairs = [f"{up}-EUR", f"{up}-USD"]  # una moneda fuera del top, en euros o si no en dólares
         stock = up if E.TICKER_RE.match(up) and not E.looks_crypto(up) and up not in etfs else None
-        # Las del top ya se conocen: solo se pregunta por las demás y por el ticker de bolsa (en caché 5 min)
-        metas = await asyncio.gather(*(self._probe(t) if t not in E.CRYPTO_POOL else asyncio.sleep(0) for t in cry),
-                                     self._probe(stock) if stock else asyncio.sleep(0))
+        # Todo a la vez: las del top ya se conocen; se pregunta por las demás, por el ticker de bolsa y por los pares
+        # (en caché 5 min)
+        metas = list(await asyncio.gather(*(self._probe(t) if t not in E.CRYPTO_POOL else asyncio.sleep(0) for t in cry),
+                                          self._probe(stock) if stock else asyncio.sleep(0),
+                                          *(self._probe(p) for p in pairs)))
+        pair_metas, metas = metas[len(cry) + 1:], metas[:len(cry) + 1]
+        stock_meta = metas[-1]
+        if not (stock_meta and stock_meta.get("instrumentType") != "CRYPTOCURRENCY"):
+            # La moneda desconocida solo si no hay una acción con ese ticker (META es Meta, no Metadium)
+            for pair, meta in zip(pairs, pair_metas):
+                if meta and meta.get("instrumentType") == "CRYPTOCURRENCY":
+                    cry, metas = [pair], [meta, stock_meta]
+                    break
         for t, meta in zip(cry, metas):
             if t in E.CRYPTO_POOL or (meta and meta.get("instrumentType") == "CRYPTOCURRENCY"):
                 name = E.CRYPTO_POOL.get(t) or re.sub(r"\s+(EUR|USD)$", "", meta.get("shortName") or t)

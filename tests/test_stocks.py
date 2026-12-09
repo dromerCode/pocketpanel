@@ -50,7 +50,7 @@ class FakeYahoo(Yahoo):
         t0 = 1_700_000_000
         crypto = E.looks_crypto(ticker)
         meta = {"currency": ticker.rsplit("-", 1)[1] if crypto else self.currency.get(ticker, "USD"),
-                "regularMarketPrice": cs[-1], "fullExchangeName": "CCC" if crypto else "NasdaqGS",
+                "regularMarketPrice": cs[-1] if cs else None, "fullExchangeName": "CCC" if crypto else "NasdaqGS",
                 "shortName": f"{ticker.split('-')[0]} {ticker.rsplit('-', 1)[1]}" if crypto else f"{ticker} Inc."}
         if crypto:
             meta["instrumentType"] = "CRYPTOCURRENCY"
@@ -802,6 +802,79 @@ def test_yahoo_quotes_uses_crumb():
             asyncio.run(summary_with(body, status))
         assert not isinstance(e.value, YahooNoData)
 
+
+
+def test_old_london_watch_zones_are_fixed_once(tmp_path):
+    # Una zona manual de antes del arreglo: euros × cambio de la libra (≈0,85) con el precio ya en peniques
+    st = stocks(tmp_path, {"VUSA.L": [9000.0] * 30}, currency={"VUSA.L": "GBp"}, rate=0.85)
+    old = {"ticker": "VUSA.L", "current_price": 9000.0, "entry_zone": [68.0, 76.5], "zone_source": "manual"}
+    ok = {"ticker": "SHEL.L", "current_price": 2500.0, "entry_zone": [2380.0, 2465.0], "zone_source": "manual"}
+    auto = {"ticker": "VOD.L", "current_price": 70.0, "entry_zone": [0.6, 0.7], "zone_source": "auto (SMA200-SMA50)"}
+    usd = {"ticker": "AAPL", "current_price": 200.0, "entry_zone": [5.0, 6.0], "zone_source": "manual"}
+    st.store.write("watchlist.json", {"watchlist": [old, ok, auto, usd]})
+    ws = st.store.watchlist()
+    assert ws["watchlist"][0]["entry_zone"] == [6800.0, 7650.0] and "GBp" in ws["watchlist"][0]["fixed"]
+    assert ws["watchlist"][1:] == [ok, auto, usd]  # lo bueno, lo automático y lo que no es de Londres, sin tocar
+    assert json.loads((tmp_path / "stocks" / "watchlist.json").read_text())["watchlist"][0] == ws["watchlist"][0]
+    assert st.store.watchlist() == ws  # idempotente
+
+
+def test_yahoo_server_errors_are_not_no_data():
+    class R:
+        def __init__(self, status, body):
+            self.status_code, self._body, self.text = status, body, "abc"
+
+        def json(self):
+            return self._body
+
+    def yahoo_with(status, body):
+        class S:
+            async def get(self, url, params=None, **kw):
+                if "getcrumb" in url or "fc.yahoo" in url:
+                    return R(200, None)
+                return R(status, body)
+        return Yahoo(session=S())
+
+    def raised(coro):
+        with pytest.raises(YahooError) as e:
+            asyncio.run(coro)
+        return e.value
+
+    err500 = {"quoteSummary": {"result": None, "error": {"code": "Internal Server Error"}}}
+    assert not isinstance(raised(yahoo_with(500, err500).summary("VWCE.DE", "topHoldings", 60)), YahooNoData)
+    assert not isinstance(raised(yahoo_with(200, {"quoteSummary": {"result": None, "error": {"code": ""}}})
+                                 .summary("VWCE.DE", "topHoldings", 60)), YahooNoData)
+    chart500 = {"chart": {"result": None, "error": {"description": "Internal error"}}}
+    assert not isinstance(raised(yahoo_with(503, chart500).chart("AAA", "1y", "1d")), YahooNoData)
+    assert not isinstance(raised(yahoo_with(200, chart500).chart("AAA", "1y", "1d")), YahooNoData)
+    gone = {"chart": {"result": None, "error": {"code": "Not Found", "description": "No data found, symbol may be delisted"}}}
+    assert isinstance(raised(yahoo_with(200, gone).chart("AAA", "1y", "1d")), YahooNoData)
+
+
+def test_etf_with_a_holding_without_closes_is_cached(tmp_path):
+    y = FakeYahoo({"ETF1": rising(), "AAA": rising(), "EMPTY": []}, kinds={"ETF1": "ETF"},
+                  holdings={"ETF1": [("AAA", "Aaa", 0.5), ("EMPTY", "Vacía", 0.1)]})
+    an = asyncio.run(E.etf_analysis(y, "ETF1"))
+    assert not an.get("partial")
+    assert asyncio.run(E.etf_analysis(y, "ETF1", cached_only=True)) == an  # guardado: no se repite en cada carga
+
+
+def test_search_prefers_the_stock_over_an_unknown_coin(tmp_path):
+    st = stocks(tmp_path, {"META": rising(), "META-USD": rising(), "ZZZ-EUR": rising()})
+    r = asyncio.run(st.search("meta"))
+    assert [o["ticker"] for o in r["options"]] == ["META"] and not r["ambiguous"]
+    assert [o["ticker"] for o in asyncio.run(st.search("zzz"))["options"]] == ["ZZZ-EUR"]  # sin acción: la moneda
+
+
+def test_removing_or_selling_forgets_the_old_alert(tmp_path):
+    st = stocks(tmp_path, {"AAA": rising(), "BBB": rising()})
+    for t in ("AAA", "BBB"):
+        asyncio.run(st.add_watch(t))
+        asyncio.run(st.buy(t, 50))
+    st.store.write("alerts.json", {"holding:AAA": "MANTENER", "holding:BBB": "MANTENER", "watch:CCC": "x"})
+    asyncio.run(st.remove_holding("AAA"))
+    asyncio.run(st.sell("BBB"))
+    assert st.store.read("alerts.json") == {"watch:CCC": "x"}
 
 # ---------- API ----------
 
