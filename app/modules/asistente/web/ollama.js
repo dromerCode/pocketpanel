@@ -16,7 +16,7 @@ function tutorial(r) {
     el("p", { class: "as-status warn" }, `Ollama no contesta en ${r.url}`),
     el("ol", { class: "as-steps" },
       el("li", { class: "as-step" }, "En la Terminal del servidor, instálalo:", pre("curl -fsSL https://ollama.com/install.sh | sh")),
-      el("li", { class: "as-step" }, "Baja un modelo (los pequeños van bien sin tarjeta gráfica):", pre("ollama pull qwen3:8b")),
+      el("li", { class: "as-step" }, "Baja un modelo (los pequeños van bien sin tarjeta gráfica):", pre("ollama pull qwen3:4b-instruct")),
       el("li", { class: "as-step" }, "Vuelve aquí y pulsa «Buscar otra vez».")),
     el("p", { class: "help" }, "Si Ollama va en Docker o en otra máquina, cambia la dirección de arriba (y que se vea desde el servidor)."));
 }
@@ -41,7 +41,7 @@ export function ollamaBlock(e, onadded = () => loadModels(e.id, true)) {
     if (!r.found) return box.replaceChildren(tutorial(r));
     if (!r.models.length) {
       return box.replaceChildren(el("p", { class: "as-status warn" }, "Ollama está, pero no tiene modelos."),
-        el("p", { class: "help" }, "Baja uno en la Terminal:"), pre("ollama pull qwen3:8b"));
+        el("p", { class: "help" }, "Baja uno en la Terminal:"), pre("ollama pull qwen3:4b-instruct"));
     }
     const checks = r.models.map((m) => {
       const done = r.added.includes(m);
@@ -71,6 +71,9 @@ export function ollamaBlock(e, onadded = () => loadModels(e.id, true)) {
     };
     box.replaceChildren(el("p", { class: "as-status ok" }, `Ollama contesta en ${r.url}`), ...checks, add, err,
       el("p", { class: "help" }, `Se guarda en ${r.config} (con copia .bak-pocketpanel). Luego elige el modelo «ollama/…» aquí arriba o al empezar una conversación.`),
+      el("p", { class: "help" }, "Ojo: OpenCode manda unos 10.000 tokens de instrucciones en cada mensaje. Arranca Ollama con "
+        + "OLLAMA_CONTEXT_LENGTH=16384 (con el valor por defecto los recorta y tarda minutos) y usa un modelo sin "
+        + "razonamiento («instruct») que quepa entero en la GPU: si una parte va a la CPU, cada respuesta tarda minutos."),
       man);
   }
 
