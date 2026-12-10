@@ -1,4 +1,4 @@
-"""Asistente IA: chat con la IA del servidor (Claude Code, agy…), diagnóstico y resumen diario.
+"""Asistente IA: chat con la IA del servidor (Claude Code, agy, OpenCode…), diagnóstico y resumen diario.
 
 Sus ajustes de motores y del resumen son diccionarios (`options`), validados aquí mismo por `normalize`: este
 fichero se importa siempre, así que no importa nada más del módulo."""
@@ -8,7 +8,7 @@ import re
 from ...module import Module, field
 
 ENGINE_IDS = ("claude", "agy", "opencode", "codex")
-READY = ("claude", "agy")  # los que ya tienen motor; opencode y codex llegan en las fases 2 y 3
+READY = ("claude", "agy", "opencode")  # Codex llega en la fase 3
 LEVELS = ("read", "edit", "all")
 CHECKS = ("containers", "disks", "backups", "updates")
 ENGINE_DEFAULT = {"enabled": False, "bin": "", "home": "", "cwd": "", "level": "read", "model": "", "effort": ""}
@@ -109,7 +109,7 @@ def from_claude(old: dict) -> dict:
 
 MODULE = Module(
     icon="✦", title="Asistente IA",
-    desc="Chat con la IA de tu servidor (Claude Code, Google Antigravity…): varias conversaciones a la vez, "
+    desc="Chat con la IA de tu servidor (Claude Code, Google Antigravity, OpenCode con IA local…): varias conversaciones a la vez, "
          "botón de diagnóstico y resumen diario por push.",
     order=40,
     options=OPTIONS, validate=normalize,

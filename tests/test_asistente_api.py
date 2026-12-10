@@ -85,10 +85,11 @@ class DeadPty:
 
 def test_engines_list_with_status(app_):
     r = app_.get("/api/asistente/engines").json()
-    assert [e["id"] for e in r] == ["claude", "agy"]
+    assert [e["id"] for e in r] == ["claude", "agy", "opencode"]
     agy = r[1]
     assert agy["enabled"] and agy["status"]["logged_in"] and agy["level"] == "read" and agy["efforts"] == []
     assert r[0]["default"] is True
+    assert r[2]["enabled"] is False and r[2]["status"] is None and r[2]["login_optional"] is True
 
 
 def test_models_and_login(app_):
