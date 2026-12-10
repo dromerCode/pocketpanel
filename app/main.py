@@ -102,7 +102,11 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     async def lifespan(app):
         task = asyncio.create_task(ctx.monitor.run())
         start_install(ctx.deps_pending)
+        for s in ctx.lifecycle:
+            await s.start()
         yield
+        for s in ctx.lifecycle:
+            await s.stop()
         task.cancel()
         for t in installing.values():
             t.cancel()

@@ -5,6 +5,9 @@
 // fila: lo de esa fila o de la selección; en el hueco: lo de la carpeta). Con el dedo: tocar abre, mantener pulsado
 // (o tocar el icono) selecciona y, con algo seleccionado, tocar suma o quita. Teclado: Ctrl+A/C/X/V, Alt+Mayús+C
 // (copiar la ruta), Supr, F2, Intro, Retroceso, Esc y la tecla de menú (o Mayús+F10).
+//
+// Compartir: 🔗 (arriba) enciende los enlaces públicos y los lista; con uno seleccionado, «Compartir» crea un enlace
+// permanente o con caducidad. Los enlaces los sirve el panel en otro puerto (ver share.py).
 import { api, copyText, el, fmtBytes, toast } from "/js/api.js";
 import { watchJob } from "/js/ui.js";
 
@@ -23,6 +26,7 @@ let anchor = null;       // para Mayús+clic
 let clip = load(CLIP_KEY, null);  // { op: "copy" | "cut", paths, from }
 let showHidden = load(HIDDEN_KEY, false);
 let busy = false;
+let shares = null;       // lo último de /api/files/shares
 
 function load(k, d) { try { return JSON.parse(sessionStorage.getItem(k)) ?? d; } catch { return d; } }
 function store(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } }
@@ -144,6 +148,9 @@ function bars() {
   $("fm-selbar").hidden = !n;
   $("fm-sel-count").textContent = plural(n, "seleccionado", "seleccionados");
   $("fm-selbar").querySelector('[data-act="rename"]').disabled = n !== 1;
+  const sh = $("fm-selbar").querySelector('[data-act="share"]');
+  sh.hidden = !shareOn();
+  sh.disabled = n !== 1;
   $("fm-clipbar").hidden = !!n || !clip;
   if (clip) {
     $("fm-clip-text").replaceChildren(`${plural(clip.paths.length, "elemento", "elementos")} para ${clip.op === "cut" ? "mover" : "copiar"}`,
@@ -397,6 +404,138 @@ function progress(text, pct = null, onlog = null) {
   $("fm-progress-log").onclick = onlog;
 }
 
+// --- compartir ---------------------------------------------------------------------------------------------
+const EXPIRES = [["3600", "1 hora"], ["86400", "1 día"], ["604800", "7 días"], ["2592000", "30 días"], ["", "Permanente"]];
+const shareOn = () => !!shares?.settings.enabled;
+
+async function loadShares() {
+  try {
+    shares = await api("/api/files/shares");
+  } catch (e) {
+    if (e.message !== "no autenticado") toast(e.message, true);
+  }
+  if (cur) bars();
+  return shares;
+}
+
+function until(l) {
+  if (l.expired) return "Caducado";
+  if (!l.expires) return "Permanente";
+  const d = new Date(l.expires * 1000);
+  return `Hasta el ${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+function linkBox(url) {
+  const input = el("input", { class: "fm-link mono", readonly: true, value: url, onfocus: (ev) => ev.target.select() });
+  const copy = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+    if (await copyText(url)) return toast("Enlace copiado");
+    input.focus();
+    toast("Cópialo a mano: ya está seleccionado", true);
+  } }, "Copiar");
+  return el("div", { class: "fm-linkrow" }, input, copy);
+}
+
+function shareSelected() {
+  const e = sel.size === 1 ? entry([...sel][0]) : null;
+  if (e) shareDialog(join(cur.path, e.name), e);
+}
+
+function shareDialog(p, e) {
+  if (!shareOn()) return sharesSheet();
+  const exp = el("select", {}, ...EXPIRES.map(([v, t]) => el("option", { value: v }, t)));
+  exp.value = "604800";
+  const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "Sin contraseña", maxlength: 200 });
+  const err = el("p", { class: "form-error" });
+  const btn = el("button", { class: "btn btn-primary" }, "Crear enlace");
+  const form = el("form", { class: "form fm-ask" },
+    el("label", {}, "Caduca", exp),
+    el("label", {}, "Contraseña (opcional)", pw),
+    el("p", { class: "muted small" }, e.dir
+      ? "Quien tenga el enlace verá lo que hay dentro de la carpeta (sin los archivos ocultos) y podrá bajarla en .zip."
+      : "Quien tenga el enlace podrá ver y descargar este archivo."),
+    err, btn);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    btn.disabled = true;
+    try {
+      const l = await api("/api/files/shares", { method: "POST",
+        body: { path: p, expires: exp.value ? Number(exp.value) : null, password: pw.value || null } });
+      await loadShares();
+      shareCreated(l);
+    } catch (ex) {
+      err.textContent = ex.message;
+      btn.disabled = false;
+    }
+  };
+  sheet(`Compartir ${e.name}`, p, form);
+}
+
+function shareCreated(l) {
+  const local = !/^https?:/.test(l.url);
+  sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`,
+    linkBox(local ? location.origin + l.url : l.url),
+    local ? el("p", { class: "form-error" }, "Falta la URL pública en 🔗: este enlace solo sirve dentro de casa.") : null,
+    el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: sharesSheet }, "Ver todos los enlaces")));
+  copyText(local ? location.origin + l.url : l.url).then((ok) => ok && toast("Enlace copiado"));
+}
+
+function sharesSheet() {
+  const s = shares?.settings || { enabled: false, url: "", listen: "" };
+  const st = shares?.status || {};
+  const on = el("input", { type: "checkbox", role: "switch", checked: s.enabled });
+  const url = el("input", { value: s.url, placeholder: "https://archivos.midominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const listen = el("input", { value: s.listen, placeholder: "0.0.0.0:9301", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const err = el("p", { class: "form-error", role: "alert" });
+  const save = el("button", { class: "btn btn-primary" }, "Guardar");
+  const state = st.error ? el("p", { class: "form-error" }, st.error)
+    : st.running ? el("p", { class: "muted small" }, el("span", { class: "fm-dot on" }), ` Sirviendo enlaces en ${st.listen}`)
+      : el("p", { class: "muted small" }, el("span", { class: "fm-dot" }), " Apagado: los enlaces no se abren");
+  const form = el("form", { class: "form" },
+    el("div", { class: "switch-row" }, el("b", {}, "Enlaces públicos"), el("span", { class: "switch" }, on, el("span", {}))),
+    state,
+    el("label", {}, "URL pública", url, el("span", { class: "help" }, "La dirección con HTTPS de tu proxy (Nginx Proxy Manager, Caddy…) que lleva a «Escuchar en». Los enlaces serán <URL>/s/…")),
+    el("label", {}, "Escuchar en", listen, el("span", { class: "help" }, "IP:puerto donde el panel sirve SOLO los enlaces (nada más del panel). Apunta ahí tu proxy; no hace falta abrirlo en el router si el proxy está en esta máquina.")),
+    err, save);
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    save.disabled = true;
+    try {
+      shares = await api("/api/files/shares/settings", { method: "PUT", body: { enabled: on.checked, url: url.value.trim(), listen: listen.value.trim() } });
+      if (cur) bars();
+      toast(shares.status.error ? "Guardado, pero no arranca: mira el aviso" : "Guardado", !!shares.status.error);
+      sharesSheet();
+    } catch (ex) {
+      err.textContent = ex.message;
+      save.disabled = false;
+    }
+  };
+  const links = shares?.links || [];
+  const list = links.length ? el("ul", { class: "fm-shares" }, ...links.map((l) => el("li", { class: l.expired ? "off" : null },
+    el("div", { class: "fm-share-main" },
+      el("b", { class: "ellipsis" }, `${l.dir ? "📁" : "📄"} ${l.name}`),
+      el("span", { class: "muted small ellipsis" }, l.path),
+      el("span", { class: "muted small" }, [until(l), l.password ? "🔒 contraseña" : "", `${l.hits} ${l.hits === 1 ? "descarga" : "descargas"}`].filter(Boolean).join(" · "))),
+    el("div", { class: "fm-share-btns" },
+      l.expired ? null : el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+        const u = /^https?:/.test(l.url) ? l.url : location.origin + l.url;
+        if (await copyText(u)) toast("Enlace copiado"); else shareCreated(l);
+      } }, "Copiar"),
+      el("button", { class: "btn btn-sm fm-danger", type: "button", onclick: async () => {
+        if (!confirm(`¿Quitar el enlace de «${l.name}»? Dejará de funcionar para quien lo tenga.`)) return;
+        try {
+          await api(`/api/files/shares/${encodeURIComponent(l.token)}`, { method: "DELETE" });
+        } catch (ex) {
+          return toast(ex.message, true);
+        }
+        await loadShares();
+        sharesSheet();
+      } }, "Quitar")))))
+    : el("p", { class: "muted small" }, s.enabled ? "Aún no hay enlaces: selecciona un archivo o una carpeta y pulsa «Compartir»." : "");
+  sheet("Compartir", "Enlaces públicos a archivos y carpetas", form, el("h3", { class: "fm-sub" }, "Enlaces"), list);
+}
+
 // --- menú (clic derecho) -----------------------------------------------------------------------------------
 let menuEl = null;
 function closeMenu() {
@@ -432,6 +571,7 @@ function itemMenu(x, y) {
     "-",
     one && { label: "Renombrar", fn: rename, key: "F2" },
     { label: "Descargar", fn: download },
+    one && shareOn() && { label: "Compartir…", fn: shareSelected },
     "-",
     { label: "Borrar", fn: remove, key: "Supr", danger: true },
   ]);
@@ -620,12 +760,14 @@ export function init() {
   $("fm-root").onchange = (ev) => go(ev.target.value);
   $("fm-up").onclick = () => cur?.parent && go(cur.parent);
   $("fm-new").onclick = () => cur && newItem();
+  $("fm-shares").onclick = async () => { await loadShares(); sharesSheet(); };
   $("fm-upload-btn").onclick = () => $("fm-upload").click();
   $("fm-upload").onchange = (ev) => { upload(ev.target.files); ev.target.value = ""; };
   $("fm-sel-clear").onclick = () => { sel.clear(); select(null, "none"); };
   $("fm-clip-clear").onclick = () => { clip = null; store(CLIP_KEY, null); render(); };
   $("fm-paste").onclick = paste;
-  const acts = { copy: () => toClip("copy"), cut: () => toClip("cut"), path: () => copyPaths(selected()), rename, download, delete: remove };
+  const acts = { copy: () => toClip("copy"), cut: () => toClip("cut"), path: () => copyPaths(selected()), rename, download,
+    share: shareSelected, delete: remove };
   for (const b of $("fm-selbar").querySelectorAll("[data-act]")) b.onclick = acts[b.dataset.act];
   $("fm-sh-close").onclick = () => closeSheet();
   $("fm-sheet").addEventListener("click", (ev) => { if (ev.target.id === "fm-sheet") closeSheet(); });
@@ -634,6 +776,7 @@ export function init() {
   document.addEventListener("pointerdown", (ev) => { if (menuEl && !menuEl.contains(ev.target)) closeMenu(); }, true);
   window.addEventListener("resize", closeMenu);
   window.addEventListener("blur", closeMenu);
+  loadShares();
 }
 
 export function show(args = []) {
