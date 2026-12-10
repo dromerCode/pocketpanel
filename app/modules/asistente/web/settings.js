@@ -2,6 +2,7 @@
 // defecto y el resumen diario. Cada cambio se guarda solo y solo manda lo tocado (PUT parcial a /api/asistente/config).
 import { api, el, toast } from "/js/api.js";
 import { loadModels } from "./picker.js";
+import { ollamaBlock } from "./ollama.js";
 
 const LEVEL_SHORT = { read: "🔒 Mirar", edit: "✏️ Editar", all: "⚠️ Todo" };
 const CHECK_NAMES = { containers: "Contenedores", disks: "Discos y RAID", backups: "Backups", updates: "Actualizaciones" };
@@ -82,11 +83,14 @@ function engineCard(e, ctx) {
     if (!s.installed) {
       state.replaceChildren(
         el("div", { class: "as-status bad" }, "No está instalado en el servidor"),
-        e.install_hint ? el("p", { class: "help" }, e.install_hint) : null,
-        s.detail ? el("p", { class: "help" }, s.detail) : null,
+        ...[e.install_hint, s.detail].filter(Boolean).map((t) => el("p", { class: "help" }, t)),  // sin null: lo pintaría
         el("button", { type: "button", class: "btn btn-sm", onclick: check }, "Comprobar otra vez"));
     } else if (s.logged_in) {
-      state.replaceChildren(el("div", { class: "as-status ok" }, "Listo", el("span", { class: "muted small" }, ` · ${s.version}`)));
+      state.replaceChildren(el("div", { class: "as-status ok" }, "Listo", el("span", { class: "muted small" }, ` · ${s.version}`)),
+        ...(e.login_optional ? [el("p", { class: "as-alt small" },
+          el("a", { href: `#terminal/login/${e.id}`, onclick: () => document.getElementById("ms-close")?.click() },
+            "Conectar una cuenta de un proveedor (Terminal)"),
+          el("span", { class: "muted" }, " · opcional: los modelos gratis y los locales van sin cuenta"))] : []));
     } else {
       loginStart();
     }
@@ -173,13 +177,14 @@ function engineCard(e, ctx) {
   if (e.model) model.append(el("option", { value: e.model }, e.model));
   model.value = e.model || "";
   model.onchange = () => opts({ model: model.value }).catch(() => {});
-  loadModels(e.id).then((r) => {
+  const fillModel = (refresh = false) => loadModels(e.id, refresh).then((r) => {
     const cur = model.value;
     model.replaceChildren(el("option", { value: "" }, "El que venga por defecto"),
       ...r.models.map((m) => el("option", { value: m.id }, m.label)));
     if (cur && !r.models.some((m) => m.id === cur)) model.append(el("option", { value: cur }, cur));
     model.value = cur;
   }).catch(() => {});
+  fillModel();
   let effort = null;
   if (e.efforts?.length) {
     effort = el("select", { "aria-label": `Esfuerzo de ${e.label}` }, el("option", { value: "" }, "por defecto"),
@@ -213,6 +218,7 @@ function engineCard(e, ctx) {
     el("div", { class: "as-field" }, el("b", {}, "Qué puede hacer"), levels, help),
     el("div", { class: "as-field" }, el("b", {}, "Modelo"), el("div", { class: "as-inline" }, model, effort)),
     more);
+  if (e.id === "opencode") node.append(ollamaBlock(e, () => fillModel(true)));
   check();
   return node;
 }
@@ -286,7 +292,7 @@ async function fill(box) {
     box.replaceChildren(
       el("p", { class: "muted small" }, "Enciende los motores que quieras usar. Los cambios se guardan solos."),
       ...c.ready.map((id) => engineCard(c.engines[id], ctx)),
-      enabled.length > 1 ? el("label", { class: "inline as-row" }, "Para conversaciones nuevas usa", def) : null,
+      ...(enabled.length > 1 ? [el("label", { class: "inline as-row" }, "Para conversaciones nuevas usa", def)] : []),
       reportSection(c, ctx));
   }
   paint();

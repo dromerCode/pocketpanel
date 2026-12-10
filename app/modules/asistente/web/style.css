@@ -152,3 +152,9 @@
 .as-row label.inline { flex: 1 1 140px; }
 .as-row label.inline > input, .as-row label.inline > select { flex: 1; }
 .as-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.form label.as-check { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 14px; }
+.form .as-check input { width: auto; height: auto; padding: 0; margin: 0; flex: none; }
+.as-ollama pre { word-break: break-all; }
+.as-ollama .as-inline { flex-wrap: wrap; }
+.as-ollama .as-inline input { flex: 1 1 180px; min-width: 0; }
+.as-ollama .help, .as-ollama .as-status { overflow-wrap: anywhere; }
