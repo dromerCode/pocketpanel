@@ -50,7 +50,7 @@ def test_read_level_denies_everything_but_reading():
 def test_edit_level_adds_edit_only_and_all_level_is_auto_without_injected_config():
     env, a = split(OpenCode().build_cmd("hola", None, "", "", "edit", P))
     perm = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]
-    assert perm["edit"] == "allow" and perm["*"] == "deny" and "shell" not in perm and "--auto" not in a
+    assert perm["edit"]["*"] == "allow" and perm["*"] == "deny" and "shell" not in perm and "--auto" not in a
     env, a = split(OpenCode().build_cmd("hola", None, "", "", "all", P))
     assert env == {} and "--auto" in a
 
@@ -132,3 +132,10 @@ def test_agent_level_permissions_cannot_undo_the_level():
     for level in ("read", "edit"):
         cfg = json.loads(OpenCode().env(level)["OPENCODE_CONFIG_CONTENT"])
         assert cfg["agent"]["build"]["permission"] == cfg["permission"]
+
+
+def test_edit_level_only_writes_inside_the_working_folder():
+    env, _ = split(OpenCode().build_cmd("hola", None, "", "", "edit", P))
+    edit = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]["edit"]
+    assert edit == {"*": "allow", "../*": "deny", "/*": "deny", ".*": "deny", "*/.*": "deny"}
+    assert list(edit)[0] == "*"  # lo de detrás gana: fuera de la carpeta, denegado

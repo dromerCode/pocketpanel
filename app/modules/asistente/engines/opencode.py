@@ -20,7 +20,10 @@ class OpenCode(Engine):
     login_optional = True  # los modelos gratis de OpenCode y los locales van sin cuenta
     read_tools = False  # en «Solo mirar» no tiene shell
     READ = _READ
-    EDIT = {**_READ, "edit": "allow"}
+    # OpenCode compara la ruta relativa a su carpeta: lo de fuera empieza por «../» (o es absoluta). Escribir fuera
+    # (~/.bashrc…) sería ejecutar comandos por la puerta de atrás; por lo mismo, nada oculto (.bashrc, .config/…),
+    # que la carpeta puede ser el HOME. Probado con OpenCode 2.3.2.
+    EDIT = {**_READ, "edit": {"*": "allow", "../*": "deny", "/*": "deny", ".*": "deny", "*/.*": "deny"}}
     SESSION_RE = re.compile(r"^ses_[A-Za-z0-9]{20,40}$")
     login_steps = ("Hace falta solo para usar tu cuenta de un proveedor (OpenAI, Anthropic, OpenRouter…): los "
                    "modelos gratis de OpenCode y los de Ollama van sin cuenta.",
@@ -28,7 +31,7 @@ class OpenCode(Engine):
                    "Vuelve aquí y pulsa ↻ en la lista de modelos.")
     install_hint = "En el servidor: curl -fsSL https://opencode.ai/install | bash"
     level_help = {"read": "Lee archivos, pero no ejecuta comandos ni cambia nada.",
-                  "edit": "Además puede crear y editar archivos (sigue sin ejecutar comandos).",
+                  "edit": "Además puede crear y editar archivos dentro de su carpeta de trabajo, salvo los ocultos (sin ejecutar comandos).",
                   "all": "Puede ejecutar cualquier comando sin preguntarte."}
 
     def __init__(self):
