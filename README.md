@@ -38,7 +38,7 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | `actions` (on) | One-tap buttons that run your own commands (`actions.yml`) | – |
 | `updates` (on) | Daily check for newer images, one-tap update with automatic rollback if the new container doesn't come up | – |
 | `packages` | System packages (apt) waiting for an update, with security ones and a pending reboot flagged; check and upgrade from Estado. The upgrade runs detached on the host, so it survives the panel restarting (e.g. when Docker itself is upgraded) | passwordless `sudo apt update` and `sudo apt upgrade -y` (`user ALL=(root) NOPASSWD: /usr/bin/apt update, /usr/bin/apt upgrade -y`) |
-| `asistente` | Chat with the AI on your server: [Claude Code](https://claude.com/claude-code) or Google Antigravity's `agy` (OpenCode and Codex coming), several conversations at once, attach files, a 🩺 diagnosis button and a daily health report by push | at least one of them installed on the server (you log in from the panel) |
+| `asistente` | Chat with the AI on your server: [Claude Code](https://claude.com/claude-code), Google Antigravity's `agy` or [OpenCode](https://opencode.ai) (any provider, or a local model with Ollama; Codex coming), several conversations at once, attach files, a 🩺 diagnosis button and a daily health report by push | at least one of them installed on the server (you log in from the panel) |
 | `backups` | Nightly incremental backups (rsync + hardlinks) of a folder to another machine over SSH, restore one app's folder from the container sheet | `rsync` on both ends |
 | `raid` | mdadm RAID state + SMART (local or on another box over SSH) | `mdadm`, `smartctl` |
 | `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list | – |
@@ -157,7 +157,7 @@ module means adding a folder. See [Writing a module](docs/modules.md).
 ## En español
 
 **pocketpanel** es una app para el móvil (PWA) con la que controlas tu servidor casero: estado, contenedores,
-terminal, avisos push y, si quieres, un asistente IA (Claude Code o agy), backups, RAID y usuarios de Jellyfin. Va en un solo contenedor,
+terminal, avisos push y, si quieres, un asistente IA (Claude Code, agy u OpenCode), backups, RAID y usuarios de Jellyfin. Va en un solo contenedor,
 escucha solo en `127.0.0.1` y se abre desde el móvil por Tailscale.
 
 ### Instalación rápida
@@ -192,11 +192,14 @@ RAID, asistente IA, usuarios de Jellyfin…): tocas uno, lo activas, rellenas su
 (mira en el servidor si tienes lo necesario) y **Guardar y reiniciar**. El panel se reinicia solo en un par de
 segundos. En "Ajustes generales" cambias el nombre del servidor, los discos que se ven, etc.
 
-**Con el Asistente IA** (Claude Code o `agy`, la CLI de Google Antigravity, instalados en el servidor): actívalo en
+**Con el Asistente IA** (Claude Code, `agy` —la CLI de Google Antigravity— u OpenCode, instalados en el servidor): actívalo en
 ⚙ y, en su ficha, enciende los motores que tengas (los cambios se guardan solos). Si alguno no tiene la sesión
 iniciada, «Iniciar sesión» te da el enlace para entrar con tu cuenta y una caja para pegar el código, sin salir de
 la ficha. Cada motor tiene sus permisos (🔒 solo mirar, ✏️ editar archivos o ⚠️ todo) porque el chat
-no puede preguntarte antes de hacer algo. En la pestaña ✦ Asistente eliges con quién hablas (proveedor, modelo y
+no puede preguntarte antes de hacer algo. **OpenCode** funciona sin cuenta con sus modelos gratis (en su ficha
+hay un enlace opcional para conectar la de un proveedor); si tienes Ollama, «¿Tienes IA local con Ollama?» lo busca
+y añade tus modelos a OpenCode (o te explica cómo instalarlo). En OpenCode, «editar» deja crear y cambiar archivos
+pero no ejecutar comandos. En la pestaña ✦ Asistente eliges con quién hablas (proveedor, modelo y
 esfuerzo), puedes tener varias conversaciones a la vez y hay un resumen diario por push que configuras en la misma
 ficha (a qué hora, qué revisa y con qué motor). Si tenías el módulo de Claude, tu `config.yml` se pasa solo al
 nuevo (deja una copia en `config.yml.bak-asistente`, junto a él o, con Docker, en `data/`).
