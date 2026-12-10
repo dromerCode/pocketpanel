@@ -48,6 +48,8 @@ MAX_LINKS = 1000
 MAX_EXPIRES = 10 * 365 * 86400
 KEEP_EXPIRED = 7 * 86400     # los caducados se ven en la lista una semana y luego se borran solos
 MAX_ZIP_ENTRIES = 50000
+MAX_ZIPS = 3                 # .zip a la vez: cada uno recorre la carpeta por el SSH del panel
+MAX_ITEMS = 5000             # por carpeta en la página
 COOKIE = "pp_share"
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
@@ -74,8 +76,8 @@ def parse_listen(v: str) -> tuple[str, int]:
 
 def _url(v) -> str:
     v = str(v or "").strip().rstrip("/")
-    if v and not re.fullmatch(r"https?://[^\s/?#]+(/[^\s?#]*)?", v):
-        raise ShareError("url: pon la dirección pública entera, p. ej. https://archivos.midominio.com")
+    if v and not re.fullmatch(r"https?://[^\s/?#]+", v):
+        raise ShareError("url: pon la dirección pública, sin ruta, p. ej. https://archivos.midominio.com")
     return v
 
 
@@ -92,8 +94,12 @@ class Shares:
         except (OSError, ValueError) as e:
             log.warning("%s no se puede leer (%s): se empieza de cero", self.path, e)
             d = {}
-        self.settings = {**DEFAULTS, **{k: v for k, v in (d.get("settings") or {}).items() if k in DEFAULTS}}
-        self.links: dict[str, dict] = {k: v for k, v in (d.get("links") or {}).items() if TOKEN_RE.match(k)}
+        d = d if isinstance(d, dict) else {}
+        settings = d.get("settings") if isinstance(d.get("settings"), dict) else {}
+        links = d.get("links") if isinstance(d.get("links"), dict) else {}
+        self.settings = {**DEFAULTS, **{k: v for k, v in settings.items() if k in DEFAULTS}}
+        self.links: dict[str, dict] = {k: v for k, v in links.items() if TOKEN_RE.match(k) and isinstance(v, dict)
+                                       and isinstance(v.get("path"), str) and isinstance(v.get("created"), int)}
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -121,6 +127,8 @@ class Shares:
             new["listen"] = v
         if new["enabled"] and not new["listen"]:
             raise ShareError("listen: falta dónde escuchar (IP:puerto) para poder encenderlo")
+        if new["enabled"] and not new["url"]:
+            raise ShareError("url: falta la URL pública (la de tu proxy con HTTPS) para poder encenderlo")
         restart = (new["enabled"], new["listen"]) != (self.settings["enabled"], self.settings["listen"])
         self.settings = new
         self.save()
@@ -161,7 +169,10 @@ class Shares:
         if link := self.links.get(token):
             link["hits"] = link.get("hits", 0) + 1
             link["last"] = int(self.clock())
-            self.save()
+            try:
+                self.save()
+            except OSError as e:  # contar es lo de menos: la descarga sigue
+                log.warning("compartir: no se puede guardar %s: %s", self.path, e)
 
     def prune(self) -> None:
         old = [t for t, l in self.links.items() if l.get("expires") and l["expires"] + KEEP_EXPIRED < self.clock()]
@@ -288,6 +299,8 @@ async def walk(fs, root: str):
     while stack:
         d, rel = stack.pop()
         try:
+            if d != root and not inside(await fs.realpath(d), root):  # cambiada por un enlace desde que se listó
+                continue
             entries = await fs.listdir(d)
         except FilesError as e:
             log.info("compartir: no se puede leer %s: %s", d, e)
@@ -347,6 +360,7 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
     """Solo /s/<código>: la página del enlace, la descarga, el .zip de una carpeta y la contraseña."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     limiter = auth.LoginLimiter()
+    zips = {"n": 0}
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_error(request, exc):
@@ -370,7 +384,8 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
     def unlocked(request: Request, token: str, link: dict) -> bool:
         if not link.get("password"):
             return True
-        return hmac.compare_digest(request.cookies.get(COOKIE, ""), Shares.pass_cookie(token, link, secret))
+        got = request.cookies.get(COOKIE, "").encode("utf-8", "replace")
+        return hmac.compare_digest(got, Shares.pass_cookie(token, link, secret).encode())
 
     async def target(link: dict, rel: str) -> tuple[str, str, dict]:
         """(ruta real, relativa limpia, stat) de lo que se pide dentro del enlace."""
@@ -383,6 +398,8 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
             base = await files.resolve(link["path"])  # sigue dentro de las carpetas de inicio
             p = await files.resolve(posixpath.join(base, *parts)) if parts else base
             if not inside(p, base):  # un enlace de dentro que apunta fuera de lo compartido
+                raise HTTPException(404)
+            if any(x.startswith(".") for x in p[len(base):].split("/")):  # …o a algo oculto de dentro
                 raise HTTPException(404)
             st = await files.fs.stat(p)
         except FilesError:  # también NotFound: fuera de las carpetas permitidas, sin permiso o ya no existe
@@ -436,6 +453,8 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
             raise HTTPException(503) from None
         entries = sorted((e for e in entries if not e["name"].startswith(".") and not e["link"]),
                          key=lambda e: (not e["dir"], e["name"].casefold()))
+        more = len(entries) > MAX_ITEMS
+        entries = entries[:MAX_ITEMS]
         crumbs = [f'<a href="/s/{token}">{html.escape(link["name"])}</a>']
         parts = rel.split("/") if rel else []
         for i, x in enumerate(parts):
@@ -448,6 +467,8 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
             rows.append(f'<li><span class="ico">{"📁" if e["dir"] else "📄"}</span>'
                         f'<a href="{href}">{html.escape(e["name"])}</a><span class="muted">{meta}</span></li>')
         listing = "".join(rows) or '<li><span class="muted">Carpeta vacía</span></li>'
+        if more:
+            listing += f'<li><span class="muted">Y más: aquí salen los {MAX_ITEMS} primeros. Bájala en .zip.</span></li>'
         title = posixpath.basename(path) or link["name"]
         return page(title, f'<div class="card"><h1>{html.escape(title)}</h1>'
                     f'<p class="muted">{len(entries)} elemento{"s" * (len(entries) != 1)}'
@@ -461,10 +482,15 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         link = link_of(token)
         if not link.get("password"):
             return RedirectResponse(f"/s/{token}", 303)
-        ip = request.client.host if request.client else "?"
+        ip = f"{request.client.host if request.client else '?'}|{token}"  # por enlace: uno no bloquea los demás
         if not limiter.allowed(ip):
             return lock_page(token, link, "Demasiados intentos: espera unos minutos.", 429)
-        body = (await request.body())[:4096].decode(errors="replace")
+        body = b""
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > 4096:
+                return lock_page(token, link, "Contraseña demasiado larga.", 413)
+        body = body.decode(errors="replace")
         pw = (parse_qs(body).get("password") or [""])[0]
         if not auth.verify_pin(pw, link["password"]):
             limiter.fail(ip)
@@ -497,9 +523,20 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         path, _, st = await target(link, p)
         if not st["dir"]:
             raise HTTPException(404)
+        if zips["n"] >= MAX_ZIPS:
+            return page("Ocupado", '<div class="card"><h1>Ahora mismo se están bajando otras carpetas</h1>'
+                        '<p class="muted">Prueba otra vez en un rato.</p></div>', 503)
         shares.hit(token)
         name = posixpath.basename(path) or "carpeta"
-        return StreamingResponse(zip_stream(files.fs, path, name), media_type="application/zip",
+
+        async def counted():
+            zips["n"] += 1
+            try:
+                async for c in zip_stream(files.fs, path, name):
+                    yield c
+            finally:
+                zips["n"] -= 1
+        return StreamingResponse(counted(), media_type="application/zip",
                                  headers={**HEADERS, "Content-Security-Policy": "sandbox", "Cache-Control": "no-store",
                                           "Content-Disposition": disposition("attachment", f"{name}.zip")})
 
@@ -553,12 +590,14 @@ class ShareServer:
         except ShareError as e:
             self.error = str(e)
             return
-        sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
+        sock = None
         try:
+            sock = socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_STREAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind((host, port))  # aquí y no en uvicorn: si falla, uvicorn haría sys.exit y tiraría el panel
         except OSError as e:
-            sock.close()
+            if sock:
+                sock.close()
             self.error = f"no se puede escuchar en {s['listen']}: {e.strerror or e}"
             log.warning("compartir: %s", self.error)
             return
@@ -587,7 +626,7 @@ class ShareServer:
         server.should_exit = True
         try:
             await asyncio.wait_for(asyncio.shield(task), 8)
-        except TimeoutError:
+        except asyncio.TimeoutError:
             server.force_exit = True
             task.cancel()
             with contextlib.suppress(BaseException):

@@ -120,12 +120,12 @@ Share a file or a folder with someone who isn't on your tailnet, without exposin
 
 - **Escuchar en**: an `IP:port` where the panel serves *only* the links, on a separate listener (e.g.
   `0.0.0.0:9301`). Nothing else of the panel answers there: no login, API, terminal or files outside the links.
-- **URL pública**: the HTTPS address of your reverse proxy (NPM, Caddy…) that forwards to that port, e.g.
-  `https://files.example.com`. The panel itself can stay on Tailscale only.
+- **URL pública**: the HTTPS address (no path) of your reverse proxy (NPM, Caddy…) that forwards to that port,
+  e.g. `https://files.example.com`. The panel itself can stay on Tailscale only.
 
 Then select one file or folder → **Compartir**: permanent or expiring (1 hour to 30 days), optionally with a
-password. Folders show their contents (no hidden files, no symlinks leading out of the folder) and download as a
-`.zip`. 🔗 lists every link with its downloads and lets you remove it. Links and settings live in
+password. Folders show their contents (no hidden files or symlinks; nothing outside the folder is ever served)
+and download as a `.zip`. 🔗 lists every link with its downloads and lets you remove it. Links and settings live in
 `data/shares.json`; expired links are cleaned up a week later. If the proxy isn't on `127.0.0.1` or in Docker
 (`172.16.0.0/12`), set `PANEL_SHARE_TRUSTED_PROXIES` in `.env` so the password retry limit sees real client IPs.
 
