@@ -29,3 +29,8 @@ class ModelCache:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(data, ensure_ascii=False))
         return {"models": models, "error": None}
+
+    def forget(self, eid: str) -> None:
+        data = self._load()
+        if data.pop(eid, None) is not None:
+            self.path.write_text(json.dumps(data, ensure_ascii=False))

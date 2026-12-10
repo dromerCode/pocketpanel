@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from app.modules.asistente.models import ModelCache
 
 
@@ -47,3 +49,19 @@ async def test_empty_list_is_not_cached(tmp_path):
 
     assert (await c.get("agy", fetch))["models"] == []
     assert (await c.get("agy", fetch))["models"] == [{"id": "a", "label": "A"}]
+
+
+@pytest.mark.asyncio
+async def test_forget(tmp_path):
+    from app.modules.asistente.models import ModelCache
+    c = ModelCache(str(tmp_path / "m.json"))
+
+    async def f():
+        return [{"id": "a"}]
+
+    await c.get("opencode", f)
+    await c.get("agy", f)
+    c.forget("opencode")
+    import json
+    assert list(json.loads((tmp_path / "m.json").read_text())) == ["agy"]
+    c.forget("nada")  # no falla

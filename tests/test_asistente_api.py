@@ -334,3 +334,35 @@ def test_guided_login(app_, monkeypatch):
     assert gone.status_code == 400 and "caducado" in gone.json()["detail"]
     assert app_.delete("/api/asistente/engines/agy/login").json() == {"stopped": True}
     assert app_.post("/api/asistente/engines/nope/login").status_code == 404
+
+
+def test_ollama_detect_and_add(app_, monkeypatch):
+    from app import ssh as ssh_mod
+    files, writes = {}, []
+
+    async def run(self, cmd, timeout=15, input=None):
+        if "command -v" in cmd:
+            return "/home/u\n/home/u/.opencode/bin/opencode\n"
+        if "/api/tags" in cmd:
+            return '{"models": [{"name": "qwen3:8b"}]}' if "11434" in cmd else "__NO_OLLAMA__"
+        if "PATH:" in cmd:  # read_script
+            return "PATH:/home/u/.config/opencode/opencode.json\n" + files.get("cfg", "")
+        if "bak-pocketpanel" in cmd:  # write_script
+            writes.append(input)
+            files["cfg"] = input
+            return ""
+        return ""
+
+    monkeypatch.setattr(ssh_mod.SSH, "run", run)
+    r = app_.get("/api/asistente/engines/opencode/ollama").json()
+    assert r["found"] is True and r["models"] == ["qwen3:8b"] and r["added"] == []
+    assert r["config"] == "/home/u/.config/opencode/opencode.json" and "qwen3:8b" in r["snippet"]
+    r = app_.post("/api/asistente/engines/opencode/ollama", json={"models": ["qwen3:8b"]}).json()
+    assert r["ok"] is True and r["added"] == ["qwen3:8b"] and len(writes) == 1
+    assert app_.get("/api/asistente/engines/opencode/ollama").json()["added"] == ["qwen3:8b"]
+    assert app_.get("/api/asistente/engines/opencode/ollama?url=http://127.0.0.1:9").json()["found"] is False
+    assert app_.get("/api/asistente/engines/opencode/ollama?url=http://x;id").status_code == 400
+    assert app_.post("/api/asistente/engines/opencode/ollama", json={"models": ["otro:1b"]}).status_code == 400
+    files["cfg"] = "// comentario\n{}"
+    r = app_.post("/api/asistente/engines/opencode/ollama", json={"models": ["qwen3:8b"]})
+    assert r.status_code == 400 and "a mano" in r.json()["detail"] and len(writes) == 1

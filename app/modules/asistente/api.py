@@ -12,7 +12,7 @@ from ...core import json_body
 from ...monitor import due_daily
 from ...secrets import load_secrets, save_secrets
 from ...ssh import RemoteProc, SSHError
-from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY
+from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY, ollama
 from .chat import Chats, summary
 from .login import LoginSession
 from .engines import ENGINES
@@ -274,6 +274,46 @@ def setup(ctx) -> APIRouter:
         known(eid)
         a.login_stop(eid)
         return {"stopped": True}
+
+    async def ollama_ctx(url: str | None):
+        try:
+            u = ollama.clean_url(url or ollama.DEFAULT_URL)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        engine, o = a.engine("opencode", need_enabled=False)
+        try:
+            p = await a.paths(engine, o)
+            found = ollama.parse_tags(await ctx.ssh.run(ollama.tags_script(u), timeout=20))
+            path, text = ollama.parse_read(await ctx.ssh.run(ollama.read_script(p.home), timeout=15))
+        except (SSHError, ValueError) as e:
+            raise HTTPException(503, str(e))
+        return u, found, path, text
+
+    @r.get("/api/asistente/engines/opencode/ollama", dependencies=authed)
+    async def ollama_get(url: str = ""):
+        u, found, path, text = await ollama_ctx(url)
+        names = found or []
+        return {"url": u, "found": found is not None, "models": names, "added": ollama.present(text),
+                "config": path, "snippet": ollama.snippet(u, names or ["nombre-del-modelo"])}
+
+    @r.post("/api/asistente/engines/opencode/ollama", dependencies=authed)
+    async def ollama_add(request: Request):
+        b = await json_body(request)
+        u, found, path, text = await ollama_ctx(str(b.get("url") or ""))
+        if found is None:
+            raise HTTPException(400, f"Ollama no contesta en {u}")
+        want = b.get("models") if isinstance(b.get("models"), list) else found
+        if not want or any(m not in found for m in want):
+            raise HTTPException(400, "elige modelos que tenga Ollama")
+        try:
+            new, added = ollama.merge(text, u, want)
+            await ctx.ssh.run(ollama.write_script(path), timeout=15, input=new)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except SSHError as e:
+            raise HTTPException(503, str(e))
+        a.models.forget("opencode")
+        return {"ok": True, "added": added, "config": path, "backup": f"{path}.bak-pocketpanel" if text.strip() else None}
 
     @r.get("/api/asistente/config", dependencies=authed)
     async def get_config():
