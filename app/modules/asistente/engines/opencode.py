@@ -29,7 +29,9 @@ class OpenCode(Engine):
                    "modelos gratis de OpenCode y los de Ollama van sin cuenta.",
                    "Se abre la Terminal con «opencode auth login»: elige el proveedor y pega tu clave o sigue el enlace.",
                    "Vuelve aquí y pulsa ↻ en la lista de modelos.")
-    install_hint = "En el servidor: curl -fsSL https://opencode.ai/install | bash"
+    # El instalador aún pone la 1.x (sin --standalone): hay que pasarla a la 2
+    install_hint = ("En el servidor: curl -fsSL https://opencode.ai/install | bash && "
+                    "~/.opencode/bin/opencode upgrade --major")
     level_help = {"read": "Lee archivos, pero no ejecuta comandos ni cambia nada.",
                   "edit": "Además puede crear y editar archivos dentro de su carpeta de trabajo, salvo los ocultos (sin ejecutar comandos).",
                   "all": "Puede ejecutar cualquier comando sin preguntarte."}
