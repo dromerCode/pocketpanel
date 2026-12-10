@@ -16,7 +16,7 @@ SAFE = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox
 
 
 def disposition(kind: str, name: str) -> str:
-    ascii_name = name.encode("ascii", "replace").decode().replace('"', "_").replace("?", "_")
+    ascii_name = re.sub(r'[\x00-\x1f\x7f"?\\]', "_", name.encode("ascii", "replace").decode())
     return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
 
 
@@ -36,7 +36,7 @@ def send_file(fs, path: str, st: dict, range_header: str = "", inline: bool = Fa
     mime = mime_of(name)
     show = inline and INLINE.match(mime)
     size, start, end, status = st["size"], 0, st["size"], 200
-    if m := RANGE_RE.match(range_header or ""):
+    if (m := RANGE_RE.match(range_header or "")) and any(m.groups()):  # «bytes=-» no pide nada: entero
         a, b = m.groups()
         if a:
             start, end = int(a), min(size, int(b) + 1) if b else size

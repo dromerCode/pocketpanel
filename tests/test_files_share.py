@@ -5,6 +5,7 @@ import os
 import signal
 import socket
 import stat
+import time
 import zipfile
 
 import httpx
@@ -60,6 +61,10 @@ def test_listen_and_settings(tmp_path):
         s.set_settings({"enabled": True})
     with pytest.raises(ShareError):
         s.set_settings({"url": "archivos.midominio.com"})
+    with pytest.raises(ShareError):  # sin ruta: las páginas usan /s/… desde la raíz
+        s.set_settings({"url": "https://x.example/archivos"})
+    with pytest.raises(ShareError):  # encender sin URL pública
+        s.set_settings({"enabled": True, "listen": "0.0.0.0:9301"})
     assert s.set_settings({"enabled": True, "listen": " 0.0.0.0:9301 ", "url": "https://x.example/"}) is True
     assert s.settings == {"enabled": True, "url": "https://x.example", "listen": "0.0.0.0:9301"}
     assert s.set_settings({"url": "https://y.example"}) is False  # la URL no reinicia el servidor
@@ -80,7 +85,7 @@ def test_links_expire_and_are_pruned(tmp_path):
             s.create("/h/a.txt", False, expires=bad)
     clock.t += 3601
     assert s.get(temp["token"]) is None and s.get(perm["token"])
-    assert [v["expired"] for v in s.list()] == [False, True] or [v["expired"] for v in s.list()] == [True, False]
+    assert {v["token"]: v["expired"] for v in s.list()} == {perm["token"]: False, temp["token"]: True}
     clock.t += 8 * 86400  # una semana después de caducar desaparece de la lista
     assert [v["token"] for v in s.list()] == [perm["token"]]
     s.remove(perm["token"])
@@ -89,9 +94,12 @@ def test_links_expire_and_are_pruned(tmp_path):
     assert Shares(str(tmp_path)).links == {}
 
 
-def test_broken_store_starts_empty(tmp_path):
-    (tmp_path / "shares.json").write_text("{roto")
-    assert Shares(str(tmp_path)).links == {}
+@pytest.mark.parametrize("text", ["{roto", "[]", "null", '{"settings": [], "links": 3}',
+                                  '{"links": {"' + "a" * 22 + '": "x", "' + "b" * 22 + '": {"path": 1}}}'])
+def test_broken_store_starts_empty(tmp_path, text):
+    (tmp_path / "shares.json").write_text(text)
+    s = Shares(str(tmp_path))
+    assert s.links == {} and s.settings["enabled"] is False and s.list() == []
 
 
 # --- la web pública ---------------------------------------------------------------------------------------------
@@ -124,6 +132,8 @@ def test_folder_link_stays_inside(tree):
               "no-existe", "a.jpg\0"):
         assert c.get(f"/s/{tok}/dl", params={"p": p}).status_code == 404, p
     assert c.get(f"/s/{tok}", params={"p": "al-lado"}).status_code == 404
+    os.symlink(tree / "home" / "fotos" / ".oculto", tree / "home" / "fotos" / "visible")  # lleva a algo oculto
+    assert c.get(f"/s/{tok}/dl", params={"p": "visible"}).status_code == 404
     # la carpeta entera (o una de dentro) en .zip, sin ocultos ni enlaces
     z = c.get(f"/s/{tok}/zip")
     assert z.headers["content-type"] == "application/zip" and "fotos.zip" in z.headers["content-disposition"]
@@ -182,6 +192,12 @@ def test_password(tree):
     codes = [c2.post(f"/s/{other}", data={"password": "no"}).status_code for _ in range(6)]
     assert codes[:5] == [401] * 5 and codes[5] == 429
     assert c2.post(f"/s/{other}", data={"password": "ábrete"}).status_code == 429
+    assert c2.post(f"/s/{tok}", data={"password": "ábrete"}, follow_redirects=False).status_code == 303  # otro enlace
+    assert c2.post(f"/s/{tok}", content=b"password=" + b"x" * 5000,
+                   headers={"content-type": "application/x-www-form-urlencoded"}).status_code == 413
+    # una cookie rara no tira nada
+    c3 = TestClient(c.app)
+    assert 'type="password"' in c3.get(f"/s/{tok}", headers={b"cookie": "pp_share=ñé".encode("latin-1")}).text
 
 
 def test_names_are_escaped(tree):
@@ -190,6 +206,22 @@ def test_names_are_escaped(tree):
     tok = shares.create(str(tree / "home" / "fotos"), True)["token"]
     r = c.get(f"/s/{tok}")
     assert "<img src=x" not in r.text and "&lt;img src=x onerror=alert(1)&gt;.txt" in r.text
+
+
+def test_names_in_headers_have_no_line_breaks():
+    from app.modules.files.respond import disposition
+    d = disposition("attachment", "a\r\nSet-Cookie: x=1.txt")
+    assert "\r" not in d and "\n" not in d and "Set-Cookie" in d  # el nombre sigue, sin saltos de línea
+
+
+def test_busy_zips(tree, monkeypatch):
+    from app.modules.files import share
+    monkeypatch.setattr(share, "MAX_ZIPS", 0)
+    files, shares, c = make(tree)
+    tok = shares.create(str(tree / "home" / "fotos"), True)["token"]
+    assert c.get(f"/s/{tok}/zip").status_code == 503
+    whole = c.get(f"/s/{tok}/dl", params={"p": "a.jpg"}, headers={"Range": "bytes=-"})
+    assert whole.status_code == 200 and whole.content == b"\xff\xd8JPEGDATA"
 
 
 def test_access_log_hides_tokens():
@@ -206,6 +238,29 @@ def free_port():
         return s.getsockname()[1]
 
 
+async def get_soon(h, url):
+    for _ in range(100):
+        try:
+            return await h.get(url)
+        except httpx.ConnectError:
+            await asyncio.sleep(0.05)
+    raise AssertionError(f"no contesta: {url}")
+
+
+async def test_bad_listen_does_not_raise(tree, monkeypatch):
+    from app.modules.files import share
+    files, shares, c = make(tree)
+    shares.settings.update(enabled=True, listen="[::1]:9301", url="https://x.example")
+
+    def no_ipv6(*a, **kw):
+        raise OSError(97, "Address family not supported by protocol")
+    monkeypatch.setattr(share.socket, "socket", no_ipv6)  # un equipo sin IPv6: no tira el panel
+    server = ShareServer(c.app, shares)
+    await server.start()
+    assert not server.status()["running"] and server.status()["error"]
+    await server.stop()
+
+
 async def test_server_serves_only_links_and_stops(tree):
     files, shares, c = make(tree)
     tok = shares.create(str(tree / "home" / "peli.mp4"), False)["token"]
@@ -214,16 +269,11 @@ async def test_server_serves_only_links_and_stops(tree):
     await server.start()  # apagado: no hace nada
     assert server.status() == {"running": False, "listen": "", "error": None}
     handler = signal.getsignal(signal.SIGTERM)
-    shares.set_settings({"enabled": True, "listen": f"127.0.0.1:{port}"})
+    shares.set_settings({"enabled": True, "listen": f"127.0.0.1:{port}", "url": "https://x.example"})
     await server.start()
     try:
         async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as h:
-            for _ in range(50):
-                try:
-                    r = await h.get(f"/s/{tok}/dl")
-                    break
-                except httpx.ConnectError:
-                    await asyncio.sleep(0.05)
+            r = await get_soon(h, f"/s/{tok}/dl")
             assert r.content == b"0123456789" and "server" not in r.headers
             assert (await h.get("/api/me")).status_code == 404
         assert server.status()["running"] and signal.getsignal(signal.SIGTERM) == handler  # no toca las señales
@@ -266,7 +316,14 @@ def test_panel_api(api, tree):
     assert api.post("/api/files/shares", json={"path": str(home / "peli.mp4"), "expires": 5}).status_code == 400
     link = api.post("/api/files/shares", json={"path": str(home / "fotos"), "expires": 3600, "password": "x"}).json()
     assert link["dir"] and link["password"] and link["url"].startswith("https://x.example/s/")
-    assert httpx.get(f"http://127.0.0.1:{port}/s/{link['token']}").status_code == 200  # de verdad, en su puerto
+    for _ in range(100):  # de verdad, en su puerto
+        try:
+            assert httpx.get(f"http://127.0.0.1:{port}/s/{link['token']}").status_code == 200
+            break
+        except httpx.ConnectError:
+            time.sleep(0.05)
+    else:
+        raise AssertionError("el servidor de enlaces no contesta")
     assert [x["token"] for x in api.get("/api/files/shares").json()["links"]] == [link["token"]]
     assert api.delete(f"/api/files/shares/{link['token']}").status_code == 200
     assert api.delete(f"/api/files/shares/{link['token']}").status_code == 404
@@ -276,3 +333,27 @@ def test_panel_api(api, tree):
     api.cookies.clear()
     assert api.get("/api/files/shares").status_code == 401
     assert api.put("/api/files/shares/settings", json={"enabled": True}).status_code == 401
+
+
+def test_starts_with_the_panel_when_on(tree, monkeypatch):
+    """Encendido en data/shares.json: arranca con el panel (lifespan) y se para con él."""
+    from app.modules.files import api as files_api
+    monkeypatch.setattr(files_api, "SftpFS", lambda ssh: LocalFS(tree / "home"))
+    from tests.test_modules import client
+    (tree / "app").mkdir()
+    port = free_port()
+    s = Shares(str(tree / "app" / "data"))
+    s.set_settings({"enabled": True, "listen": f"127.0.0.1:{port}", "url": "https://x.example"})
+    tok = s.create(str(tree / "home" / "peli.mp4"), False)["token"]
+    with client(tree / "app", "modules:\n  files:\n    enabled: true\n") as c:
+        assert c.get("/api/files/shares").json()["status"]["running"]
+        for _ in range(100):
+            try:
+                assert httpx.get(f"http://127.0.0.1:{port}/s/{tok}/dl").content == b"0123456789"
+                break
+            except httpx.ConnectError:
+                time.sleep(0.05)
+        else:
+            raise AssertionError("no contesta")
+    with pytest.raises(httpx.ConnectError):
+        httpx.get(f"http://127.0.0.1:{port}/s/{tok}")

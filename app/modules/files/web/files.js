@@ -451,7 +451,7 @@ function shareDialog(p, e) {
     el("label", {}, "Caduca", exp),
     el("label", {}, "Contraseña (opcional)", pw),
     el("p", { class: "muted small" }, e.dir
-      ? "Quien tenga el enlace verá lo que hay dentro de la carpeta (sin los archivos ocultos) y podrá bajarla en .zip."
+      ? "Quien tenga el enlace verá lo que hay dentro de la carpeta (sin archivos ocultos ni enlaces simbólicos) y podrá bajarla en .zip."
       : "Quien tenga el enlace podrá ver y descargar este archivo."),
     err, btn);
   form.onsubmit = async (ev) => {
@@ -472,12 +472,9 @@ function shareDialog(p, e) {
 }
 
 function shareCreated(l) {
-  const local = !/^https?:/.test(l.url);
-  sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`,
-    linkBox(local ? location.origin + l.url : l.url),
-    local ? el("p", { class: "form-error" }, "Falta la URL pública en 🔗: este enlace solo sirve dentro de casa.") : null,
+  sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`, linkBox(l.url),
     el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: sharesSheet }, "Ver todos los enlaces")));
-  copyText(local ? location.origin + l.url : l.url).then((ok) => ok && toast("Enlace copiado"));
+  copyText(l.url).then((ok) => ok && toast("Enlace copiado"));
 }
 
 function sharesSheet() {
@@ -494,7 +491,7 @@ function sharesSheet() {
   const form = el("form", { class: "form" },
     el("div", { class: "switch-row" }, el("b", {}, "Enlaces públicos"), el("span", { class: "switch" }, on, el("span", {}))),
     state,
-    el("label", {}, "URL pública", url, el("span", { class: "help" }, "La dirección con HTTPS de tu proxy (Nginx Proxy Manager, Caddy…) que lleva a «Escuchar en». Los enlaces serán <URL>/s/…")),
+    el("label", {}, "URL pública", url, el("span", { class: "help" }, "La dirección con HTTPS (sin ruta) de tu proxy (Nginx Proxy Manager, Caddy…) que lleva a «Escuchar en». Los enlaces serán <URL>/s/…")),
     el("label", {}, "Escuchar en", listen, el("span", { class: "help" }, "IP:puerto donde el panel sirve SOLO los enlaces (nada más del panel). Apunta ahí tu proxy; no hace falta abrirlo en el router si el proxy está en esta máquina.")),
     err, save);
   form.onsubmit = async (ev) => {
@@ -519,8 +516,7 @@ function sharesSheet() {
       el("span", { class: "muted small" }, [until(l), l.password ? "🔒 contraseña" : "", `${l.hits} ${l.hits === 1 ? "descarga" : "descargas"}`].filter(Boolean).join(" · "))),
     el("div", { class: "fm-share-btns" },
       l.expired ? null : el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-        const u = /^https?:/.test(l.url) ? l.url : location.origin + l.url;
-        if (await copyText(u)) toast("Enlace copiado"); else shareCreated(l);
+        if (await copyText(l.url)) toast("Enlace copiado"); else shareCreated(l);
       } }, "Copiar"),
       el("button", { class: "btn btn-sm fm-danger", type: "button", onclick: async () => {
         if (!confirm(`¿Quitar el enlace de «${l.name}»? Dejará de funcionar para quien lo tenga.`)) return;
