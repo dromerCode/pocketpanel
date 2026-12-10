@@ -90,3 +90,16 @@ def test_write_follows_a_symlink(tmp_path):
 def test_tags_script_reports_when_nothing_answers():
     out = sh(ollama.tags_script("http://127.0.0.1:9")).stdout  # puerto 9: nadie
     assert ollama.parse_tags(out) is None
+
+
+def test_tags_script_tries_wget_once_and_only_without_curl():
+    s = ollama.tags_script("http://10.255.255.1:11434")
+    assert "command -v curl" in s and "-t 1" in s
+
+
+def test_write_keeps_the_file_mode(tmp_path):
+    f = tmp_path / "opencode.json"
+    f.write_text("{}\n")
+    f.chmod(0o600)
+    assert sh(ollama.write_script(str(f)), input='{"a": 1}\n').returncode == 0
+    assert (f.stat().st_mode & 0o777) == 0o600 and json.loads(f.read_text()) == {"a": 1}

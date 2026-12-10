@@ -21,7 +21,9 @@ def clean_url(url: str) -> str:
 
 def tags_script(url: str) -> str:
     t = shlex.quote(f"{clean_url(url)}/api/tags")
-    return (f"curl -fsS -m 5 {t} 2>/dev/null || wget -qO- -T 5 {t} 2>/dev/null || echo {NO}")
+    # wget reintenta 20 veces por defecto: con una IP apagada pasaría del tiempo del SSH en vez de decir «no está»
+    return (f"{{ if command -v curl >/dev/null; then curl -fsS -m 5 {t}; else wget -qO- -t 1 -T 5 {t}; fi; }} "
+            f"2>/dev/null || echo {NO}")
 
 
 def parse_tags(out: str) -> list | None:
@@ -105,4 +107,5 @@ def snippet(url: str, names) -> str:
 def write_script(path: str) -> str:
     f = shlex.quote(path)
     return (f'F={f}; mkdir -p "$(dirname "$F")" && {{ [ ! -e "$F" ] || cp -pL "$F" "$F.bak-pocketpanel"; }} && '
-            f'T=$(readlink -f "$F" 2>/dev/null || echo "$F") && cat > "$T.pp-tmp" && mv "$T.pp-tmp" "$T"')
+            f'T=$(readlink -f "$F" 2>/dev/null || echo "$F") && {{ [ ! -e "$T" ] || cp -p "$T" "$T.pp-tmp"; }} && '
+            f'cat > "$T.pp-tmp" && mv "$T.pp-tmp" "$T"')  # cp -p antes: el fichero nuevo guarda los permisos (claves)

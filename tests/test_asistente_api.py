@@ -341,10 +341,10 @@ def test_ollama_detect_and_add(app_, monkeypatch):
     files, writes = {}, []
 
     async def run(self, cmd, timeout=15, input=None):
+        if "/api/tags" in cmd:  # antes que «command -v»: la orden también lo lleva (curl o wget)
+            return '{"models": [{"name": "qwen3:8b"}]}' if "11434" in cmd else "__NO_OLLAMA__"
         if "command -v" in cmd:
             return "/home/u\n/home/u/.opencode/bin/opencode\n"
-        if "/api/tags" in cmd:
-            return '{"models": [{"name": "qwen3:8b"}]}' if "11434" in cmd else "__NO_OLLAMA__"
         if "PATH:" in cmd:  # read_script
             return "PATH:/home/u/.config/opencode/opencode.json\n" + files.get("cfg", "")
         if "bak-pocketpanel" in cmd:  # write_script
