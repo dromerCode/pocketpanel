@@ -28,12 +28,21 @@ def for_record(paths: Paths, rec: dict | None) -> Paths:
     return replace(paths, home=rec.get("home") or paths.home, cwd=rec.get("cwd") or paths.cwd)
 
 
-def wrap(paths: Paths, args: list, secret_names=()) -> str:
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def wrap(paths: Paths, args: list, secret_names=(), env: dict | None = None) -> str:
     """La orden completa para el host. Los secretos llegan por stdin, una línea cada uno y en orden: así no salen en
-    `ps`. `$$` es el PID del shell y `exec` hace que el CLI lo herede: con él se para luego."""
+    `ps`. `env` son variables que no son secretas (p. ej. la config de permisos de OpenCode). `$$` es el PID del
+    shell y `exec` hace que el CLI lo herede: con él se para luego."""
     reads = "".join(f"IFS= read -r {n}; export {n}; " for n in secret_names)
+    extra = ""
+    for k, v in (env or {}).items():
+        if not ENV_NAME.match(k):
+            raise ValueError(f"variable de entorno no válida: {k}")
+        extra += f"{k}={shlex.quote(v)} "
     return (f"{reads}cd {shlex.quote(paths.cwd)} && echo PID:$$ && "
-            f"exec env HOME={shlex.quote(paths.home)} {shlex.join(args)} </dev/null")
+            f"exec env HOME={shlex.quote(paths.home)} {extra}{shlex.join(args)} </dev/null")
 
 
 def find_script(home: str, names, dirs) -> str:
@@ -78,6 +87,7 @@ class Engine:
     login_keys: tuple = ()    # (texto, teclas): menús que salen antes del enlace y cómo contestarlos
     install_hint = ""         # cómo se instala en el servidor
     read_tools = True         # en «Solo mirar» puede ejecutar comandos que no cambian nada
+    login_optional = False    # funciona sin cuenta: la ficha no pide iniciar sesión, solo ofrece conectar una
     level_help = {"read": "Solo mirar", "edit": "Editar archivos", "all": "Todo"}
 
     def __init__(self):
@@ -94,7 +104,12 @@ class Engine:
             raise ValueError("nivel de permisos no válido")
         if session is not None and not self.valid_session(session):
             raise ValueError("id de sesión no válido")
-        return wrap(paths, [paths.bin, *self.args(text, session, model, effort, level)], list(secrets or {}))
+        return wrap(paths, [paths.bin, *self.args(text, session, model, effort, level)], list(secrets or {}),
+                    env=self.env(level))
+
+    def env(self, level: str) -> dict:
+        """Variables (no secretas) para lanzar un turno con este nivel."""
+        return {}
 
     def parse(self, obj: dict) -> list:
         """Una línea JSON del CLI → eventos normalizados (lo que no entiende, lista vacía)."""
@@ -133,7 +148,8 @@ class Engine:
         return {"id": self.id, "label": self.label, "icon": self.icon, "color": self.color,
                 "efforts": list(self.efforts), "key": bool(self.key_env), "key_help": self.key_help,
                 "login_steps": list(self.login_steps), "level_help": self.level_help,
-                "login_site": self.login_site, "install_hint": self.install_hint}
+                "login_site": self.login_site, "install_hint": self.install_hint,
+                "login_optional": self.login_optional}
 
 
 class Resolver:

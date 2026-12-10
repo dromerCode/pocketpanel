@@ -191,3 +191,25 @@ async def test_remote_proc_stop_before_pid_waits_for_it_and_kills():
     reader2.PID_WAIT = 0.05
     await reader2.stop()
     assert reader2.proc.closed
+
+
+def test_wrap_puts_plain_env_after_home_and_quotes_it():
+    cmd = wrap(P, [P.bin, "run"], env={"OPENCODE_CONFIG_CONTENT": '{"a": "b c"}'})
+    rest = cmd.split("exec env HOME=/home/u ", 1)[1].removesuffix(" </dev/null")
+    assert shlex.split(rest) == ['OPENCODE_CONFIG_CONTENT={"a": "b c"}', P.bin, "run"]
+    with pytest.raises(ValueError):
+        wrap(P, [P.bin], env={"MAL NOMBRE": "x"})
+
+
+class FakeEnv(Fake):
+    login_optional = True
+
+    def env(self, level):
+        return {"FAKE_LEVEL": level}
+
+
+def test_build_cmd_passes_engine_env_and_info_says_login_optional():
+    cmd = FakeEnv().build_cmd("hola", None, "", "", "edit", P)
+    assert "exec env HOME=/home/u FAKE_LEVEL=edit /home/u/.local/bin/x " in cmd
+    assert "FAKE_LEVEL" not in Fake().build_cmd("hola", None, "", "", "edit", P)
+    assert FakeEnv().info()["login_optional"] is True and Fake().info()["login_optional"] is False
