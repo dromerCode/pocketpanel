@@ -16,7 +16,7 @@ function tutorial(r) {
     el("p", { class: "as-status warn" }, `Ollama no contesta en ${r.url}`),
     el("ol", { class: "as-steps" },
       el("li", { class: "as-step" }, "En la Terminal del servidor, instálalo:", pre("curl -fsSL https://ollama.com/install.sh | sh")),
-      el("li", { class: "as-step" }, "Baja un modelo (los pequeños van bien sin tarjeta gráfica):", pre("ollama pull qwen3:4b-instruct")),
+      el("li", { class: "as-step" }, "Baja un modelo pequeño (que quepa en la memoria de tu tarjeta gráfica):", pre("ollama pull qwen3:4b-instruct")),
       el("li", { class: "as-step" }, "Vuelve aquí y pulsa «Buscar otra vez».")),
     el("p", { class: "help" }, "Si Ollama va en Docker o en otra máquina, cambia la dirección de arriba (y que se vea desde el servidor)."));
 }
