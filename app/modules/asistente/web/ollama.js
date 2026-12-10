@@ -70,7 +70,7 @@ export function ollamaBlock(e, onadded = () => loadModels(e.id, true)) {
       add.disabled = false;
     };
     box.replaceChildren(el("p", { class: "as-status ok" }, `Ollama contesta en ${r.url}`), ...checks, add, err,
-      el("p", { class: "help" }, `Se guarda en ${r.config} (con copia .bak-pocketpanel). Luego elige el modelo «ollama/…» aquí arriba o al empezar una conversación.`),
+      el("p", { class: "help" }, `Se guarda en ${r.config} (la primera vez deja una copia del original en .bak-pocketpanel). Luego elige el modelo «ollama/…» aquí arriba o al empezar una conversación.`),
       el("p", { class: "help" }, "Ojo: OpenCode manda unos 10.000 tokens de instrucciones en cada mensaje. Arranca Ollama con "
         + "OLLAMA_CONTEXT_LENGTH=16384 (con el valor por defecto los recorta y tarda minutos) y usa un modelo sin "
         + "razonamiento («instruct») que quepa entero en la GPU: si una parte va a la CPU, cada respuesta tarda minutos."),

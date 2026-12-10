@@ -103,3 +103,19 @@ def test_write_keeps_the_file_mode(tmp_path):
     f.chmod(0o600)
     assert sh(ollama.write_script(str(f)), input='{"a": 1}\n').returncode == 0
     assert (f.stat().st_mode & 0o777) == 0o600 and json.loads(f.read_text()) == {"a": 1}
+
+
+def test_merge_odd_shapes_ask_to_do_it_by_hand():
+    for odd in ({"provider": {"ollama": {"options": "x"}}}, {"provider": {"ollama": {"models": []}}},
+                {"provider": {"ollama": {"models": {"a": 1}, "options": []}}}):
+        with pytest.raises(ValueError, match="a mano"):
+            ollama.merge(json.dumps(odd), "http://127.0.0.1:11434", ["qwen3:8b"])
+
+
+def test_backup_keeps_the_first_original(tmp_path):
+    f = tmp_path / "opencode.json"
+    f.write_text('{"original": 1}\n')
+    sh(ollama.write_script(str(f)), input='{"v": 2}\n')
+    sh(ollama.write_script(str(f)), input='{"v": 3}\n')
+    assert json.loads((tmp_path / "opencode.json.bak-pocketpanel").read_text()) == {"original": 1}
+    assert json.loads(f.read_text()) == {"v": 3}

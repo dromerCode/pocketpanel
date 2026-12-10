@@ -8,7 +8,7 @@ from .base import Engine, Paths, clip
 
 _READ = {"*": "deny",  # lo primero: las reglas de detrás ganan
          "read": {"*": "allow", "*.env": "deny", "*.env.*": "deny", "*.env.example": "allow"},
-         "glob": "allow", "grep": "allow", "list": "allow", "todowrite": "allow", "webfetch": "allow",
+         "glob": "allow", "grep": "allow", "list": "allow", "todowrite": "allow",  # sin webfetch: podría sacar datos
          "external_directory": "allow"}  # sin esto no lee fuera de su carpeta
 
 

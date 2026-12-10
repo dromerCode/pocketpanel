@@ -139,3 +139,8 @@ def test_edit_level_only_writes_inside_the_working_folder():
     edit = json.loads(env["OPENCODE_CONFIG_CONTENT"])["permission"]["edit"]
     assert edit == {"*": "allow", "../*": "deny", "/*": "deny", ".*": "deny", "*/.*": "deny"}
     assert list(edit)[0] == "*"  # lo de detrás gana: fuera de la carpeta, denegado
+
+
+def test_no_web_requests_below_all_level():
+    """Con lo que puede leer, una petición web podría sacar datos (inyección de prompt en un fichero)."""
+    assert "webfetch" not in OpenCode.READ and "webfetch" not in OpenCode.EDIT

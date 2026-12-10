@@ -83,8 +83,10 @@ def merge(text: str, url: str, names) -> tuple:
         raise ValueError(MANUAL)
     o.setdefault("npm", "@ai-sdk/openai-compatible")
     o.setdefault("name", "Ollama (local)")
-    o.setdefault("options", {})["baseURL"] = f"{url}/v1"
-    models = o.setdefault("models", {})
+    if not isinstance(o.setdefault("options", {}), dict) or not isinstance(o.setdefault("models", {}), dict):
+        raise ValueError(MANUAL)
+    o["options"]["baseURL"] = f"{url}/v1"
+    models = o["models"]
     added = [n for n in names if n not in models]
     for n in added:
         models[n] = {"name": n}
@@ -106,6 +108,6 @@ def snippet(url: str, names) -> str:
 
 def write_script(path: str) -> str:
     f = shlex.quote(path)
-    return (f'F={f}; mkdir -p "$(dirname "$F")" && {{ [ ! -e "$F" ] || cp -pL "$F" "$F.bak-pocketpanel"; }} && '
+    return (f'F={f}; mkdir -p "$(dirname "$F")" && {{ [ ! -e "$F" ] || [ -e "$F.bak-pocketpanel" ] || cp -pL "$F" "$F.bak-pocketpanel"; }} && '
             f'T=$(readlink -f "$F" 2>/dev/null || echo "$F") && {{ [ ! -e "$T" ] || cp -p "$T" "$T.pp-tmp"; }} && '
             f'cat > "$T.pp-tmp" && mv "$T.pp-tmp" "$T"')  # cp -p antes: el fichero nuevo guarda los permisos (claves)
