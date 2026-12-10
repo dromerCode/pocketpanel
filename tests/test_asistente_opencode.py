@@ -125,3 +125,10 @@ async def test_models_status_login_delete_resume():
     assert o.resume_cmd(P, SID) == f"HOME=/home/u /home/u/.opencode/bin/opencode --session {SID}"
     with pytest.raises(ValueError):
         o.delete_script(P, "ses_x; rm -rf ~")
+
+
+def test_agent_level_permissions_cannot_undo_the_level():
+    """OpenCode pone los permisos del agente detrás de los globales: se inyectan también en el agente build."""
+    for level in ("read", "edit"):
+        cfg = json.loads(OpenCode().env(level)["OPENCODE_CONFIG_CONTENT"])
+        assert cfg["agent"]["build"]["permission"] == cfg["permission"]

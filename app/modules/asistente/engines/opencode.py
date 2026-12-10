@@ -42,7 +42,10 @@ class OpenCode(Engine):
 
     def env(self, level: str) -> dict:
         perm = {"read": self.READ, "edit": self.EDIT}.get(level)
-        return {"OPENCODE_CONFIG_CONTENT": json.dumps({"permission": perm})} if perm else {}
+        if not perm:
+            return {}
+        # También en el agente: sus permisos van detrás de los globales y, si no, una config del usuario los ganaría
+        return {"OPENCODE_CONFIG_CONTENT": json.dumps({"permission": perm, "agent": {"build": {"permission": perm}}})}
 
     def args(self, text, session, model, effort, level):
         a = ["run", "--standalone", "--format", "json", "--agent", "build"]
