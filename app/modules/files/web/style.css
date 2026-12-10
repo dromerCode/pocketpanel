@@ -100,3 +100,16 @@
   #fm-sheet { align-items: center; justify-content: center; }
   #fm-sheet .sheet-panel { width: min(980px, 92vw); height: 86vh; border: 1px solid var(--line); border-radius: 16px; padding: 8px 20px 16px; }
 }
+
+/* Compartir */
+.fm-sub { margin: 18px 0 6px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.fm-linkrow { display: flex; gap: 8px; align-items: center; }
+.fm-link { flex: 1; min-width: 0; height: 36px; padding: 0 10px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 13px; }
+.fm-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); vertical-align: middle; }
+.fm-dot.on { background: var(--accent); }
+.fm-shares { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fm-shares li { display: flex; gap: 10px; align-items: center; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.fm-shares li.off { opacity: .55; }
+.fm-share-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.fm-share-main b { font-size: 14px; font-weight: 600; }
+.fm-share-btns { flex: none; display: flex; gap: 6px; }

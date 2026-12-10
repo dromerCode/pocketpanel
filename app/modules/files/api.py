@@ -1,7 +1,3 @@
-import mimetypes
-import re
-from urllib.parse import quote
-
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
@@ -9,16 +5,8 @@ from ... import auth
 from ...core import json_body
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
-
-# Lo que se puede ver en el navegador sin descargar. Nada que ejecute código (html, svg…): se serviría desde el
-# mismo origen que el panel.
-INLINE = re.compile(r"^(image/(png|jpeg|gif|webp|avif|bmp)|video/.*|audio/.*|application/pdf|text/plain)$")
-RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
-
-
-def _disposition(kind: str, name: str) -> str:
-    ascii_name = name.encode("ascii", "replace").decode().replace('"', "_").replace("?", "_")
-    return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+from .respond import SAFE, disposition, send_file
+from .share import ShareError, Shares, ShareServer, public_app
 
 
 def setup(ctx) -> APIRouter:
@@ -85,28 +73,51 @@ def setup(ctx) -> APIRouter:
     @r.get("/download")
     async def download(path: str, request: Request, inline: bool = False):
         p, st = await run(files.file(path))
-        headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Cache-Control": "no-store"}
         if st["dir"]:
             name, chunks = await run(files.tar(p))
             return StreamingResponse(chunks, media_type="application/x-tar",
-                                     headers={**headers, "Content-Disposition": _disposition("attachment", name)})
-        name = p.rsplit("/", 1)[-1]
-        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        show = inline and INLINE.match(mime)
-        size, start, end, status = st["size"], 0, st["size"], 200
-        if m := RANGE_RE.match(request.headers.get("range", "")):
-            a, b = m.groups()
-            if a:
-                start, end = int(a), min(size, int(b) + 1) if b else size
-            elif b:
-                start = max(0, size - int(b))
-            if start >= size or start >= end:
-                raise HTTPException(416, "rango fuera del archivo", headers={"Content-Range": f"bytes */{size}"})
-            status = 206
-            headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
-        headers.update({"Accept-Ranges": "bytes", "Content-Length": str(end - start),
-                        "Content-Disposition": _disposition("inline" if show else "attachment", name)})
-        return StreamingResponse(files.fs.read(p, start, end), status_code=status,
-                                 media_type=mime if show else "application/octet-stream", headers=headers)
+                                     headers={**SAFE, "Content-Disposition": disposition("attachment", name)})
+        return send_file(files.fs, p, st, request.headers.get("range", ""), inline)
+
+    # --- enlaces para compartir (se sirven en otro puerto: share.py) ------------------------------------------
+    shares = Shares(ctx.cfg.data_dir)
+    server = ShareServer(public_app(files, shares, ctx.cfg.secret, ctx.tz), shares)
+    ctx.lifecycle.append(server)
+
+    def share_state() -> dict:
+        return {"settings": shares.settings, "status": server.status(), "links": shares.list()}
+
+    @r.get("/shares")
+    async def list_shares():
+        return share_state()
+
+    @r.put("/shares/settings")
+    async def share_settings(request: Request):
+        try:
+            restart = shares.set_settings(await json_body(request))
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+        if restart:
+            await server.reload()
+        return share_state()
+
+    @r.post("/shares")
+    async def share(request: Request):
+        b = await json_body(request)
+        if not shares.settings["enabled"]:
+            raise HTTPException(400, "compartir está apagado: enciéndelo en 🔗 (arriba)")
+        p, st = await run(files.file(b.get("path")))
+        try:
+            return shares.create(p, st["dir"], b.get("expires"), b.get("password") or None)
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+
+    @r.delete("/shares/{token}")
+    async def unshare(token: str):
+        try:
+            shares.remove(token)
+        except KeyError:
+            raise HTTPException(404, "ese enlace ya no existe")
+        return {"ok": True}
 
     return r
