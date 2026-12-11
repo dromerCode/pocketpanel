@@ -115,23 +115,27 @@ proxy in Docker) so the panel sees the real client IP for the login limit.
 
 ## Share links (files module)
 
-Share a file or a folder with someone who isn't on your tailnet, without exposing the panel. In **❐ Archivos →
-🔗** turn on «Enlaces públicos» and set:
+Share a file or a folder with someone who isn't on your tailnet, without exposing the panel. **❐ Archivos → 🔗**
+walks you through it step by step, and shows ✓ or ✗ on each step:
 
-- **Escuchar en**: an `IP:port` where the panel serves *only* the links, on a separate listener (e.g.
-  `0.0.0.0:9301`). Nothing else of the panel answers there: no login, API, terminal or files outside the links.
-- **URL pública**: the HTTPS address (no path) of your reverse proxy (NPM, Caddy…) that forwards to that port,
-  e.g. `https://files.example.com`. The panel itself can stay on Tailscale only.
+1. **Turn it on and choose where it listens** (`IP:port`). The panel serves *only* the links there, on a separate
+   listener: no login, API, terminal or files outside the links. With your proxy in Docker it suggests the gateway
+   of the proxy's network (e.g. `172.17.0.1:9301`), so not even your LAN sees it.
+2. **Firewall**, only when needed. With ufw on and a proxy container running, it shows the exact rule that lets
+   only that container in, with «Copiar» and «Abrir en la Terminal». The terminal opens with the command typed
+   but not run: the panel never changes the firewall itself.
+3. **Your proxy with HTTPS** (NPM, Caddy…). It shows the exact address to forward to, plus the steps for NPM and
+   a Caddy snippet.
+4. **Public URL and check.** The panel opens your URL like anyone would, with a one-time code only it can answer.
+   It tells you whether it works or where it stops: DNS, certificate, proxy can't reach the port, access list, or
+   the domain points somewhere else.
+5. **Share.** Select one file or folder → **Compartir**: permanent or expiring (1 hour to 30 days), optionally
+   with a password.
 
-Then select one file or folder → **Compartir**: permanent or expiring (1 hour to 30 days), optionally with a
-password. Folders show their contents (no hidden files or symlinks; nothing outside the folder is ever served)
-and download as a `.zip`. 🔗 lists every link with its downloads and lets you remove it. Links and settings live in
+Folders show their contents (no hidden files or symlinks; nothing outside the folder is ever served) and download
+as a `.zip`. 🔗 also lists every link with its downloads and lets you remove it. Links and settings live in
 `data/shares.json`; expired links are cleaned up a week later. If the proxy isn't on `127.0.0.1` or in Docker
 (`172.16.0.0/12`), set `PANEL_SHARE_TRUSTED_PROXIES` in `.env` so the password retry limit sees real client IPs.
-If the proxy runs in Docker and the host has a firewall (ufw), it can't reach a host-network port until you
-allow it, only from the proxy: `sudo ufw allow in on docker0 from <proxy IP> to any port <port> proto tcp`.
-When ufw is on and a proxy container is running, 🔗 shows that exact rule with «Copiar» and «Abrir en la
-Terminal», which opens a shell with the command typed but not run: the panel never changes the firewall itself.
 
 ## Several servers in one panel
 
@@ -239,9 +243,9 @@ Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para 
   En los demás pon `PANEL_BIND` (su IP de la red local) y `PANEL_PORT` en el `.env`, y en su pestaña ⧉ → ⚙ crea
   una **clave de enlace** (*Solo ver* o *Ver y tocar*). En el principal, ⧉ → **Conectar un servidor** con
   `http://<ip>:<puerto>` y esa clave. La clave solo deja ver recursos y arrancar/parar/reiniciar contenedores.
-- Compartir archivos o carpetas con un enlace público: ❐ Archivos → 🔗, enciende «Enlaces públicos», pon dónde
-  escuchar (`IP:puerto`, solo sirve los enlaces) y la URL con HTTPS de tu proxy que lleva ahí. Luego selecciona
-  algo → **Compartir** (permanente o con caducidad, con contraseña si quieres). Detalles en *Share links*.
+- Compartir archivos o carpetas con un enlace público: ❐ Archivos → 🔗 te guía paso a paso (dónde escucha,
+  cortafuegos, tu proxy con HTTPS y una comprobación de que funciona). Luego selecciona algo → **Compartir**
+  (permanente o con caducidad, con contraseña si quieres). Detalles en *Share links*.
 - Ojo: con el PIN se puede usar la terminal y Docker de tu servidor. No lo compartas y no lo expongas a
   internet.
 
