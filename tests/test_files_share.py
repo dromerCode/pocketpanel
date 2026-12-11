@@ -708,3 +708,30 @@ def test_panel_api_npm_odd_answers(api, monkeypatch):
     body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com", "email": "yo@example.com", "password": "bien"}
     r = api.post("/api/files/shares/npm/connect", json=body)
     assert r.status_code == 400 and "inesperado" in r.json()["detail"]
+
+
+
+def test_panel_api_guide_finds_npm_by_its_image_id(api):
+    """Con la etiqueta movida, Docker da el ID de la imagen: el nombre se saca de la configuración del contenedor."""
+    ctx = api.app.state.ctx
+
+    async def containers():
+        return [{"Id": "abc", "Names": ["/nginxproxymanager"], "Image": "f44e23f5e4d7", "State": "running",
+                 "Ports": [{"PrivatePort": 81, "PublicPort": 81}, {"PrivatePort": 443, "PublicPort": 443}],
+                 "NetworkSettings": {"Networks": {"bridge": {"IPAddress": "172.17.0.3", "Gateway": "172.17.0.1"}}}}]
+
+    async def inspect(cid):
+        assert cid == "abc"
+        return {"Config": {"Image": "jc21/nginx-proxy-manager:2.15.1"}}
+
+    async def ufw(cmd, **kw):
+        return "on\n"
+    ctx.docker.containers, ctx.docker.inspect_container, ctx.ssh.run = containers, inspect, ufw
+    g = api.get("/api/files/shares", params={"guide": 1}).json()["guide"]
+    assert g["npm"] == {"name": "nginxproxymanager", "api": "http://127.0.0.1:81"}
+
+    async def broken(cid):
+        raise ConnectionError("x")
+    ctx.docker.inspect_container = broken  # sin poder mirarlo: sin NPM, pero la guía sale
+    g = api.get("/api/files/shares", params={"guide": 1}).json()["guide"]
+    assert g["npm"] is None and g["proxies"][0]["name"] == "nginxproxymanager"

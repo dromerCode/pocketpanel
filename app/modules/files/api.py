@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -90,9 +91,21 @@ def setup(ctx) -> APIRouter:
 
     async def containers() -> list:
         try:
-            return await asyncio.wait_for(ctx.docker.containers(), 4)
+            found = await asyncio.wait_for(ctx.docker.containers(), 4)
         except Exception:  # noqa: BLE001
             return []
+
+        async def named(c):
+            # Si la etiqueta de la imagen se movió (p. ej. se bajó una versión nueva), Docker da su ID y no su nombre:
+            # el nombre de verdad está en la configuración del contenedor
+            if c.get("State") == "running" and re.fullmatch(r"(sha256:)?[0-9a-f]{12,64}", c.get("Image") or ""):
+                try:
+                    info = await asyncio.wait_for(ctx.docker.inspect_container(c["Id"]), 3)
+                    return {**c, "Image": (info.get("Config") or {}).get("Image") or c["Image"]}
+                except Exception:  # noqa: BLE001
+                    pass
+            return c
+        return list(await asyncio.gather(*(named(c) for c in found)))
 
     async def forward() -> str:
         return forward_target(shares.settings["listen"], proxies_in_docker(await containers()))
