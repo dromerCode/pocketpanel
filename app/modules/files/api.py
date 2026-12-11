@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
@@ -85,26 +87,34 @@ def setup(ctx) -> APIRouter:
     server = ShareServer(public_app(files, shares, ctx.cfg.secret, ctx.tz), shares)
     ctx.lifecycle.append(server)
 
-    async def share_state() -> dict:
-        """Todo lo que enseña 🔗: ajustes, estado, la guía (proxy, cortafuegos, reenvío, comprobación) y los enlaces."""
+    async def guide() -> dict:
+        """Las pistas de la guía de 🔗: el proxy en Docker, si hay ufw, adónde reenviar y la regla del cortafuegos.
+        Nunca rompe nada: sin SSH o sin Docker, sin esas pistas."""
+        async def containers():
+            try:
+                return proxies_in_docker(await asyncio.wait_for(ctx.docker.containers(), 4))
+            except Exception:  # noqa: BLE001
+                return []
+
+        async def ufw_on():
+            try:
+                return (await ctx.ssh.run(UFW_ON, timeout=4)).strip() == "on"
+            except Exception:  # noqa: BLE001
+                return False
+        proxies, ufw = await asyncio.gather(containers(), ufw_on())
         listen = shares.settings["listen"]
-        try:  # lo de la guía nunca rompe la lista: sin SSH o sin Docker, sin esas pistas
-            proxies = proxies_in_docker(await ctx.docker.containers())
-        except Exception:  # noqa: BLE001
-            proxies = []
-        try:
-            ufw = (await ctx.ssh.run(UFW_ON, timeout=5)).strip() == "on"
-        except Exception:  # noqa: BLE001
-            ufw = False
         gw = next((p["gateway"] for p in proxies if p.get("gateway")), "")
-        return {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check,
-                "guide": {"ufw": ufw, "proxies": proxies, "suggest_listen": f"{gw or '0.0.0.0'}:9301",
-                          "forward": forward_target(listen, proxies) if listen else "",
-                          "firewall": firewall_hint(ufw, proxies, listen)}}
+        return {"ufw": ufw, "proxies": proxies, "suggest_listen": f"{gw or '0.0.0.0'}:9301",
+                "forward": forward_target(listen, proxies) if listen else "",
+                "firewall": firewall_hint(ufw, proxies, listen)}
+
+    async def share_state(with_guide: bool = True) -> dict:
+        out = {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check}
+        return {**out, "guide": await guide()} if with_guide else out
 
     @r.get("/shares")
-    async def list_shares():
-        return await share_state()
+    async def list_shares(guide: bool = False):
+        return await share_state(guide)  # la guía solo al abrir 🔗: Archivos no pregunta a Docker cada vez
 
     @r.post("/shares/check")
     async def share_check():

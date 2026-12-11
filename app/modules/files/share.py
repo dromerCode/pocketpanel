@@ -69,8 +69,12 @@ def proxies_in_docker(containers: list) -> list[dict]:
             continue
         nets = [n for n in ((c.get("NetworkSettings") or {}).get("Networks") or {}).values() if n.get("IPAddress")]
         if nets:
-            out.append({"name": name, "ip": nets[0]["IPAddress"], "gateway": nets[0].get("Gateway") or ""})
-    return out
+            web = any(p.get("PublicPort") in (80, 443) for p in c.get("Ports") or [])
+            out.append({"name": name, "ip": nets[0]["IPAddress"], "gateway": nets[0].get("Gateway") or "", "web": web})
+    # un proxy de verdad publica el 80 o el 443: si alguno lo hace, solo esos (un «npm» cualquiera no cuenta)
+    if any(p["web"] for p in out):
+        out = [p for p in out if p["web"]]
+    return [{k: v for k, v in p.items() if k != "web"} for p in out]
 
 
 def forward_target(listen: str, proxies: list[dict]) -> str:
@@ -120,7 +124,8 @@ def parse_listen(v: str) -> tuple[str, int]:
 
 def _url(v) -> str:
     v = str(v or "").strip().rstrip("/")
-    if v and not re.fullmatch(r"https?://[^\s/?#]+", v):
+    m = re.fullmatch(r"https?://([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::(\d{1,5}))?", v) if v else None
+    if v and (not m or (m.group(2) and not 1 <= int(m.group(2)) <= 65535)):
         raise ShareError("url: pon la dirección pública, sin ruta, p. ej. https://archivos.midominio.com")
     return v
 
@@ -143,7 +148,7 @@ class Shares:
         links = d.get("links") if isinstance(d.get("links"), dict) else {}
         self.settings = {**DEFAULTS, **{k: v for k, v in settings.items() if k in DEFAULTS}}
         self.check = d.get("check") if isinstance(d.get("check"), dict) else None  # la última comprobación (paso 4)
-        self.challenge = None  # el código de un solo uso de la comprobación en marcha
+        self.challenges: set[str] = set()  # los códigos de un solo uso de las comprobaciones en marcha
         self.links: dict[str, dict] = {k: v for k, v in links.items() if TOKEN_RE.match(k) and isinstance(v, dict)
                                        and isinstance(v.get("path"), str) and isinstance(v.get("created"), int)}
 
@@ -474,7 +479,7 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
     @app.get("/.well-known/pocketpanel-share/{code}")
     async def check_answer(code: str):
         # Solo contesta al código de la comprobación en marcha: a cualquier otro, lo mismo que un enlace que no existe
-        if not shares.challenge or not hmac.compare_digest(code.encode(), shares.challenge.encode()):
+        if not any(hmac.compare_digest(code.encode(), c.encode()) for c in list(shares.challenges)):
             raise HTTPException(404)
         return PlainTextResponse("ok", headers=HEADERS)
 
@@ -602,11 +607,12 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
 async def check_public(shares: Shares, client=None) -> dict:
     """Paso 4: pide a la URL pública una dirección que solo este panel sabe contestar ahora mismo. Si contesta, el
     DNS, el certificado, el proxy y el cortafuegos están bien; si no, dice en qué se ha quedado."""
-    s = shares.settings
+    s = dict(shares.settings)  # lo que se comprueba: si cambia mientras tanto, el resultado no vale
     if not s["enabled"] or not s["url"]:
-        raise ShareError("primero enciéndelo (paso 1) y pon la URL pública")
-    shares.challenge = secrets.token_urlsafe(24)
-    url = f"{s['url']}/.well-known/pocketpanel-share/{shares.challenge}"
+        raise ShareError("primero enciéndelo (paso 1) y pon la URL pública (paso 4)")
+    code = secrets.token_urlsafe(24)
+    shares.challenges.add(code)
+    url = f"{s['url']}/.well-known/pocketpanel-share/{code}"
     ok, detail = False, ""
     try:
         own = client is None
@@ -616,7 +622,7 @@ async def check_public(shares: Shares, client=None) -> dict:
         finally:
             if own:
                 await client.aclose()
-        if r.status_code == 200 and r.text.strip() == "ok":
+        if r.status_code == 200 and r.content[:16].strip() == b"ok":
             ok, detail = True, f"{s['url']} llega a los enlaces de este panel"
         elif r.status_code in (502, 503, 504):
             detail = (f"tu proxy contesta ({r.status_code}) pero no llega a «Escuchar en»: revisa el cortafuegos "
@@ -637,14 +643,16 @@ async def check_public(shares: Shares, client=None) -> dict:
         elif "CERTIFICATE" in msg.upper() or "SSL" in msg.upper():
             detail = "el certificado no vale para ese dominio: pide uno en tu proxy (Let's Encrypt) y fuerza HTTPS"
         else:
-            detail = f"no conecta con tu proxy ({msg[:120] or 'conexión rechazada'}): ¿llega el puerto 443?"
-    except httpx.HTTPError as e:
-        detail = f"no se ha podido comprobar: {str(e)[:150]}"
+            detail = "no conecta con tu proxy: ¿apunta el dominio a tu IP pública y llega el puerto 443 al proxy?"
+    except (httpx.HTTPError, httpx.InvalidURL):
+        detail = "no se ha podido comprobar esa URL: revisa que esté bien escrita"
     finally:
-        shares.challenge = None
-    shares.check = {"ok": ok, "at": int(shares.clock()), "detail": detail, "url": s["url"]}
-    shares.save()
-    return shares.check
+        shares.challenges.discard(code)
+    result = {"ok": ok, "at": int(shares.clock()), "detail": detail, "url": s["url"], "listen": s["listen"]}
+    if shares.settings == s:  # si se cambió algo mientras, este resultado ya no dice nada
+        shares.check = result
+        shares.save()
+    return result
 
 
 # --- el servidor en su puerto ----------------------------------------------------------------------------------
