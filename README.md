@@ -128,6 +128,9 @@ password. Folders show their contents (no hidden files or symlinks; nothing outs
 and download as a `.zip`. 🔗 lists every link with its downloads and lets you remove it. Links and settings live in
 `data/shares.json`; expired links are cleaned up a week later. If the proxy isn't on `127.0.0.1` or in Docker
 (`172.16.0.0/12`), set `PANEL_SHARE_TRUSTED_PROXIES` in `.env` so the password retry limit sees real client IPs.
+If the proxy runs in Docker and the host has a firewall (ufw), it can't reach a host-network port until you
+allow it, only from the proxy: `sudo ufw allow in on docker0 from <proxy IP> to any port <port> proto tcp`.
+The panel never changes the firewall itself.
 
 ## Several servers in one panel
 
