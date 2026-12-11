@@ -152,7 +152,14 @@ function connect(s) {
   ws.onmessage = (e) => {
     if (typeof e.data === "string") {
       try { s.term.write(`\r\n\x1b[31m${JSON.parse(e.data).error}\x1b[0m\r\n`); } catch { /* nada */ }
-    } else s.term.write(new Uint8Array(e.data));
+    } else {
+      s.term.write(new Uint8Array(e.data));
+      if (s.typeOnce) {  // un comando que otra pantalla deja escrito: cuando salga el prompt, sin Intro
+        const text = s.typeOnce;
+        s.typeOnce = null;
+        setTimeout(() => send(s, text), 400);
+      }
+    }
   };
   ws.onopen = () => { s.alive = true; renderTabs(); refit(s); if (s === active && !s.over) s.term.focus(); };
   ws.onclose = (e) => {
@@ -218,6 +225,7 @@ export function open(mode = "shell", sid = null, split = false) {
   if (split && panes.length) addPane(s);
   else select(s);
   connect(s);
+  return s;
 }
 
 function split() {
@@ -354,6 +362,18 @@ export function init() {
 }
 
 export function show(args = []) {
+  if (args[0] === "type") {
+    // Lo deja otra pantalla del panel (p. ej. la regla del cortafuegos de Archivos → 🔗) en sessionStorage, nunca la
+    // URL: un enlace de fuera no puede dejarte nada escrito. Sin saltos de línea ni controles: nunca se ejecuta solo.
+    history.replaceState(null, "", "#terminal");
+    const text = (sessionStorage.getItem("term-type") || "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+    sessionStorage.removeItem("term-type");
+    if (text) {
+      const s = open();
+      if (s) s.typeOnce = text;
+      return;
+    }
+  }
   if (args[0] === "resume" && args[1]) {
     history.replaceState(null, "", "#terminal");
     open("resume", args[1]);

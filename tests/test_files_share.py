@@ -357,3 +357,31 @@ def test_starts_with_the_panel_when_on(tree, monkeypatch):
             raise AssertionError("no contesta")
     with pytest.raises(httpx.ConnectError):
         httpx.get(f"http://127.0.0.1:{port}/s/{tok}")
+
+
+def test_firewall_hint_only_with_ufw_and_a_proxy_in_docker():
+    from app.modules.files.share import firewall_hint, proxies_in_docker
+    containers = [
+        {"Names": ["/nginxproxymanager"], "Image": "f44e23f5e4d7", "State": "running",
+         "NetworkSettings": {"Networks": {"bridge": {"IPAddress": "172.17.0.3"}}}},
+        {"Names": ["/caddy"], "Image": "caddy:2", "State": "exited",
+         "NetworkSettings": {"Networks": {"bridge": {"IPAddress": ""}}}},
+        {"Names": ["/jellyfin"], "Image": "linuxserver/jellyfin", "State": "running",
+         "NetworkSettings": {"Networks": {"bridge": {"IPAddress": "172.17.0.4"}}}},
+        {"Names": ["/web"], "Image": "jc21/nginx-proxy-manager:2", "State": "running",
+         "NetworkSettings": {"Networks": {"host": {"IPAddress": ""}}}},  # en la red del host: no le hace falta
+    ]
+    found = proxies_in_docker(containers)
+    assert found == [{"name": "nginxproxymanager", "ip": "172.17.0.3"}]
+    hint = firewall_hint(True, found, "172.17.0.1:9301")
+    assert hint["port"] == 9301 and hint["command"] == (
+        "sudo ufw allow from 172.17.0.3 to any port 9301 proto tcp comment 'PocketPanel: enlaces (nginxproxymanager)'")
+    assert firewall_hint(False, found, "172.17.0.1:9301") is None
+    assert firewall_hint(True, [], "172.17.0.1:9301") is None
+    assert firewall_hint(True, found, "") is None
+
+
+def test_panel_api_firewall_never_breaks_the_list(api):
+    # en los tests no hay SSH ni Docker: sin aviso, pero la lista sale
+    assert api.put("/api/files/shares/settings", json={"listen": "127.0.0.1:9301"}).json()["firewall"] is None
+    assert api.get("/api/files/shares").json()["firewall"] is None

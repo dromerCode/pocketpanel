@@ -55,6 +55,38 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 MONTHS = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
+PROXY_RE = re.compile(r"nginx-?proxy|proxy-?manager|\bnpm\b|caddy|traefik|swag|haproxy", re.I)
+UFW_ON = "grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf && command -v ufw >/dev/null && echo on; true"
+
+
+def proxies_in_docker(containers: list) -> list[dict]:
+    """Los contenedores en marcha que parecen un proxy inverso (NPM, Caddy, Traefik…), con su IP en Docker."""
+    out = []
+    for c in containers:
+        name = ((c.get("Names") or ["?"])[0]).lstrip("/")
+        if c.get("State") != "running" or not PROXY_RE.search(f"{name} {c.get('Image', '')}"):
+            continue
+        nets = ((c.get("NetworkSettings") or {}).get("Networks") or {}).values()
+        ips = [n.get("IPAddress") for n in nets if n.get("IPAddress")]
+        if ips:
+            out.append({"name": name, "ip": ips[0]})
+    return out
+
+
+def firewall_hint(ufw_on: bool, proxies: list[dict], listen: str) -> dict | None:
+    """Con ufw activo, un proxy en Docker no llega a un puerto del host que no publique Docker: la regla que lo deja
+    pasar, solo desde ese proxy. El panel no la ejecuta (no tiene root): la enseña para que la ejecutes tú."""
+    if not ufw_on or not proxies or not listen:
+        return None
+    try:
+        _, port = parse_listen(listen)
+    except ShareError:
+        return None
+    cmds = [f"sudo ufw allow from {p['ip']} to any port {port} proto tcp comment 'PocketPanel: enlaces ({p['name']})'"
+            for p in proxies]
+    return {"proxies": proxies, "port": port, "command": " && ".join(cmds)}
+
+
 class ShareError(ValueError):
     """Algo mal pedido (la API contesta 400 con el mensaje)."""
 

@@ -6,7 +6,7 @@ from ...core import json_body
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
 from .respond import SAFE, disposition, send_file
-from .share import ShareError, Shares, ShareServer, public_app
+from .share import UFW_ON, ShareError, Shares, ShareServer, firewall_hint, proxies_in_docker, public_app
 
 
 def setup(ctx) -> APIRouter:
@@ -87,9 +87,20 @@ def setup(ctx) -> APIRouter:
     def share_state() -> dict:
         return {"settings": shares.settings, "status": server.status(), "links": shares.list()}
 
+    async def firewall() -> dict | None:
+        """Lo que hace falta en el cortafuegos para que el proxy llegue a los enlaces (o None). Nunca rompe la lista."""
+        if not shares.settings["listen"]:
+            return None
+        try:
+            ufw = (await ctx.ssh.run(UFW_ON, timeout=5)).strip() == "on"
+            found = proxies_in_docker(await ctx.docker.containers()) if ufw else []
+        except Exception:  # noqa: BLE001  sin SSH o sin Docker: sin aviso
+            return None
+        return firewall_hint(ufw, found, shares.settings["listen"])
+
     @r.get("/shares")
     async def list_shares():
-        return share_state()
+        return {**share_state(), "firewall": await firewall()}
 
     @r.put("/shares/settings")
     async def share_settings(request: Request):
@@ -99,7 +110,7 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, str(e))
         if restart:
             await server.reload()
-        return share_state()
+        return {**share_state(), "firewall": await firewall()}
 
     @r.post("/shares")
     async def share(request: Request):

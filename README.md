@@ -130,7 +130,8 @@ and download as a `.zip`. 🔗 lists every link with its downloads and lets you 
 (`172.16.0.0/12`), set `PANEL_SHARE_TRUSTED_PROXIES` in `.env` so the password retry limit sees real client IPs.
 If the proxy runs in Docker and the host has a firewall (ufw), it can't reach a host-network port until you
 allow it, only from the proxy: `sudo ufw allow in on docker0 from <proxy IP> to any port <port> proto tcp`.
-The panel never changes the firewall itself.
+When ufw is on and a proxy container is running, 🔗 shows that exact rule with «Copiar» and «Abrir en la
+Terminal», which opens a shell with the command typed but not run: the panel never changes the firewall itself.
 
 ## Several servers in one panel
 
