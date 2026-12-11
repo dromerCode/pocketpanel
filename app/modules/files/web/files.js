@@ -409,6 +409,9 @@ const EXPIRES = [["3600", "1 hora"], ["86400", "1 día"], ["604800", "7 días"],
 const shareOn = () => !!(shares?.settings.enabled && shares.settings.url);
 
 let sharesError = "";
+const REOPEN_KEY = "fm-reopen-shares";
+let npmConn = null;  // la sesión con Nginx Proxy Manager (paso 3): solo en memoria, se pierde al recargar
+let npmDraft = {};  // lo escrito en el formulario de NPM (sin la contraseña), para no perderlo al volver a pintar
 const openShares = async () => { await loadShares(true); sharesSheet(); };
 async function loadShares(guide = false) {
   try {
@@ -498,6 +501,7 @@ function cmdBox(text, terminal = false) {
       } }, "Copiar"),
       terminal && has("terminal") ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
         sessionStorage.setItem("term-type", text);  // por aquí y no en la URL: un enlace de fuera no puede
+        sessionStorage.setItem(REOPEN_KEY, String(Date.now()));  // al volver a Archivos, 🔗 se abre solo y vuelve a comprobar
         closeSheet(true);
         location.hash = "#terminal/type";
       } }, "Abrir en la Terminal") : null));
@@ -515,6 +519,82 @@ async function saveShareSettings(body, step) {
     sharesSheet({ [step]: ex.message });
     return false;
   }
+}
+
+/** Paso 3 con Nginx Proxy Manager: conectar (correo y contraseña, que no se guardan), ver qué va a cambiar y hacerlo. */
+function npmBox(g, s, error) {
+  const err = el("p", { class: "form-error", role: "alert" }, error || "");
+  if (npmConn && npmConn.listen !== s.listen) npmConn = null;  // otro «Escuchar en»: otro reenvío, a conectar otra vez
+  if (!npmConn) {
+    const apiIn = el("input", { value: npmDraft.api || g.npm.api, autocomplete: "off", spellcheck: "false" });
+    const domain = el("input", { value: npmDraft.domain ?? s.url.replace(/^https:\/\//, ""), placeholder: "archivos.tudominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+    const email = el("input", { type: "email", autocomplete: "username", value: npmDraft.email || "" });
+    const pw = el("input", { type: "password", autocomplete: "current-password" });
+    const go = el("button", { class: "btn btn-primary btn-sm" }, "Conectar con NPM");
+    const form = el("form", { class: "fm-npm" },
+      note(`Tu proxy es Nginx Proxy Manager (${g.npm.name}): el panel puede crear o cambiar el host del dominio por ti. Primero conecta; antes de cambiar nada te dirá qué va a hacer.`),
+      el("label", { class: "fm-field" }, "Dominio para los enlaces", domain),
+      el("label", { class: "fm-field" }, "Correo de NPM", email),
+      el("label", { class: "fm-field" }, "Contraseña de NPM (no se guarda)", pw),
+      el("details", { class: "fm-howto" }, el("summary", {}, "Dirección de NPM"), el("label", { class: "fm-field" }, "API (el puerto de administración)", apiIn)),
+      err, el("div", { class: "btn-row" }, go));
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      go.disabled = true;
+      go.textContent = "Conectando…";
+      npmDraft = { api: apiIn.value.trim(), domain: domain.value.trim(), email: email.value };  // si falla, sigue escrito
+      try {
+        const plan = await api("/api/files/shares/npm/connect", { method: "POST",
+          body: { api: apiIn.value.trim(), domain: domain.value.trim(), email: email.value, password: pw.value } });
+        npmConn = { api: apiIn.value.trim(), listen: s.listen, ...plan };
+        sharesSheet();
+      } catch (ex) {
+        sharesSheet({ 3: ex.message });
+      }
+    };
+    return form;
+  }
+  const c = npmConn;
+  const h = c.host;
+  const same = h && h.forward === c.forward;
+  const cert = el("select", {},
+    ...c.certs.map((x) => el("option", { value: String(x.id) }, `${x.name}${x.expires ? ` · hasta ${x.expires}` : ""}${x.match ? " · vale para este dominio" : ""}`)),
+    el("option", { value: "new" }, "Pedir uno nuevo a Let's Encrypt"));
+  const pick = h && c.certs.some((x) => x.id === h.cert) ? h.cert : c.certs.find((x) => x.match)?.id;
+  cert.value = pick ? String(pick) : "new";
+  const what = [];
+  if (!h) what.push(`Crear el host ${c.domain} → ${c.forward}, con HTTPS forzado.`);
+  else if (same) what.push(`${c.domain} ya reenvía a ${c.forward}: solo se asegura el HTTPS.`);
+  else what.push(`${c.domain} ya existe y ahora va a ${h.forward}. Pasará a ${c.forward}: lo que sirve ahora dejará de verse en ese dominio.`);
+  if (h?.access_list) what.push("Se le quita la lista de acceso: el enlace lo tiene que poder abrir cualquiera.");
+  if (h?.advanced) what.push("Tiene configuración avanzada (Advanced): se deja como está.");
+  if (h && !h.enabled) what.push("Está desactivado: se activa.");
+  const blocked = h?.others?.length;
+  const doIt = el("button", { class: "btn btn-primary btn-sm", type: "button", disabled: !!blocked, onclick: async () => {
+    if (h && !same && !confirm(`${c.domain} dejará de ir a ${h.forward} y servirá tus enlaces. ¿Seguro?`)) return;
+    doIt.disabled = true;
+    doIt.textContent = cert.value === "new" ? "Pidiendo el certificado…" : "Aplicando…";
+    try {
+      shares = await api("/api/files/shares/npm/apply", { method: "POST",
+        body: { api: c.api, token: c.token, domain: c.domain, cert: cert.value === "new" ? "new" : Number(cert.value) } });
+      npmConn = null;
+      if (cur) bars();
+      toast(shares.check?.ok ? "Hecho: ya funciona" : "Hecho en NPM: mira el paso 4", !shares.check?.ok);
+      sharesSheet();
+    } catch (ex) {
+      if (/sesión de NPM|vuelve a conectar/.test(ex.message)) npmConn = null;
+      sharesSheet({ 3: ex.message });
+    }
+  } }, h ? "Cambiarlo en NPM" : "Crearlo en NPM");
+  return el("div", { class: "fm-npm" },
+    note("Conectado a Nginx Proxy Manager. Esto es lo que se va a hacer:"),
+    el("ul", { class: "small" }, ...what.map((t) => el("li", {}, t))),
+    blocked ? el("p", { class: "form-error" }, `Ese host también lleva ${h.others.join(", ")}: cambiarlo los rompería. Usa otro dominio o sepáralo a mano en NPM.`) : null,
+    el("label", { class: "fm-field" }, "Certificado", cert),
+    note("«Pedir uno nuevo» necesita que el dominio ya apunte a tu IP pública y que el puerto 80 llegue a NPM."),
+    err,
+    el("div", { class: "btn-row" }, doIt,
+      el("button", { class: "btn btn-sm", type: "button", onclick: () => { npmConn = null; sharesSheet(); } }, "Otro dominio")));
 }
 
 function sharesSheet(errors = {}) {
@@ -556,23 +636,41 @@ function sharesSheet(errors = {}) {
         : note(el("span", { class: "fm-dot" }), " Apagado"),
     err1, el("div", { class: "btn-row" }, save1));
 
-  // 2 · cortafuegos
+  // 2 · cortafuegos: el panel lo comprueba desde dentro del contenedor del proxy
+  const reach = g.reach;
+  const names = (g.proxies || []).map((p) => p.name).join(", ");
+  const recheck = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+    recheck.disabled = true;
+    recheck.textContent = "Comprobando…";
+    await loadShares(true);
+    sharesSheet();
+  } }, "Comprobar otra vez");
   let step2;
-  if (!s.listen) step2 = stepBox(2, "Cortafuegos", "todo", note("Primero el paso 1."));
-  else if (g.firewall) {
-    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", checked ? "ok" : "todo",
-      note(`Este servidor tiene ufw activo y tu proxy va en Docker (${g.firewall.proxies.map((p) => `${p.name}, ${p.ip}`).join("; ")}): hasta que lo dejes pasar no llegará al puerto ${g.firewall.port}. La regla solo abre ese puerto a ese contenedor.`),
-      cmdBox(g.firewall.command, true),
-      note("Ejecútala una vez (pide la contraseña de sudo). El panel no puede hacerlo por ti: no tiene root, y mejor así. Si ya la pusiste, sigue: el paso 4 dirá si llega. Si recreas el proxy y cambia de IP, habrá que ponerla otra vez."));
+  if (!s.listen || !st.running) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", "todo",
+      note("Primero el paso 1: con los enlaces apagados no hay nada que comprobar."));
+  } else if (reach?.ok) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", "ok",
+      note(`Comprobado: tu proxy (${names}) ya llega a ${reach.target}.`));
+  } else if (g.firewall || reach?.ok === false) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", reach?.ok === false ? "bad" : "todo",
+      reach?.ok === false
+        ? el("p", { class: "form-error" }, `✗ Tu proxy (${names}) aún no llega a ${reach.target}.`)
+        : note("No he podido comprobar si tu proxy llega (no tiene curl ni wget dentro): el paso 4 lo dirá."),
+      g.firewall ? note(`Este servidor tiene ufw activo y tu proxy va en Docker (${g.firewall.proxies.map((p) => `${p.name}, ${p.ip}`).join("; ")}). Esta regla abre el puerto ${g.firewall.port} solo a ese contenedor:`)
+        : note("Algo corta el paso entre tu proxy y este puerto: revisa el cortafuegos del servidor."),
+      g.firewall ? cmdBox(g.firewall.command, true) : null,
+      g.firewall ? note("Pulsa «Abrir en la Terminal» y luego Intro (te pedirá la contraseña de sudo). El panel no puede hacerlo él: no tiene root, y mejor así. Al volver a Archivos esta ventana se abre sola y lo vuelve a comprobar.") : null,
+      el("div", { class: "btn-row" }, recheck));
   } else {
-    step2 = stepBox(2, "Cortafuegos", "skip",
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", "skip",
       note(g.ufw ? "ufw está activo pero no veo tu proxy en Docker: si va en otra máquina, deja pasar su IP a este puerto."
         : "No hace falta: este servidor no tiene ufw activo."));
   }
 
-  // 3 · el proxy
+  // 3 · el proxy: con Nginx Proxy Manager, desde aquí; con otro, a mano
   const fwd = g.forward || "http://<IP>:<puerto>";
-  const step3 = stepBox(3, "Crear el dominio en tu proxy con HTTPS", checked ? "ok" : "todo",
+  const manual = [
     note("En tu proxy inverso crea un sitio para el dominio que quieras (p. ej. archivos.tudominio.com) que reenvíe a:"),
     cmdBox(fwd),
     el("details", { class: "fm-howto" }, el("summary", {}, "Nginx Proxy Manager"),
@@ -583,7 +681,14 @@ function sharesSheet(errors = {}) {
         el("li", {}, "Sin Access List: el enlace lo tiene que poder abrir cualquiera."))),
     el("details", { class: "fm-howto" }, el("summary", {}, "Caddy"),
       cmdBox(`archivos.tudominio.com {\n  reverse_proxy ${fwd.replace(/^http:\/\//, "")}\n}`)),
-    note("El dominio tiene que apuntar (DNS) a tu IP pública y el router llevar el 443 a tu proxy, como cualquier web que ya publiques."));
+    note("El dominio tiene que apuntar (DNS) a tu IP pública y el router llevar el 443 a tu proxy, como cualquier web que ya publiques.")];
+  const how = g.npm && st.running
+    ? [npmBox(g, s, errors[3]), el("details", { class: "fm-howto" }, el("summary", {}, "Hacerlo a mano u otro proxy"), ...manual)]
+    : g.npm ? [note("Primero el paso 1: después podrás hacerlo desde aquí en Nginx Proxy Manager."), ...manual] : manual;
+  const step3 = checked && !npmConn && !errors[3]  // hecho: plegado, con lo de cambiarlo a mano por si acaso
+    ? stepBox(3, "Poner el dominio en tu proxy, con HTTPS", "ok", note(`Hecho: ${s.url} lleva a los enlaces de este panel.`),
+      el("details", { class: "fm-howto" }, el("summary", {}, "Cambiar de dominio"), ...how))
+    : stepBox(3, "Poner el dominio en tu proxy, con HTTPS", checked ? "ok" : "todo", ...how);
 
   // 4 · URL pública y comprobar
   const url = el("input", { value: s.url, placeholder: "https://archivos.tudominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
@@ -886,6 +991,9 @@ export function init() {
 }
 
 export function show(args = []) {
+  const since = Date.now() - Number(sessionStorage.getItem(REOPEN_KEY) || 0);
+  sessionStorage.removeItem(REOPEN_KEY);
+  if (since < 15 * 60e3) openShares();  // vuelta de la Terminal tras pegar la regla: no días después
   const path = args[0] ? decodeURIComponent(args.join("/")) : null;
   if (path && path === cur?.path) return;  // volver a la pestaña: tal cual estaba
   open(path || cur?.path);

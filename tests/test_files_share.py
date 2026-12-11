@@ -398,7 +398,7 @@ def test_panel_api_guide(api):
     assert "guide" not in api.get("/api/files/shares").json()
     g = api.put("/api/files/shares/settings", json={"listen": "0.0.0.0:9301"}).json()["guide"]
     assert g == {"ufw": False, "proxies": [], "suggest_listen": "0.0.0.0:9301",
-                 "forward": "http://<IP de este servidor>:9301", "firewall": None}
+                 "forward": "http://<IP de este servidor>:9301", "firewall": None, "reach": None, "npm": None}
 
     async def npm():
         return [{"Names": ["/proxy"], "Image": "jc21/nginx-proxy-manager", "State": "running",
@@ -503,3 +503,208 @@ async def test_check_public_end_to_end(tree):
     # cambiar la URL obliga a comprobar otra vez
     shares.set_settings({"url": "https://y.example"})
     assert shares.check is None
+
+
+# --- paso 2: ¿llega el proxy? (desde dentro de su contenedor) ----------------------------------------------------
+class FakeDocker:
+    """`docker exec <proxy> curl <url>`: lleva la URL a `app` si el cortafuegos deja, o contesta como se le diga."""
+
+    def __init__(self, app=None, out=None, error=None):
+        self.app, self.out, self.error, self.calls = app, out, error, []
+
+    async def exec_run(self, name, cmd, timeout=10):
+        self.calls.append((name, cmd))
+        if self.error:
+            raise self.error
+        if self.out is not None:
+            return 0, self.out
+        path = "/" + cmd[-1].split("/", 3)[3]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://t") as c:
+            return 0, (await c.get(path)).content
+
+
+async def test_probe_proxies(tree):
+    from app.modules.files.share import probe_proxies
+    files, shares, c = make(tree)
+    npm = [{"name": "npm", "ip": "172.17.0.3", "gateway": "172.17.0.1"}]
+    d = FakeDocker(c.app)
+    r = await probe_proxies(shares, d, npm, "172.17.0.1:9301")
+    assert r == {"ok": True, "target": "http://172.17.0.1:9301", "proxies": [{"name": "npm", "ok": True}]}
+    name, cmd = d.calls[0]
+    assert name == "npm" and cmd[:2] == ["sh", "-c"] and cmd[-1].startswith("http://172.17.0.1:9301/.well-known/")
+    assert shares.challenges == set()
+    assert c.get("/" + cmd[-1].split("/", 3)[3]).status_code == 404  # el código ya no vale
+    assert (await probe_proxies(shares, FakeDocker(out=b""), npm, "172.17.0.1:9301"))["ok"] is False  # no llega
+    assert (await probe_proxies(shares, FakeDocker(out=b"sin-cliente"), npm, "172.17.0.1:9301"))["ok"] is None
+    assert (await probe_proxies(shares, FakeDocker(error=RuntimeError("x")), npm, "172.17.0.1:9301"))["ok"] is None
+    assert await probe_proxies(shares, d, [], "172.17.0.1:9301") is None
+    assert await probe_proxies(shares, d, npm, "") is None
+    # escuchando en todas sin saber la IP que ve el proxy: no se puede probar
+    assert await probe_proxies(shares, d, [{"name": "x", "ip": "10.0.0.2", "gateway": ""}], "0.0.0.0:9301") is None
+
+
+# --- paso 3 con Nginx Proxy Manager ----------------------------------------------------------------------------
+class FakeNPM:
+    """La API de Nginx Proxy Manager, lo justo."""
+
+    def __init__(self):
+        self.certs = [
+            {"id": 3, "provider": "letsencrypt", "nice_name": "archivos.example.com", "domain_names": ["archivos.example.com"],
+             "expires_on": "2099-01-01 00:00:00"},
+            {"id": 4, "provider": "other", "nice_name": "viejo", "domain_names": ["x"], "expires_on": "2001-01-01 00:00:00"},
+            {"id": 5, "provider": "other", "nice_name": "Cloudflare origen", "domain_names": ["CloudFlare,"],
+             "expires_on": "2099-01-01 00:00:00"}]
+        self.hosts = [
+            {"id": 2, "domain_names": ["archivos.example.com"], "forward_scheme": "http", "forward_host": "192.0.2.9",
+             "forward_port": 8799, "certificate_id": 3, "access_list_id": 1, "advanced_config": "", "enabled": True},
+            {"id": 7, "domain_names": ["a.example.com", "b.example.com"], "forward_scheme": "http",
+             "forward_host": "192.0.2.9", "forward_port": 80, "certificate_id": 0, "access_list_id": 0,
+             "advanced_config": "", "enabled": True}]
+        self.calls = []
+
+    def handler(self, req: httpx.Request):
+        import json
+        body = json.loads(req.content) if req.content else None
+        path = req.url.path
+        self.calls.append((req.method, path, body))
+        if path == "/api/tokens":
+            ok = body == {"identity": "yo@example.com", "secret": "bien"}
+            return httpx.Response(200, json={"token": "TOK"}) if ok else httpx.Response(
+                401, json={"error": {"message": "Invalid password"}})
+        if req.headers.get("authorization") != "Bearer TOK":
+            return httpx.Response(401, json={"error": {"message": "nope"}})
+        if (req.method, path) == ("GET", "/api/nginx/certificates"):
+            return httpx.Response(200, json=self.certs)
+        if (req.method, path) == ("GET", "/api/nginx/proxy-hosts"):
+            return httpx.Response(200, json=self.hosts)
+        if (req.method, path) == ("POST", "/api/nginx/certificates"):
+            return httpx.Response(201, json={"id": 9, **body})
+        if (req.method, path) == ("POST", "/api/nginx/proxy-hosts"):
+            return httpx.Response(201, json={"id": 8, **body})
+        if req.method == "PUT" and path.startswith("/api/nginx/proxy-hosts/"):
+            return httpx.Response(200, json={"id": int(path.rsplit("/", 1)[1]), **body})
+        return httpx.Response(404, json={"error": {"message": "Not Found"}})
+
+    def npm(self):
+        from app.modules.files.npm import NPM
+        return NPM("http://127.0.0.1:81", httpx.AsyncClient(transport=httpx.MockTransport(self.handler)))
+
+
+def test_npm_inputs_and_hint():
+    from app.modules.files.npm import NPMError, api_of, domain_of, npm_hint
+    assert api_of("http://127.0.0.1:81") == api_of("http://127.0.0.1:81/api/") == "http://127.0.0.1:81/api"
+    for bad in ("", "ftp://x", "http://x/otra", "127.0.0.1:81", "http://x/?a=1"):
+        with pytest.raises(NPMError):
+            api_of(bad)
+    assert domain_of(" https://Archivos.Example.com/ ") == "archivos.example.com"
+    for bad in ("", "localhost", "a b.com", "x.com/ruta", "-a.com", "a.com:443"):
+        with pytest.raises(NPMError):
+            domain_of(bad)
+    found = [{"Names": ["/proxy"], "Image": "jc21/nginx-proxy-manager:latest", "State": "running",
+              "Ports": [{"PrivatePort": 81, "PublicPort": 8181}, {"PrivatePort": 443, "PublicPort": 443}]}]
+    assert npm_hint(found) == {"name": "proxy", "api": "http://127.0.0.1:8181"}
+    found[0]["Ports"] = []
+    found[0]["NetworkSettings"] = {"Networks": {"b": {"IPAddress": "172.18.0.2"}}}
+    assert npm_hint(found)["api"] == "http://172.18.0.2:81"
+    assert npm_hint([{**found[0], "Image": "caddy"}]) is None
+    assert npm_hint([{**found[0], "State": "exited"}]) is None
+
+
+async def test_npm_plan_and_apply():
+    from app.modules.files.npm import ADVANCED, NPMError
+    fake = FakeNPM()
+    npm = fake.npm()
+    with pytest.raises(NPMError, match="correo y contraseña"):
+        await npm.login("yo@example.com", "mal")
+    with pytest.raises(NPMError):
+        await npm.login("", "")
+    tok = await npm.login("yo@example.com", "bien")
+    plan = await npm.plan(tok, "archivos.example.com")
+    assert [c["id"] for c in plan["certs"]] == [3, 5] and plan["certs"][0]["match"]  # sin el caducado; el que vale, primero
+    assert plan["host"] == {"id": 2, "forward": "http://192.0.2.9:8799", "others": [], "cert": 3, "access_list": True,
+                            "advanced": False, "enabled": True}
+    assert (await npm.plan(tok, "nuevo.example.com"))["host"] is None
+    with pytest.raises(NPMError, match="caducado"):
+        await npm.plan("OTRO", "archivos.example.com")
+    # cambiar el que existe: reenvío, certificado y HTTPS; sin lista de acceso; el resto se deja
+    assert await npm.apply(tok, "archivos.example.com", "http://172.17.0.1:9301", 3) == {"id": 2, "created": False}
+    m, path, body = fake.calls[-1]
+    assert (m, path) == ("PUT", "/api/nginx/proxy-hosts/2") and body == {
+        "forward_scheme": "http", "forward_host": "172.17.0.1", "forward_port": 9301, "certificate_id": 3,
+        "ssl_forced": True, "access_list_id": 0, "enabled": True}
+    # uno nuevo, con certificado nuevo
+    assert await npm.apply(tok, "nuevo.example.com", "http://172.17.0.1:9301", "new") == {"id": 8, "created": True}
+    (m1, p1, cert), (m2, p2, host) = fake.calls[-2:]
+    assert (m1, p1) == ("POST", "/api/nginx/certificates") and cert["domain_names"] == ["nuevo.example.com"]
+    assert (m2, p2) == ("POST", "/api/nginx/proxy-hosts") and host["certificate_id"] == 9
+    assert host["domain_names"] == ["nuevo.example.com"] and host["advanced_config"] == ADVANCED and host["ssl_forced"]
+    # un host con más dominios no se toca; ni sin certificado ni sin dónde escucha
+    n = len(fake.calls)
+    with pytest.raises(NPMError, match="b.example.com"):
+        await npm.apply(tok, "a.example.com", "http://172.17.0.1:9301", 3)
+    assert all(c[0] == "GET" for c in fake.calls[n:])
+    for cert_id in (None, 0, True, "3"):
+        with pytest.raises(NPMError, match="certificado"):
+            await npm.apply(tok, "nuevo.example.com", "http://172.17.0.1:9301", cert_id)
+    with pytest.raises(NPMError, match="paso 1"):
+        await npm.apply(tok, "nuevo.example.com", "http://<IP de este servidor>:9301", 3)
+
+
+async def test_npm_errors():
+    from app.modules.files.npm import NPM, NPMError
+    for transport, words in ((httpx.MockTransport(lambda r: httpx.Response(200, text="<html>")), "no parece"),
+                             (httpx.MockTransport(lambda r: httpx.Response(500, text="x")), "error 500"),
+                             (httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("no"))), "no conecta")):
+        with pytest.raises(NPMError, match=words):
+            await NPM("http://127.0.0.1:81", httpx.AsyncClient(transport=transport)).login("a@b.c", "x")
+
+
+def test_panel_api_npm(api, monkeypatch):
+    from app.modules.files import api as files_api
+    fake = FakeNPM()
+    monkeypatch.setattr(files_api, "NPM", lambda url: fake.npm())
+    checks = []
+
+    async def check(shares, client=None):
+        checks.append(shares.settings["url"])
+        shares.check = {"ok": True, "at": 0, "detail": "", "url": shares.settings["url"], "listen": shares.settings["listen"]}
+    monkeypatch.setattr(files_api, "check_public", check)
+    ctx = api.app.state.ctx
+
+    async def docker():
+        return []
+    ctx.docker.containers = docker
+    body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com", "email": "yo@example.com", "password": "bien"}
+    r = api.post("/api/files/shares/npm/connect", json={**body, "password": "mal"})
+    assert r.status_code == 400 and "contraseña" in r.json()["detail"]
+    assert api.post("/api/files/shares/npm/connect", json={**body, "domain": "x"}).status_code == 400
+    port = free_port()
+    api.put("/api/files/shares/settings", json={"enabled": True, "listen": f"127.0.0.1:{port}"})
+    plan = api.post("/api/files/shares/npm/connect", json=body).json()
+    assert plan["token"] == "TOK" and plan["host"]["id"] == 2 and plan["forward"] == f"http://127.0.0.1:{port}"
+    apply = {"api": body["api"], "domain": body["domain"], "token": "TOK", "cert": 3}
+    assert api.post("/api/files/shares/npm/apply", json={**apply, "token": None}).status_code == 400
+    v = api.post("/api/files/shares/npm/apply", json=apply).json()
+    assert v["npm_done"] == {"id": 2, "created": False} and v["settings"]["url"] == "https://archivos.example.com"
+    assert checks == ["https://archivos.example.com"] and v["check"]["ok"]
+    assert fake.calls[-1][2]["forward_port"] == port
+    # apagado: no se toca NPM
+    api.put("/api/files/shares/settings", json={"enabled": False})
+    n = len(fake.calls)
+    r = api.post("/api/files/shares/npm/apply", json=apply)
+    assert r.status_code == 400 and "paso 1" in r.json()["detail"] and len(fake.calls) == n
+
+
+def test_panel_api_npm_odd_answers(api, monkeypatch):
+    """Un NPM que contesta otra cosa (o un contenedor sin imagen) da 400 con un mensaje, nunca 500."""
+    from app.modules.files import api as files_api
+    from app.modules.files.npm import npm_hint
+    from app.modules.files.share import proxies_in_docker
+    odd = [{"Names": ["/x"], "Image": None, "State": "running"}]
+    assert npm_hint(odd) is None and proxies_in_docker(odd) == []
+    fake = FakeNPM()
+    fake.hosts = {"no": "es una lista"}
+    monkeypatch.setattr(files_api, "NPM", lambda url: fake.npm())
+    body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com", "email": "yo@example.com", "password": "bien"}
+    r = api.post("/api/files/shares/npm/connect", json=body)
+    assert r.status_code == 400 and "inesperado" in r.json()["detail"]
