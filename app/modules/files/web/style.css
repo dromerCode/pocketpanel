@@ -113,3 +113,6 @@
 .fm-share-main { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .fm-share-main b { font-size: 14px; font-weight: 600; }
 .fm-share-btns { flex: none; display: flex; gap: 6px; }
+.fm-fw { margin-top: 14px; display: grid; gap: 8px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.fm-fw p { margin: 0; }
+.fm-cmd { display: block; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: all; }

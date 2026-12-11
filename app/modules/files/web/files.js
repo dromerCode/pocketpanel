@@ -8,7 +8,7 @@
 //
 // Compartir: 🔗 (arriba) enciende los enlaces públicos y los lista; con uno seleccionado, «Compartir» crea un enlace
 // permanente o con caducidad. Los enlaces los sirve el panel en otro puerto (ver share.py).
-import { api, copyText, el, fmtBytes, toast } from "/js/api.js";
+import { api, copyText, el, fmtBytes, has, toast } from "/js/api.js";
 import { watchJob } from "/js/ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -529,7 +529,28 @@ function sharesSheet() {
         sharesSheet();
       } }, "Quitar")))))
     : el("p", { class: "muted small" }, s.enabled ? "Aún no hay enlaces: selecciona un archivo o una carpeta y pulsa «Compartir»." : "");
-  sheet("Compartir", "Enlaces públicos a archivos y carpetas", form, el("h3", { class: "fm-sub" }, "Enlaces"), list);
+  sheet("Compartir", "Enlaces públicos a archivos y carpetas", form, firewallBox(shares?.firewall),
+    el("h3", { class: "fm-sub" }, "Enlaces"), list);
+}
+
+/** ufw activo y el proxy en Docker: la regla para dejarle llegar, para copiarla o llevarla escrita a la Terminal
+ *  (sin ejecutar: el panel no tiene root, la ejecutas tú). */
+function firewallBox(fw) {
+  if (!fw) return null;
+  const who = fw.proxies.map((p) => `${p.name} (${p.ip})`).join(", ");
+  return el("div", { class: "fm-fw" },
+    el("b", {}, "Cortafuegos"),
+    el("p", { class: "muted small" }, `Este servidor tiene ufw activo y tu proxy va en Docker (${who}): no llegará al puerto ${fw.port} hasta que lo dejes pasar, solo a él. Si ya lo hiciste, no hace falta repetirlo.`),
+    el("code", { class: "fm-cmd mono" }, fw.command),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+        toast(await copyText(fw.command) ? "Comando copiado" : "No se ha podido copiar: selecciónalo a mano", false);
+      } }, "Copiar"),
+      has("terminal") ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+        sessionStorage.setItem("term-type", fw.command);  // por aquí y no en la URL: un enlace de fuera no puede
+        closeSheet(true);
+        location.hash = "#terminal/type";
+      } }, "Abrir en la Terminal") : null));
 }
 
 // --- menú (clic derecho) -----------------------------------------------------------------------------------
