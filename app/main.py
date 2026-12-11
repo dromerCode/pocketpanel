@@ -18,6 +18,7 @@ from .config import Config, ConfigError, saved_values, settings
 from .config_writer import apply_changes
 from .core import Shared, json_body
 from .authstore import ensure_secret, save_pin
+from .npm import NPMAccount
 from .secrets import load_secrets, save_secrets
 from .core import Context, UnavailableError
 from .deps import Deps
@@ -72,6 +73,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
                   docker=DockerClient(cfg.docker_sock), push=PushService(cfg.data_dir, cfg.push_contact))
     ctx.history = HistoryDB(f"{cfg.data_dir}/history.db")
     ctx.deps = deps or Deps(cfg.data_dir)
+    ctx.npm = NPMAccount(cfg.data_dir)
     ctx.deps.prune([m for m in modules.MODULES if cfg.enabled(m)])
     routers = modules.load(ctx)
     ctx.health = DiskHealth(ctx.ssh, cfg.data_dir, ctx.tz)

@@ -123,9 +123,12 @@ walks you through it step by step, and shows ✓ or ✗ on each step:
    of the proxy's network (e.g. `172.17.0.1:9301`), so not even your LAN sees it.
 2. **Firewall**, only when needed. With ufw on and a proxy container running, it shows the exact rule that lets
    only that container in, with «Copiar» and «Abrir en la Terminal». The terminal opens with the command typed
-   but not run: the panel never changes the firewall itself.
-3. **Your proxy with HTTPS** (NPM, Caddy…). It shows the exact address to forward to, plus the steps for NPM and
-   a Caddy snippet.
+   but not run: the panel never changes the firewall itself. The panel then checks from inside the proxy
+   container (`docker exec` + curl) that it gets through.
+3. **Your proxy with HTTPS.** With Nginx Proxy Manager the panel does it: it shows what it will change (create the
+   host, or repoint an existing one), then applies it with an existing or new Let's Encrypt certificate. It uses
+   the panel's NPM account: one for every module, kept in `data/secrets.json` and never sent back by the API. The
+   `clientes` module shares it both ways. With other proxies it shows the address to forward to and a Caddy snippet.
 4. **Public URL and check.** The panel opens your URL like anyone would, with a one-time code only it can answer.
    It tells you whether it works or where it stops: DNS, certificate, proxy can't reach the port, access list, or
    the domain points somewhere else.

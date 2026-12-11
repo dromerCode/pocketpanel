@@ -1,14 +1,20 @@
-"""Paso 3 de 🔗 hecho desde el panel si el proxy es Nginx Proxy Manager: crea (o cambia) el host del dominio para que
-reenvíe al servidor de enlaces, con HTTPS. Habla con la API de NPM con tu correo y contraseña de NPM, que no se guardan:
-se cambian por una sesión (token) que solo vive en esa ventana del navegador."""
+"""Nginx Proxy Manager: la cuenta del panel (una para todos los módulos) y un cliente de su API.
+
+La cuenta (correo y contraseña de NPM) se guarda en data/secrets.json, sección «npm», y nunca sale por la API. Un módulo
+puede aportar una de donde ya la tuviera (`sources`, p. ej. Clientes desde el host) y enterarse cuando se cambia
+(`on_save`, p. ej. Clientes la copia para sus scripts)."""
 import ipaddress
+import logging
 import re
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import httpx
 
-from .share import ShareError
+from .secrets import load_secrets, save_secrets
+
+log = logging.getLogger(__name__)
+DEFAULT_API = "http://127.0.0.1:81"
 
 DOMAIN_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 NPM_IMAGE_RE = re.compile(r"nginx-proxy-manager", re.I)
@@ -16,8 +22,8 @@ NPM_IMAGE_RE = re.compile(r"nginx-proxy-manager", re.I)
 ADVANCED = "proxy_buffering off;\nproxy_read_timeout 3600s;\nproxy_send_timeout 3600s;"
 
 
-class NPMError(ShareError):
-    pass
+class NPMError(ValueError):
+    """Algo que decirle al usuario (la API contesta 400 con el mensaje)."""
 
 
 def npm_hint(containers: list) -> dict | None:
@@ -152,3 +158,77 @@ class NPM:
             "caching_enabled": False, "hsts_enabled": False, "hsts_subdomains": False, "advanced_config": ADVANCED,
             "meta": {}, "locations": []})
         return {"id": new["id"], "created": True}
+
+
+class NPMAccount:
+    """La cuenta de NPM del panel: la usa cualquier módulo que cree hosts en NPM."""
+
+    def __init__(self, data_dir: str):
+        self.data_dir = data_dir
+        self.sources: list = []  # async () -> {"email", "password"} o None: de dónde sacarla si aún no hay
+        self.on_save: list = []  # async (email, password): cuando se guarda una nueva
+        self.make = NPM  # (api) -> NPM; los tests ponen uno falso
+
+    def saved(self) -> dict | None:
+        s = load_secrets(self.data_dir).get("npm")
+        if not isinstance(s, dict):
+            return None
+        return s if isinstance(s.get("email"), str) and isinstance(s.get("password"), str) and s["password"] else None
+
+    def store(self, email: str, password: str, api: str | None = None) -> None:
+        """La guarda tal cual (ya comprobada por quien llama). api: None deja la que hubiera; "" vuelve a la de siempre."""
+        save_secrets(self.data_dir, "npm", {"email": email, "password": password, "api": api or ""},
+                     clear=("api",) if api == "" else ())
+
+    async def get(self) -> dict | None:
+        """La guardada; si no hay, la primera que aporte un módulo (y se queda guardada)."""
+        if s := self.saved():
+            return s
+        for src in self.sources:
+            try:
+                found = await src()
+            except Exception as e:  # noqa: BLE001  (un módulo que no puede no impide nada)
+                log.warning("cuenta de NPM: %s", e)
+                continue
+            if found and found.get("email") and found.get("password"):
+                self.store(found["email"], found["password"])
+                return self.saved()
+        return None
+
+    async def info(self) -> dict | None:
+        """Lo que se puede enseñar: el correo y la dirección, nunca la contraseña."""
+        s = await self.get()
+        return {"email": s["email"], "api": s.get("api") or ""} if s else None
+
+    async def save(self, email, password, api: str = "") -> list[str]:
+        """Comprueba con NPM que vale, la guarda para todo el panel y avisa a los módulos. Devuelve los avisos de los
+        módulos que no la han podido recibir (la del panel ya está guardada)."""
+        if not isinstance(email, str) or not email.strip() or not isinstance(password, str) or not password \
+                or len(email) > 200 or len(password) > 200 or any(c in email + password for c in "\r\n\0"):
+            raise NPMError("faltan el correo o la contraseña de NPM")
+        api = api_of(api or DEFAULT_API).removesuffix("/api")
+        await self.make(api).login(email.strip(), password)
+        self.store(email.strip(), password, "" if api == DEFAULT_API else api)
+        warnings = []
+        for hook in self.on_save:
+            try:
+                await hook(email.strip(), password)
+            except Exception as e:  # noqa: BLE001
+                log.warning("cuenta de NPM: no se ha podido pasar a un módulo: %s", e)
+                warnings.append(str(e) or type(e).__name__)
+        return warnings
+
+    async def session(self) -> tuple["NPM", str]:
+        """Un cliente con sesión abierta, siempre contra la dirección guardada con la cuenta (la contraseña no va a
+        ninguna otra: para otra dirección, se vuelve a poner la cuenta)."""
+        s = await self.get()
+        if not s:
+            raise NPMError("conecta primero tu cuenta de Nginx Proxy Manager")
+        npm = self.make(s.get("api") or DEFAULT_API)
+        try:
+            return npm, await npm.login(s["email"], s["password"])
+        except NPMError as e:
+            if "correo y contraseña" in str(e):
+                raise NPMError("la cuenta de NPM guardada ya no vale (¿cambiaste la contraseña?): "
+                               "pulsa «Usar otra cuenta» y ponla de nuevo") from None
+            raise

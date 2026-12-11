@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ... import auth
 from ...core import Shared, json_body
 from ...ssh import SSHError
-from .clientes import Clientes, ClientesError
+from .clientes import Clientes, ClientesError, npm_cred_input
 
 
 def setup(ctx) -> APIRouter:
@@ -63,7 +63,18 @@ def setup(ctx) -> APIRouter:
     async def npm(request: Request):
         body = await json_body(request)
         await call(cl.npm_cred, body.get("email"), body.get("password"))
+        ctx.npm.store(*npm_cred_input(body.get("email"), body.get("password")))  # la cuenta de todo el panel
         return {"ok": True}
+
+    # La cuenta de NPM es una para todo el panel: la que ya tengan los scripts vale para los demás módulos, y la que se
+    # ponga en otro módulo les llega a los scripts (que la leen de ~/.config/npm-cred)
+    async def npm_from_host():
+        # una línea el correo y otra la contraseña, tal cual (una contraseña puede empezar o acabar en espacio)
+        lines = (await ctx.ssh.run("cat ~/.config/npm-cred 2>/dev/null; true", timeout=5)).split("\n")
+        email, password = (lines + ["", ""])[0].strip(), (lines + ["", ""])[1].rstrip("\r")
+        return {"email": email, "password": password} if email and password else None
+    ctx.npm.sources.append(npm_from_host)
+    ctx.npm.on_save.append(cl.npm_cred)
 
     @r.get("/pruebas")
     async def pruebas():
