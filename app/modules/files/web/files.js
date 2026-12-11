@@ -492,7 +492,7 @@ function sharesSheet() {
     el("div", { class: "switch-row" }, el("b", {}, "Enlaces públicos"), el("span", { class: "switch" }, on, el("span", {}))),
     state,
     el("label", {}, "URL pública", url, el("span", { class: "help" }, "La dirección con HTTPS (sin ruta) de tu proxy (Nginx Proxy Manager, Caddy…) que lleva a «Escuchar en». Los enlaces serán <URL>/s/…")),
-    el("label", {}, "Escuchar en", listen, el("span", { class: "help" }, "IP:puerto donde el panel sirve SOLO los enlaces (nada más del panel). Apunta ahí tu proxy; no hace falta abrirlo en el router si el proxy está en esta máquina.")),
+    el("label", {}, "Escuchar en", listen, el("span", { class: "help" }, "IP:puerto donde el panel sirve SOLO los enlaces (nada más del panel). Apunta ahí tu proxy; no hace falta abrirlo en el router si el proxy está en esta máquina. Si el proxy va en Docker y usas ufw, ábrelo solo para él: sudo ufw allow in on docker0 from <IP del proxy> to any port <puerto> proto tcp")),
     err, save);
   form.onsubmit = async (ev) => {
     ev.preventDefault();
