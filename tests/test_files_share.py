@@ -45,6 +45,7 @@ def tree(tmp_path):
 def make(tree, clock=None):
     files = Files(LocalFS(tree / "home"), ["~"])
     shares = Shares(str(tree / "data"), clock=clock or Clock())
+    shares.settings["url"] = "https://x.example"  # sin URL pública no se crean enlaces
     return files, shares, TestClient(public_app(files, shares, "secreto"))
 
 
@@ -63,8 +64,10 @@ def test_listen_and_settings(tmp_path):
         s.set_settings({"url": "archivos.midominio.com"})
     with pytest.raises(ShareError):  # sin ruta: las páginas usan /s/… desde la raíz
         s.set_settings({"url": "https://x.example/archivos"})
-    with pytest.raises(ShareError):  # encender sin URL pública
-        s.set_settings({"enabled": True, "listen": "0.0.0.0:9301"})
+    assert s.set_settings({"enabled": True, "listen": "0.0.0.0:9301"}) is True  # paso 1: la URL llega en el 4
+    with pytest.raises(ShareError, match="URL pública"):
+        s.create("/h/a.txt", False)
+    s.set_settings({"enabled": False, "listen": ""})
     assert s.set_settings({"enabled": True, "listen": " 0.0.0.0:9301 ", "url": "https://x.example/"}) is True
     assert s.settings == {"enabled": True, "url": "https://x.example", "listen": "0.0.0.0:9301"}
     assert s.set_settings({"url": "https://y.example"}) is False  # la URL no reinicia el servidor
@@ -372,7 +375,7 @@ def test_firewall_hint_only_with_ufw_and_a_proxy_in_docker():
          "NetworkSettings": {"Networks": {"host": {"IPAddress": ""}}}},  # en la red del host: no le hace falta
     ]
     found = proxies_in_docker(containers)
-    assert found == [{"name": "nginxproxymanager", "ip": "172.17.0.3"}]
+    assert found == [{"name": "nginxproxymanager", "ip": "172.17.0.3", "gateway": ""}]
     hint = firewall_hint(True, found, "172.17.0.1:9301")
     assert hint["port"] == 9301 and hint["command"] == (
         "sudo ufw allow from 172.17.0.3 to any port 9301 proto tcp comment 'PocketPanel: enlaces (nginxproxymanager)'")
@@ -381,7 +384,62 @@ def test_firewall_hint_only_with_ufw_and_a_proxy_in_docker():
     assert firewall_hint(True, found, "") is None
 
 
-def test_panel_api_firewall_never_breaks_the_list(api):
-    # en los tests no hay SSH ni Docker: sin aviso, pero la lista sale
-    assert api.put("/api/files/shares/settings", json={"listen": "127.0.0.1:9301"}).json()["firewall"] is None
-    assert api.get("/api/files/shares").json()["firewall"] is None
+def test_panel_api_guide_never_breaks_the_list(api):
+    # en los tests no hay SSH ni Docker: la guía sale sin pistas, pero sale
+    g = api.put("/api/files/shares/settings", json={"listen": "0.0.0.0:9301"}).json()["guide"]
+    assert g == {"ufw": False, "proxies": [], "suggest_listen": "0.0.0.0:9301",
+                 "forward": "http://<IP de este servidor>:9301", "firewall": None}
+    assert api.get("/api/files/shares").json()["guide"]["forward"] == "http://<IP de este servidor>:9301"
+
+
+def test_forward_target():
+    from app.modules.files.share import forward_target
+    npm = [{"name": "npm", "ip": "172.17.0.3", "gateway": "172.17.0.1"}]
+    assert forward_target("0.0.0.0:9301", npm) == "http://172.17.0.1:9301"
+    assert forward_target("192.0.2.5:9301", npm) == "http://192.0.2.5:9301"
+    assert forward_target("[::]:9301", []) == "http://<IP de este servidor>:9301"
+
+
+class FakeHTTP:
+    """Hace de internet: lleva la petición a `app` (lo que habría detrás del proxy) o falla como se le diga."""
+
+    def __init__(self, app=None, status=None, error=None):
+        self.app, self.status, self.error, self.urls = app, status, error, []
+
+    async def get(self, url):
+        self.urls.append(url)
+        if self.error:
+            raise self.error
+        if self.status:
+            return httpx.Response(self.status, text="otra cosa")
+        path = "/" + url.split("/", 3)[3]
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://t") as c:
+            return await c.get(path)
+
+
+async def test_check_public_end_to_end(tree):
+    from app.modules.files.share import check_public
+    files, shares, c = make(tree)
+    shares.settings.update(enabled=False)
+    with pytest.raises(ShareError):  # apagado: nada que comprobar
+        await check_public(shares, FakeHTTP(c.app))
+    shares.settings.update(enabled=True, listen="127.0.0.1:9301")
+    fake = FakeHTTP(c.app)
+    r = await check_public(shares, fake)
+    assert r["ok"] and fake.urls[0].startswith("https://x.example/.well-known/pocketpanel-share/")
+    assert shares.challenge is None and Shares(str(tree / "data")).check["ok"]  # se guarda
+    # el código no sirve dos veces, ni uno inventado: contesta como un enlace que no existe
+    assert c.get("/" + fake.urls[0].split("/", 3)[3]).status_code == 404
+    assert c.get("/.well-known/pocketpanel-share/inventado").status_code == 404
+    # lo que dice cuando falla
+    cases = [(FakeHTTP(status=502), "cortafuegos"), (FakeHTTP(status=403), "lista de acceso"),
+             (FakeHTTP(status=200), "otra cosa"), (FakeHTTP(error=httpx.ReadTimeout("t")), "a tiempo"),
+             (FakeHTTP(error=httpx.ConnectError("[Errno -2] Name or service not known")), "DNS"),
+             (FakeHTTP(error=httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED]")), "certificado"),
+             (FakeHTTP(error=httpx.ConnectError("Connection refused")), "443")]
+    for fake, words in cases:
+        r = await check_public(shares, fake)
+        assert not r["ok"] and words in r["detail"], (words, r["detail"])
+    # cambiar la URL obliga a comprobar otra vez
+    shares.set_settings({"url": "https://y.example"})
+    assert shares.check is None

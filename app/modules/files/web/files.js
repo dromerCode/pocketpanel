@@ -406,7 +406,7 @@ function progress(text, pct = null, onlog = null) {
 
 // --- compartir ---------------------------------------------------------------------------------------------
 const EXPIRES = [["3600", "1 hora"], ["86400", "1 día"], ["604800", "7 días"], ["2592000", "30 días"], ["", "Permanente"]];
-const shareOn = () => !!shares?.settings.enabled;
+const shareOn = () => !!(shares?.settings.enabled && shares.settings.url);
 
 async function loadShares() {
   try {
@@ -477,37 +477,138 @@ function shareCreated(l) {
   copyText(l.url).then((ok) => ok && toast("Enlace copiado"));
 }
 
+// La ventana de 🔗: una guía por pasos (cada uno dice si está hecho) y, debajo, los enlaces.
+function stepBox(n, title, state, ...body) {
+  const mark = { ok: "✓", bad: "✗", skip: "–", todo: String(n) }[state];
+  return el("section", { class: `fm-step ${state}` },
+    el("header", {}, el("span", { class: "fm-step-n" }, mark), el("b", {}, title)),
+    ...body);
+}
+
+function cmdBox(text, terminal = false) {
+  return el("div", { class: "fm-cmdbox" },
+    el("code", { class: "fm-cmd mono" }, text),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+        toast(await copyText(text) ? "Copiado" : "No se ha podido copiar: selecciónalo a mano");
+      } }, "Copiar"),
+      terminal && has("terminal") ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+        sessionStorage.setItem("term-type", text);  // por aquí y no en la URL: un enlace de fuera no puede
+        closeSheet(true);
+        location.hash = "#terminal/type";
+      } }, "Abrir en la Terminal") : null));
+}
+
+const note = (...t) => el("p", { class: "muted small" }, ...t);
+
+async function saveShareSettings(body, err) {
+  err.textContent = "";
+  try {
+    shares = await api("/api/files/shares/settings", { method: "PUT", body });
+    if (cur) bars();
+    sharesSheet();
+    return true;
+  } catch (ex) {
+    err.textContent = ex.message;
+    return false;
+  }
+}
+
 function sharesSheet() {
   const s = shares?.settings || { enabled: false, url: "", listen: "" };
   const st = shares?.status || {};
+  const g = shares?.guide || {};
+  const chk = shares?.check;
+  const checked = !!chk?.ok && chk.url === s.url;
+
+  // 1 · encender y dónde escucha
   const on = el("input", { type: "checkbox", role: "switch", checked: s.enabled });
-  const url = el("input", { value: s.url, placeholder: "https://archivos.midominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
-  const listen = el("input", { value: s.listen, placeholder: "0.0.0.0:9301", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
-  const err = el("p", { class: "form-error", role: "alert" });
-  const save = el("button", { class: "btn btn-primary" }, "Guardar");
-  const state = st.error ? el("p", { class: "form-error" }, st.error)
-    : st.running ? el("p", { class: "muted small" }, el("span", { class: "fm-dot on" }), ` Sirviendo enlaces en ${st.listen}`)
-      : el("p", { class: "muted small" }, el("span", { class: "fm-dot" }), " Apagado: los enlaces no se abren");
-  const form = el("form", { class: "form" },
+  const listen = el("input", { value: s.listen || g.suggest_listen || "", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const err1 = el("p", { class: "form-error", role: "alert" });
+  const save1 = el("button", { class: "btn btn-primary btn-sm", type: "button", onclick: async () => {
+    save1.disabled = true;
+    if (!await saveShareSettings({ enabled: on.checked, listen: listen.value.trim() }, err1)) save1.disabled = false;
+  } }, "Guardar");
+  const st1 = st.error ? "bad" : st.running ? "ok" : "todo";
+  const proxy = g.proxies?.[0];
+  const step1 = stepBox(1, "Encender y elegir dónde escucha", st1,
+    note("El panel sirve los enlaces en un puerto aparte que solo sabe enseñar lo que compartas: nada más del panel (ni login, ni terminal, ni el resto de archivos)."),
     el("div", { class: "switch-row" }, el("b", {}, "Enlaces públicos"), el("span", { class: "switch" }, on, el("span", {}))),
-    state,
-    el("label", {}, "URL pública", url, el("span", { class: "help" }, "La dirección con HTTPS (sin ruta) de tu proxy (Nginx Proxy Manager, Caddy…) que lleva a «Escuchar en». Los enlaces serán <URL>/s/…")),
-    el("label", {}, "Escuchar en", listen, el("span", { class: "help" }, "IP:puerto donde el panel sirve SOLO los enlaces (nada más del panel). Apunta ahí tu proxy; no hace falta abrirlo en el router si el proxy está en esta máquina. Si el proxy va en Docker y usas ufw, ábrelo solo para él: sudo ufw allow in on docker0 from <IP del proxy> to any port <puerto> proto tcp")),
-    err, save);
-  form.onsubmit = async (ev) => {
-    ev.preventDefault();
-    err.textContent = "";
-    save.disabled = true;
+    el("label", { class: "fm-field" }, "Escuchar en (IP:puerto)", listen),
+    note(proxy
+      ? `Recomendado: ${g.suggest_listen}, la red de Docker de tu proxy (${proxy.name}). Así ni tu red local lo ve: solo el proxy.`
+      : "Por ejemplo 0.0.0.0:9301 (todas las IPs del servidor) o la IP concreta que alcance tu proxy. No lo abras en el router: lo publica tu proxy."),
+    st.error ? el("p", { class: "form-error" }, st.error)
+      : st.running ? note(el("span", { class: "fm-dot on" }), ` Escuchando en ${st.listen}`)
+        : note(el("span", { class: "fm-dot" }), " Apagado"),
+    err1, el("div", { class: "btn-row" }, save1));
+
+  // 2 · cortafuegos
+  let step2;
+  if (!s.listen) step2 = stepBox(2, "Cortafuegos", "todo", note("Primero el paso 1."));
+  else if (g.firewall) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", checked ? "ok" : "todo",
+      note(`Este servidor tiene ufw activo y tu proxy va en Docker (${g.firewall.proxies.map((p) => `${p.name}, ${p.ip}`).join("; ")}): hasta que lo dejes pasar no llegará al puerto ${g.firewall.port}. La regla solo abre ese puerto a ese contenedor.`),
+      cmdBox(g.firewall.command, true),
+      note("Ejecútala una vez (pide la contraseña de sudo). El panel no puede hacerlo por ti: no tiene root, y mejor así. Si ya la pusiste, sigue."));
+  } else {
+    step2 = stepBox(2, "Cortafuegos", "skip",
+      note(g.ufw ? "ufw está activo pero no veo tu proxy en Docker: si va en otra máquina, deja pasar su IP a este puerto."
+        : "No hace falta: este servidor no tiene ufw activo."));
+  }
+
+  // 3 · el proxy
+  const fwd = g.forward || "http://<IP>:<puerto>";
+  const step3 = stepBox(3, "Crear el dominio en tu proxy con HTTPS", checked ? "ok" : "todo",
+    note("En tu proxy inverso crea un sitio para el dominio que quieras (p. ej. archivos.tudominio.com) que reenvíe a:"),
+    cmdBox(fwd),
+    el("details", { class: "fm-howto" }, el("summary", {}, "Nginx Proxy Manager"),
+      el("ol", { class: "small" },
+        el("li", {}, "Hosts → Proxy Hosts → Add Proxy Host."),
+        el("li", {}, "Domain Names: tu dominio. Scheme: http. Forward Hostname/IP y Port: los de arriba."),
+        el("li", {}, "Pestaña SSL: Request a new SSL Certificate, Force SSL y HTTP/2. Guardar."),
+        el("li", {}, "Sin Access List: el enlace lo tiene que poder abrir cualquiera."))),
+    el("details", { class: "fm-howto" }, el("summary", {}, "Caddy"),
+      cmdBox(`archivos.tudominio.com {\n  reverse_proxy ${fwd.replace(/^http:\/\//, "")}\n}`)),
+    note("El dominio tiene que apuntar (DNS) a tu IP pública y el router llevar el 443 a tu proxy, como cualquier web que ya publiques."));
+
+  // 4 · URL pública y comprobar
+  const url = el("input", { value: s.url, placeholder: "https://archivos.tudominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const err4 = el("p", { class: "form-error", role: "alert" });
+  const test = el("button", { class: "btn btn-primary btn-sm", type: "button", onclick: async () => {
+    test.disabled = true;
+    test.textContent = "Comprobando…";
+    if (url.value.trim() !== s.url && !await saveShareSettings({ url: url.value.trim() }, err4)) {
+      test.disabled = false;
+      test.textContent = "Guardar y comprobar";
+      return;
+    }
     try {
-      shares = await api("/api/files/shares/settings", { method: "PUT", body: { enabled: on.checked, url: url.value.trim(), listen: listen.value.trim() } });
+      shares = await api("/api/files/shares/check", { method: "POST" });
       if (cur) bars();
-      toast(shares.status.error ? "Guardado, pero no arranca: mira el aviso" : "Guardado", !!shares.status.error);
+      toast(shares.check?.ok ? "Funciona" : "No llega: mira el paso 4", !shares.check?.ok);
       sharesSheet();
     } catch (ex) {
-      err.textContent = ex.message;
-      save.disabled = false;
+      err4.textContent = ex.message;
+      test.disabled = false;
+      test.textContent = "Guardar y comprobar";
     }
-  };
+  } }, "Guardar y comprobar");
+  const st4 = checked ? "ok" : chk && chk.url === s.url ? "bad" : "todo";
+  const step4 = stepBox(4, "Poner la URL pública y comprobar", st4,
+    el("label", { class: "fm-field" }, "URL pública (con https, sin ruta)", url),
+    chk && chk.url === s.url
+      ? el("p", { class: chk.ok ? "muted small" : "form-error" }, `${chk.ok ? "✓" : "✗"} ${chk.detail} · ${when(chk.at)}`)
+      : note("El panel abre tu URL como lo haría cualquiera y comprueba que llega aquí (DNS, certificado, proxy y cortafuegos)."),
+    err4, el("div", { class: "btn-row" }, test));
+
+  // 5 · compartir
+  const step5 = stepBox(5, "Compartir", checked ? "ok" : "todo",
+    note(checked
+      ? "Listo. Selecciona un archivo o una carpeta y pulsa «Compartir» (o clic derecho → Compartir…): permanente o con caducidad, con contraseña si quieres."
+      : "Cuando el paso 4 salga bien: selecciona un archivo o una carpeta y pulsa «Compartir»."));
+
+  // los enlaces
   const links = shares?.links || [];
   const list = links.length ? el("ul", { class: "fm-shares" }, ...links.map((l) => el("li", { class: l.expired ? "off" : null },
     el("div", { class: "fm-share-main" },
@@ -528,29 +629,10 @@ function sharesSheet() {
         await loadShares();
         sharesSheet();
       } }, "Quitar")))))
-    : el("p", { class: "muted small" }, s.enabled ? "Aún no hay enlaces: selecciona un archivo o una carpeta y pulsa «Compartir»." : "");
-  sheet("Compartir", "Enlaces públicos a archivos y carpetas", form, firewallBox(shares?.firewall),
+    : note("Aún no hay enlaces.");
+  sheet("Compartir", "Enlaces públicos a archivos y carpetas, paso a paso",
+    el("div", { class: "fm-steps" }, step1, step2, step3, step4, step5),
     el("h3", { class: "fm-sub" }, "Enlaces"), list);
-}
-
-/** ufw activo y el proxy en Docker: la regla para dejarle llegar, para copiarla o llevarla escrita a la Terminal
- *  (sin ejecutar: el panel no tiene root, la ejecutas tú). */
-function firewallBox(fw) {
-  if (!fw) return null;
-  const who = fw.proxies.map((p) => `${p.name} (${p.ip})`).join(", ");
-  return el("div", { class: "fm-fw" },
-    el("b", {}, "Cortafuegos"),
-    el("p", { class: "muted small" }, `Este servidor tiene ufw activo y tu proxy va en Docker (${who}): no llegará al puerto ${fw.port} hasta que lo dejes pasar, solo a él. Si ya lo hiciste, no hace falta repetirlo.`),
-    el("code", { class: "fm-cmd mono" }, fw.command),
-    el("div", { class: "btn-row" },
-      el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-        toast(await copyText(fw.command) ? "Comando copiado" : "No se ha podido copiar: selecciónalo a mano", false);
-      } }, "Copiar"),
-      has("terminal") ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
-        sessionStorage.setItem("term-type", fw.command);  // por aquí y no en la URL: un enlace de fuera no puede
-        closeSheet(true);
-        location.hash = "#terminal/type";
-      } }, "Abrir en la Terminal") : null));
 }
 
 // --- menú (clic derecho) -----------------------------------------------------------------------------------

@@ -6,7 +6,8 @@ from ...core import json_body
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
 from .respond import SAFE, disposition, send_file
-from .share import UFW_ON, ShareError, Shares, ShareServer, firewall_hint, proxies_in_docker, public_app
+from .share import (UFW_ON, ShareError, Shares, ShareServer, check_public, firewall_hint, forward_target,
+                    proxies_in_docker, public_app)
 
 
 def setup(ctx) -> APIRouter:
@@ -84,23 +85,34 @@ def setup(ctx) -> APIRouter:
     server = ShareServer(public_app(files, shares, ctx.cfg.secret, ctx.tz), shares)
     ctx.lifecycle.append(server)
 
-    def share_state() -> dict:
-        return {"settings": shares.settings, "status": server.status(), "links": shares.list()}
-
-    async def firewall() -> dict | None:
-        """Lo que hace falta en el cortafuegos para que el proxy llegue a los enlaces (o None). Nunca rompe la lista."""
-        if not shares.settings["listen"]:
-            return None
+    async def share_state() -> dict:
+        """Todo lo que enseña 🔗: ajustes, estado, la guía (proxy, cortafuegos, reenvío, comprobación) y los enlaces."""
+        listen = shares.settings["listen"]
+        try:  # lo de la guía nunca rompe la lista: sin SSH o sin Docker, sin esas pistas
+            proxies = proxies_in_docker(await ctx.docker.containers())
+        except Exception:  # noqa: BLE001
+            proxies = []
         try:
             ufw = (await ctx.ssh.run(UFW_ON, timeout=5)).strip() == "on"
-            found = proxies_in_docker(await ctx.docker.containers()) if ufw else []
-        except Exception:  # noqa: BLE001  sin SSH o sin Docker: sin aviso
-            return None
-        return firewall_hint(ufw, found, shares.settings["listen"])
+        except Exception:  # noqa: BLE001
+            ufw = False
+        gw = next((p["gateway"] for p in proxies if p.get("gateway")), "")
+        return {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check,
+                "guide": {"ufw": ufw, "proxies": proxies, "suggest_listen": f"{gw or '0.0.0.0'}:9301",
+                          "forward": forward_target(listen, proxies) if listen else "",
+                          "firewall": firewall_hint(ufw, proxies, listen)}}
 
     @r.get("/shares")
     async def list_shares():
-        return {**share_state(), "firewall": await firewall()}
+        return await share_state()
+
+    @r.post("/shares/check")
+    async def share_check():
+        try:
+            await check_public(shares)
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+        return await share_state()
 
     @r.put("/shares/settings")
     async def share_settings(request: Request):
@@ -110,7 +122,7 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, str(e))
         if restart:
             await server.reload()
-        return {**share_state(), "firewall": await firewall()}
+        return await share_state()
 
     @r.post("/shares")
     async def share(request: Request):
