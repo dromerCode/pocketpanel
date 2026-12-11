@@ -125,7 +125,11 @@
 .fm-step.skip { opacity: .7; }
 .fm-field { display: grid; gap: 5px; font-size: 13px; color: var(--muted); }
 .fm-field input { height: 36px; padding: 0 10px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; outline: none; }
-.fm-field input:focus { border-color: var(--accent); }
+.fm-field input:focus, .fm-field select:focus { border-color: var(--accent); }
+.fm-field select { height: 36px; padding: 0 8px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
+.fm-npm { display: grid; gap: 8px; }
+.fm-npm ul { margin: 0; padding-left: 20px; display: grid; gap: 3px; }
+.fm-howto[open] { display: grid; gap: 8px; }
 .fm-cmdbox { display: grid; gap: 6px; }
 .fm-howto summary { cursor: pointer; font-size: 13px; color: var(--muted); }
 .fm-howto ol { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 3px; }

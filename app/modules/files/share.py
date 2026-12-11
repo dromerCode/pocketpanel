@@ -65,7 +65,7 @@ def proxies_in_docker(containers: list) -> list[dict]:
     out = []
     for c in containers:
         name = ((c.get("Names") or ["?"])[0]).lstrip("/")
-        if c.get("State") != "running" or not PROXY_RE.search(f"{name} {c.get('Image', '')}"):
+        if c.get("State") != "running" or not PROXY_RE.search(f"{name} {c.get('Image') or ''}"):
             continue
         nets = [n for n in ((c.get("NetworkSettings") or {}).get("Networks") or {}).values() if n.get("IPAddress")]
         if nets:
@@ -101,6 +101,38 @@ def firewall_hint(ufw_on: bool, proxies: list[dict], listen: str) -> dict | None
     cmds = [f"sudo ufw allow from {p['ip']} to any port {port} proto tcp comment 'PocketPanel: enlaces ({p['name']})'"
             for p in proxies]
     return {"proxies": proxies, "port": port, "command": " && ".join(cmds)}
+
+
+# Paso 2: desde dentro del contenedor del proxy, ¿llega a «Escuchar en»? (lo único que dice si el cortafuegos deja)
+PROBE = ('if command -v curl >/dev/null 2>&1; then curl -s -m 4 "$1"; '
+         'elif command -v wget >/dev/null 2>&1; then wget -q -T 4 -O - "$1"; else printf sin-cliente; fi')
+
+
+async def probe_proxies(shares: "Shares", docker, proxies: list[dict], listen: str) -> dict | None:
+    """Pide desde cada proxy en Docker una dirección de un solo uso del servidor de enlaces. {ok: True} si todos
+    llegan, False si alguno no, None si no se puede saber (sin curl/wget en el contenedor, sin Docker…)."""
+    if not proxies or not listen:
+        return None
+    target = forward_target(listen, proxies)
+    if not target or "<" in target:
+        return None
+    code = secrets.token_urlsafe(24)
+    shares.challenges.add(code)
+    try:
+        async def one(p):
+            try:
+                rc, out = await asyncio.wait_for(docker.exec_run(
+                    p["name"], ["sh", "-c", PROBE, "sh", f"{target}/.well-known/pocketpanel-share/{code}"], timeout=6), 7)
+            except Exception:  # noqa: BLE001  (Docker no deja o tarda: no se sabe)
+                return {"name": p["name"], "ok": None}
+            if out.strip() == b"sin-cliente":
+                return {"name": p["name"], "ok": None}
+            return {"name": p["name"], "ok": out.strip() == b"ok"}
+        res = await asyncio.gather(*(one(p) for p in proxies))
+    finally:
+        shares.challenges.discard(code)
+    ok = False if any(r["ok"] is False for r in res) else None if any(r["ok"] is None for r in res) else True
+    return {"ok": ok, "target": target, "proxies": res}
 
 
 class ShareError(ValueError):

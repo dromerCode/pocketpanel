@@ -8,8 +8,9 @@ from ...core import json_body
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
 from .respond import SAFE, disposition, send_file
+from .npm import NPM, domain_of, npm_hint
 from .share import (UFW_ON, ShareError, Shares, ShareServer, check_public, firewall_hint, forward_target,
-                    proxies_in_docker, public_app)
+                    probe_proxies, proxies_in_docker, public_app)
 
 
 def setup(ctx) -> APIRouter:
@@ -87,26 +88,31 @@ def setup(ctx) -> APIRouter:
     server = ShareServer(public_app(files, shares, ctx.cfg.secret, ctx.tz), shares)
     ctx.lifecycle.append(server)
 
-    async def guide() -> dict:
-        """Las pistas de la guía de 🔗: el proxy en Docker, si hay ufw, adónde reenviar y la regla del cortafuegos.
-        Nunca rompe nada: sin SSH o sin Docker, sin esas pistas."""
-        async def containers():
-            try:
-                return proxies_in_docker(await asyncio.wait_for(ctx.docker.containers(), 4))
-            except Exception:  # noqa: BLE001
-                return []
+    async def containers() -> list:
+        try:
+            return await asyncio.wait_for(ctx.docker.containers(), 4)
+        except Exception:  # noqa: BLE001
+            return []
 
+    async def forward() -> str:
+        return forward_target(shares.settings["listen"], proxies_in_docker(await containers()))
+
+    async def guide() -> dict:
+        """Las pistas de la guía de 🔗: el proxy en Docker, si hay ufw, adónde reenviar, la regla del cortafuegos, si el
+        proxy ya llega (paso 2) y si es Nginx Proxy Manager (paso 3 desde aquí). Sin SSH o sin Docker, sin esas pistas."""
         async def ufw_on():
             try:
                 return (await ctx.ssh.run(UFW_ON, timeout=4)).strip() == "on"
             except Exception:  # noqa: BLE001
                 return False
-        proxies, ufw = await asyncio.gather(containers(), ufw_on())
+        found, ufw = await asyncio.gather(containers(), ufw_on())
+        proxies = proxies_in_docker(found)
         listen = shares.settings["listen"]
         gw = next((p["gateway"] for p in proxies if p.get("gateway")), "")
+        reach = await probe_proxies(shares, ctx.docker, proxies, listen) if server.status()["running"] else None
         return {"ufw": ufw, "proxies": proxies, "suggest_listen": f"{gw or '0.0.0.0'}:9301",
                 "forward": forward_target(listen, proxies) if listen else "",
-                "firewall": firewall_hint(ufw, proxies, listen)}
+                "firewall": firewall_hint(ufw, proxies, listen), "reach": reach, "npm": npm_hint(found)}
 
     async def share_state(with_guide: bool = True) -> dict:
         out = {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check}
@@ -144,6 +150,39 @@ def setup(ctx) -> APIRouter:
             return shares.create(p, st["dir"], b.get("expires"), b.get("password") or None)
         except ShareError as e:
             raise HTTPException(400, str(e))
+
+    # paso 3 desde el panel, si el proxy es Nginx Proxy Manager: la contraseña no se guarda; el token vive en la ventana
+    @r.post("/shares/npm/connect")
+    async def npm_connect(request: Request):
+        b = await json_body(request)
+        try:
+            domain = domain_of(b.get("domain"))
+            npm = NPM(b.get("api"))
+            token = await npm.login(b.get("email"), b.get("password"))
+            return {"token": token, **await npm.plan(token, domain), "forward": await forward()}
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+        except (KeyError, TypeError, AttributeError):  # NPM contesta algo que no es lo de siempre
+            raise HTTPException(400, "NPM ha contestado algo inesperado: ¿es Nginx Proxy Manager?") from None
+
+    @r.post("/shares/npm/apply")
+    async def npm_apply(request: Request):
+        b = await json_body(request)
+        try:
+            domain = domain_of(b.get("domain"))
+            if not shares.settings["enabled"] or not server.status()["running"]:
+                raise ShareError("primero el paso 1: encenderlo y que esté escuchando")
+            if not isinstance(b.get("token"), str):
+                raise ShareError("vuelve a conectar con NPM")
+            done = await NPM(b.get("api")).apply(b["token"], domain, await forward(), b.get("cert"))
+            if shares.set_settings({"url": f"https://{domain}"}):
+                await server.reload()
+            await check_public(shares)
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+        except (KeyError, TypeError, AttributeError):
+            raise HTTPException(400, "NPM ha contestado algo inesperado: ¿es Nginx Proxy Manager?") from None
+        return {**await share_state(), "npm_done": done}
 
     @r.delete("/shares/{token}")
     async def unshare(token: str):
