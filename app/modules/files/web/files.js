@@ -521,32 +521,46 @@ async function saveShareSettings(body, step) {
   }
 }
 
-/** Paso 3 con Nginx Proxy Manager: conectar (correo y contraseña, que no se guardan), ver qué va a cambiar y hacerlo. */
+/** Paso 3 con Nginx Proxy Manager, con la cuenta de NPM del panel (la misma que Clientes): ver qué va a cambiar y hacerlo. */
 function npmBox(g, s, error) {
   const err = el("p", { class: "form-error", role: "alert" }, error || "");
-  if (npmConn && npmConn.listen !== s.listen) npmConn = null;  // otro «Escuchar en»: otro reenvío, a conectar otra vez
+  if (npmConn && npmConn.listen !== s.listen) npmConn = null;  // otro «Escuchar en»: otro reenvío, a mirar otra vez
   if (!npmConn) {
-    const apiIn = el("input", { value: npmDraft.api || g.npm.api, autocomplete: "off", spellcheck: "false" });
+    const acct = g.npm_account;
+    const ask = !acct || npmDraft.other;  // sin cuenta (o cambiándola): correo y contraseña
+    const apiIn = el("input", { value: npmDraft.api || acct?.api || g.npm.api, autocomplete: "off", spellcheck: "false" });
     const domain = el("input", { value: npmDraft.domain ?? s.url.replace(/^https:\/\//, ""), placeholder: "archivos.tudominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
-    const email = el("input", { type: "email", autocomplete: "username", value: npmDraft.email || "" });
+    const email = el("input", { type: "email", autocomplete: "username", value: npmDraft.email || acct?.email || "" });
     const pw = el("input", { type: "password", autocomplete: "current-password" });
-    const go = el("button", { class: "btn btn-primary btn-sm" }, "Conectar con NPM");
+    const go = el("button", { class: "btn btn-primary btn-sm" }, ask ? "Conectar y ver qué va a hacer" : "Ver qué va a hacer");
     const form = el("form", { class: "fm-npm" },
-      note(`Tu proxy es Nginx Proxy Manager (${g.npm.name}): el panel puede crear o cambiar el host del dominio por ti. Primero conecta; antes de cambiar nada te dirá qué va a hacer.`),
+      note(`Tu proxy es Nginx Proxy Manager (${g.npm.name}): el panel crea o cambia el host del dominio por ti. Antes de cambiar nada te dice qué va a hacer.`),
       el("label", { class: "fm-field" }, "Dominio para los enlaces", domain),
-      el("label", { class: "fm-field" }, "Correo de NPM", email),
-      el("label", { class: "fm-field" }, "Contraseña de NPM (no se guarda)", pw),
-      el("details", { class: "fm-howto" }, el("summary", {}, "Dirección de NPM"), el("label", { class: "fm-field" }, "API (el puerto de administración)", apiIn)),
-      err, el("div", { class: "btn-row" }, go));
+      ask ? [
+        note(acct ? `Otra cuenta de NPM: sustituye a la de ahora en todo el panel${has("clientes") ? " (también en Clientes)" : ""}.`
+          : `Tu cuenta de NPM (con la que entras en su web). Se comprueba y se guarda en el panel para todos los módulos${has("clientes") ? ": también la usa Clientes" : ""}.`),
+        el("label", { class: "fm-field" }, "Correo de NPM", email),
+        el("label", { class: "fm-field" }, "Contraseña de NPM", pw),
+        el("details", { class: "fm-howto" }, el("summary", {}, "Dirección de NPM"), el("label", { class: "fm-field" }, "API (el puerto de administración)", apiIn)),
+      ] : note(`Con la cuenta de NPM del panel: ${acct.email}${has("clientes") ? " (la misma que usa Clientes)" : ""}.`),
+      err,
+      el("div", { class: "btn-row" }, go,
+        acct ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+          npmDraft = { ...npmDraft, domain: domain.value.trim(), other: !npmDraft.other };
+          sharesSheet();
+        } }, npmDraft.other ? "Usar la de siempre" : "Usar otra cuenta") : null));
     form.onsubmit = async (ev) => {
       ev.preventDefault();
       go.disabled = true;
       go.textContent = "Conectando…";
-      npmDraft = { api: apiIn.value.trim(), domain: domain.value.trim(), email: email.value };  // si falla, sigue escrito
+      npmDraft = { ...npmDraft, api: apiIn.value.trim(), domain: domain.value.trim(), email: email.value };  // si falla, sigue escrito
       try {
         const plan = await api("/api/files/shares/npm/connect", { method: "POST",
-          body: { api: apiIn.value.trim(), domain: domain.value.trim(), email: email.value, password: pw.value } });
+          body: { domain: domain.value.trim(), api: apiIn.value.trim(), ...(ask ? { email: email.value, password: pw.value } : {}) } });
         npmConn = { api: apiIn.value.trim(), listen: s.listen, ...plan };
+        npmDraft = { ...npmDraft, other: false };
+        if (shares.guide) shares.guide.npm_account = plan.account;
+        if (plan.warnings?.length) toast(`Cuenta guardada en el panel, pero no en otro módulo: ${plan.warnings.join("; ")}`, true);
         sharesSheet();
       } catch (ex) {
         sharesSheet({ 3: ex.message });
@@ -576,18 +590,18 @@ function npmBox(g, s, error) {
     doIt.textContent = cert.value === "new" ? "Pidiendo el certificado…" : "Aplicando…";
     try {
       shares = await api("/api/files/shares/npm/apply", { method: "POST",
-        body: { api: c.api, token: c.token, domain: c.domain, cert: cert.value === "new" ? "new" : Number(cert.value) } });
+        body: { api: c.api, domain: c.domain, cert: cert.value === "new" ? "new" : Number(cert.value) } });
       npmConn = null;
       if (cur) bars();
       toast(shares.check?.ok ? "Hecho: ya funciona" : "Hecho en NPM: mira el paso 4", !shares.check?.ok);
       sharesSheet();
     } catch (ex) {
-      if (/sesión de NPM|vuelve a conectar/.test(ex.message)) npmConn = null;
+      if (/sesión de NPM|cuenta de Nginx|correo y contraseña/.test(ex.message)) npmConn = null;
       sharesSheet({ 3: ex.message });
     }
   } }, h ? "Cambiarlo en NPM" : "Crearlo en NPM");
   return el("div", { class: "fm-npm" },
-    note("Conectado a Nginx Proxy Manager. Esto es lo que se va a hacer:"),
+    note(`Conectado a Nginx Proxy Manager (${c.account?.email || "tu cuenta"}). Esto es lo que se va a hacer:`),
     el("ul", { class: "small" }, ...what.map((t) => el("li", {}, t))),
     blocked ? el("p", { class: "form-error" }, `Ese host también lleva ${h.others.join(", ")}: cambiarlo los rompería. Usa otro dominio o sepáralo a mano en NPM.`) : null,
     el("label", { class: "fm-field" }, "Certificado", cert),

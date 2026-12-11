@@ -6,10 +6,10 @@ from fastapi.responses import StreamingResponse
 
 from ... import auth
 from ...core import json_body
+from ...npm import NPMError, domain_of, npm_hint
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
 from .respond import SAFE, disposition, send_file
-from .npm import NPM, domain_of, npm_hint
 from .share import (UFW_ON, ShareError, Shares, ShareServer, check_public, firewall_hint, forward_target,
                     probe_proxies, proxies_in_docker, public_app)
 
@@ -125,7 +125,8 @@ def setup(ctx) -> APIRouter:
         reach = await probe_proxies(shares, ctx.docker, proxies, listen) if server.status()["running"] else None
         return {"ufw": ufw, "proxies": proxies, "suggest_listen": f"{gw or '0.0.0.0'}:9301",
                 "forward": forward_target(listen, proxies) if listen else "",
-                "firewall": firewall_hint(ufw, proxies, listen), "reach": reach, "npm": npm_hint(found)}
+                "firewall": firewall_hint(ufw, proxies, listen), "reach": reach, "npm": npm_hint(found),
+                "npm_account": await ctx.npm.info()}
 
     async def share_state(with_guide: bool = True) -> dict:
         out = {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check}
@@ -164,37 +165,40 @@ def setup(ctx) -> APIRouter:
         except ShareError as e:
             raise HTTPException(400, str(e))
 
-    # paso 3 desde el panel, si el proxy es Nginx Proxy Manager: la contraseña no se guarda; el token vive en la ventana
+    # paso 3 desde el panel, si el proxy es Nginx Proxy Manager, con la cuenta de NPM del panel (ctx.npm: la misma que
+    # Clientes). Con correo y contraseña, primero se guarda esa (para todo el panel).
+    def npm_errors(fn):
+        async def wrapped(request: Request):
+            try:
+                return await fn(await json_body(request))
+            except (ShareError, NPMError) as e:
+                raise HTTPException(400, str(e))
+            except (KeyError, TypeError, AttributeError):  # NPM contesta algo que no es lo de siempre
+                raise HTTPException(400, "NPM ha contestado algo inesperado: ¿es Nginx Proxy Manager?") from None
+        return wrapped
+
     @r.post("/shares/npm/connect")
-    async def npm_connect(request: Request):
-        b = await json_body(request)
-        try:
-            domain = domain_of(b.get("domain"))
-            npm = NPM(b.get("api"))
-            token = await npm.login(b.get("email"), b.get("password"))
-            return {"token": token, **await npm.plan(token, domain), "forward": await forward()}
-        except ShareError as e:
-            raise HTTPException(400, str(e))
-        except (KeyError, TypeError, AttributeError):  # NPM contesta algo que no es lo de siempre
-            raise HTTPException(400, "NPM ha contestado algo inesperado: ¿es Nginx Proxy Manager?") from None
+    @npm_errors
+    async def npm_connect(b: dict):
+        domain = domain_of(b.get("domain"))
+        warnings = []
+        if b.get("email") or b.get("password"):  # la dirección solo cuenta con la cuenta: van juntas
+            warnings = await ctx.npm.save(b.get("email"), b.get("password"), str(b.get("api") or "").strip())
+        npm, token = await ctx.npm.session()
+        return {**await npm.plan(token, domain), "forward": await forward(), "account": await ctx.npm.info(),
+                "warnings": warnings}
 
     @r.post("/shares/npm/apply")
-    async def npm_apply(request: Request):
-        b = await json_body(request)
-        try:
-            domain = domain_of(b.get("domain"))
-            if not shares.settings["enabled"] or not server.status()["running"]:
-                raise ShareError("primero el paso 1: encenderlo y que esté escuchando")
-            if not isinstance(b.get("token"), str):
-                raise ShareError("vuelve a conectar con NPM")
-            done = await NPM(b.get("api")).apply(b["token"], domain, await forward(), b.get("cert"))
-            if shares.set_settings({"url": f"https://{domain}"}):
-                await server.reload()
-            await check_public(shares)
-        except ShareError as e:
-            raise HTTPException(400, str(e))
-        except (KeyError, TypeError, AttributeError):
-            raise HTTPException(400, "NPM ha contestado algo inesperado: ¿es Nginx Proxy Manager?") from None
+    @npm_errors
+    async def npm_apply(b: dict):
+        domain = domain_of(b.get("domain"))
+        if not shares.settings["enabled"] or not server.status()["running"]:
+            raise ShareError("primero el paso 1: encenderlo y que esté escuchando")
+        npm, token = await ctx.npm.session()
+        done = await npm.apply(token, domain, await forward(), b.get("cert"))
+        if shares.set_settings({"url": f"https://{domain}"}):
+            await server.reload()
+        await check_public(shares)
         return {**await share_state(), "npm_done": done}
 
     @r.delete("/shares/{token}")

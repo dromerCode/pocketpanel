@@ -398,7 +398,8 @@ def test_panel_api_guide(api):
     assert "guide" not in api.get("/api/files/shares").json()
     g = api.put("/api/files/shares/settings", json={"listen": "0.0.0.0:9301"}).json()["guide"]
     assert g == {"ufw": False, "proxies": [], "suggest_listen": "0.0.0.0:9301",
-                 "forward": "http://<IP de este servidor>:9301", "firewall": None, "reach": None, "npm": None}
+                 "forward": "http://<IP de este servidor>:9301", "firewall": None, "reach": None, "npm": None,
+                 "npm_account": None}
 
     async def npm():
         return [{"Names": ["/proxy"], "Image": "jc21/nginx-proxy-manager", "State": "running",
@@ -586,12 +587,12 @@ class FakeNPM:
         return httpx.Response(404, json={"error": {"message": "Not Found"}})
 
     def npm(self):
-        from app.modules.files.npm import NPM
+        from app.npm import NPM
         return NPM("http://127.0.0.1:81", httpx.AsyncClient(transport=httpx.MockTransport(self.handler)))
 
 
 def test_npm_inputs_and_hint():
-    from app.modules.files.npm import NPMError, api_of, domain_of, npm_hint
+    from app.npm import NPMError, api_of, domain_of, npm_hint
     assert api_of("http://127.0.0.1:81") == api_of("http://127.0.0.1:81/api/") == "http://127.0.0.1:81/api"
     for bad in ("", "ftp://x", "http://x/otra", "127.0.0.1:81", "http://x/?a=1"):
         with pytest.raises(NPMError):
@@ -611,7 +612,7 @@ def test_npm_inputs_and_hint():
 
 
 async def test_npm_plan_and_apply():
-    from app.modules.files.npm import ADVANCED, NPMError
+    from app.npm import ADVANCED, NPMError
     fake = FakeNPM()
     npm = fake.npm()
     with pytest.raises(NPMError, match="correo y contraseña"):
@@ -651,7 +652,7 @@ async def test_npm_plan_and_apply():
 
 
 async def test_npm_errors():
-    from app.modules.files.npm import NPM, NPMError
+    from app.npm import NPM, NPMError
     for transport, words in ((httpx.MockTransport(lambda r: httpx.Response(200, text="<html>")), "no parece"),
                              (httpx.MockTransport(lambda r: httpx.Response(500, text="x")), "error 500"),
                              (httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError("no"))), "no conecta")):
@@ -662,28 +663,34 @@ async def test_npm_errors():
 def test_panel_api_npm(api, monkeypatch):
     from app.modules.files import api as files_api
     fake = FakeNPM()
-    monkeypatch.setattr(files_api, "NPM", lambda url: fake.npm())
+    ctx = api.app.state.ctx
+    ctx.npm.make = lambda url: fake.npm()
     checks = []
 
     async def check(shares, client=None):
         checks.append(shares.settings["url"])
         shares.check = {"ok": True, "at": 0, "detail": "", "url": shares.settings["url"], "listen": shares.settings["listen"]}
     monkeypatch.setattr(files_api, "check_public", check)
-    ctx = api.app.state.ctx
 
     async def docker():
         return []
     ctx.docker.containers = docker
-    body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com", "email": "yo@example.com", "password": "bien"}
-    r = api.post("/api/files/shares/npm/connect", json={**body, "password": "mal"})
-    assert r.status_code == 400 and "contraseña" in r.json()["detail"]
+    body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com"}
+    r = api.post("/api/files/shares/npm/connect", json=body)  # sin cuenta todavía
+    assert r.status_code == 400 and "conecta primero" in r.json()["detail"]
+    r = api.post("/api/files/shares/npm/connect", json={**body, "email": "yo@example.com", "password": "mal"})
+    assert r.status_code == 400 and "contraseña" in r.json()["detail"] and ctx.npm.saved() is None  # mala: no se guarda
     assert api.post("/api/files/shares/npm/connect", json={**body, "domain": "x"}).status_code == 400
     port = free_port()
     api.put("/api/files/shares/settings", json={"enabled": True, "listen": f"127.0.0.1:{port}"})
-    plan = api.post("/api/files/shares/npm/connect", json=body).json()
-    assert plan["token"] == "TOK" and plan["host"]["id"] == 2 and plan["forward"] == f"http://127.0.0.1:{port}"
-    apply = {"api": body["api"], "domain": body["domain"], "token": "TOK", "cert": 3}
-    assert api.post("/api/files/shares/npm/apply", json={**apply, "token": None}).status_code == 400
+    plan = api.post("/api/files/shares/npm/connect", json={**body, "email": "yo@example.com", "password": "bien"}).json()
+    assert plan["host"]["id"] == 2 and plan["forward"] == f"http://127.0.0.1:{port}" and "token" not in plan
+    assert plan["account"] == {"email": "yo@example.com", "api": ""}  # la contraseña nunca sale
+    assert ctx.npm.saved()["password"] == "bien"
+    # ya guardada: la próxima vez basta el dominio, y la guía la enseña (sin contraseña)
+    assert api.post("/api/files/shares/npm/connect", json=body).json()["host"]["id"] == 2
+    assert api.get("/api/files/shares", params={"guide": 1}).json()["guide"]["npm_account"]["email"] == "yo@example.com"
+    apply = {"api": body["api"], "domain": body["domain"], "cert": 3}
     v = api.post("/api/files/shares/npm/apply", json=apply).json()
     assert v["npm_done"] == {"id": 2, "created": False} and v["settings"]["url"] == "https://archivos.example.com"
     assert checks == ["https://archivos.example.com"] and v["check"]["ok"]
@@ -698,13 +705,13 @@ def test_panel_api_npm(api, monkeypatch):
 def test_panel_api_npm_odd_answers(api, monkeypatch):
     """Un NPM que contesta otra cosa (o un contenedor sin imagen) da 400 con un mensaje, nunca 500."""
     from app.modules.files import api as files_api
-    from app.modules.files.npm import npm_hint
+    from app.npm import npm_hint
     from app.modules.files.share import proxies_in_docker
     odd = [{"Names": ["/x"], "Image": None, "State": "running"}]
     assert npm_hint(odd) is None and proxies_in_docker(odd) == []
     fake = FakeNPM()
     fake.hosts = {"no": "es una lista"}
-    monkeypatch.setattr(files_api, "NPM", lambda url: fake.npm())
+    api.app.state.ctx.npm.make = lambda url: fake.npm()
     body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com", "email": "yo@example.com", "password": "bien"}
     r = api.post("/api/files/shares/npm/connect", json=body)
     assert r.status_code == 400 and "inesperado" in r.json()["detail"]
