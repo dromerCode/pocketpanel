@@ -408,11 +408,15 @@ function progress(text, pct = null, onlog = null) {
 const EXPIRES = [["3600", "1 hora"], ["86400", "1 día"], ["604800", "7 días"], ["2592000", "30 días"], ["", "Permanente"]];
 const shareOn = () => !!(shares?.settings.enabled && shares.settings.url);
 
-async function loadShares() {
+let sharesError = "";
+const openShares = async () => { await loadShares(true); sharesSheet(); };
+async function loadShares(guide = false) {
   try {
-    shares = await api("/api/files/shares");
+    shares = await api(`/api/files/shares${guide ? "?guide=1" : ""}`);  // la guía (Docker, ufw) solo al abrir 🔗
+    sharesError = "";
   } catch (e) {
-    if (e.message !== "no autenticado") toast(e.message, true);
+    sharesError = e.message;
+    if (e.message !== "no autenticado" && !guide) toast(e.message, true);
   }
   if (cur) bars();
   return shares;
@@ -441,7 +445,7 @@ function shareSelected() {
 }
 
 function shareDialog(p, e) {
-  if (!shareOn()) return sharesSheet();
+  if (!shareOn()) return openShares();
   const exp = el("select", {}, ...EXPIRES.map(([v, t]) => el("option", { value: v }, t)));
   exp.value = "604800";
   const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "Sin contraseña", maxlength: 200 });
@@ -473,7 +477,7 @@ function shareDialog(p, e) {
 
 function shareCreated(l) {
   sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`, linkBox(l.url),
-    el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: sharesSheet }, "Ver todos los enlaces")));
+    el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: openShares }, "Ver todos los enlaces")));
   copyText(l.url).then((ok) => ok && toast("Enlace copiado"));
 }
 
@@ -501,33 +505,42 @@ function cmdBox(text, terminal = false) {
 
 const note = (...t) => el("p", { class: "muted small" }, ...t);
 
-async function saveShareSettings(body, err) {
-  err.textContent = "";
+/** Guarda ajustes y vuelve a pintar la guía; un error sale en el paso `step`. */
+async function saveShareSettings(body, step) {
   try {
     shares = await api("/api/files/shares/settings", { method: "PUT", body });
     if (cur) bars();
-    sharesSheet();
     return true;
   } catch (ex) {
-    err.textContent = ex.message;
+    sharesSheet({ [step]: ex.message });
     return false;
   }
 }
 
-function sharesSheet() {
-  const s = shares?.settings || { enabled: false, url: "", listen: "" };
-  const st = shares?.status || {};
-  const g = shares?.guide || {};
-  const chk = shares?.check;
-  const checked = !!chk?.ok && chk.url === s.url;
+function sharesSheet(errors = {}) {
+  if (!shares?.settings) {  // sin datos no se enseña nada que se pueda guardar encima de lo que hay
+    return sheet("Compartir", "Enlaces públicos a archivos y carpetas", el("p", { class: "form-error" },
+      `No se ha podido cargar: ${sharesError || "error desconocido"}`),
+    el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+      await loadShares(true);
+      sharesSheet();
+    } }, "Reintentar")));
+  }
+  const s = shares.settings;
+  const st = shares.status || {};
+  const g = shares.guide || {};
+  const chk = shares.check;
+  const same = !!chk && chk.url === s.url && chk.listen === s.listen;
+  const checked = same && chk.ok;
 
   // 1 · encender y dónde escucha
   const on = el("input", { type: "checkbox", role: "switch", checked: s.enabled });
   const listen = el("input", { value: s.listen || g.suggest_listen || "", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
-  const err1 = el("p", { class: "form-error", role: "alert" });
+  const err1 = el("p", { class: "form-error", role: "alert" }, errors[1] || "");
   const save1 = el("button", { class: "btn btn-primary btn-sm", type: "button", onclick: async () => {
     save1.disabled = true;
-    if (!await saveShareSettings({ enabled: on.checked, listen: listen.value.trim() }, err1)) save1.disabled = false;
+    save1.textContent = "Guardando…";
+    if (await saveShareSettings({ enabled: on.checked, listen: listen.value.trim() }, 1)) sharesSheet();
   } }, "Guardar");
   const st1 = st.error ? "bad" : st.running ? "ok" : "todo";
   const proxy = g.proxies?.[0];
@@ -550,7 +563,7 @@ function sharesSheet() {
     step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", checked ? "ok" : "todo",
       note(`Este servidor tiene ufw activo y tu proxy va en Docker (${g.firewall.proxies.map((p) => `${p.name}, ${p.ip}`).join("; ")}): hasta que lo dejes pasar no llegará al puerto ${g.firewall.port}. La regla solo abre ese puerto a ese contenedor.`),
       cmdBox(g.firewall.command, true),
-      note("Ejecútala una vez (pide la contraseña de sudo). El panel no puede hacerlo por ti: no tiene root, y mejor así. Si ya la pusiste, sigue."));
+      note("Ejecútala una vez (pide la contraseña de sudo). El panel no puede hacerlo por ti: no tiene root, y mejor así. Si ya la pusiste, sigue: el paso 4 dirá si llega. Si recreas el proxy y cambia de IP, habrá que ponerla otra vez."));
   } else {
     step2 = stepBox(2, "Cortafuegos", "skip",
       note(g.ufw ? "ufw está activo pero no veo tu proxy en Docker: si va en otra máquina, deja pasar su IP a este puerto."
@@ -574,30 +587,24 @@ function sharesSheet() {
 
   // 4 · URL pública y comprobar
   const url = el("input", { value: s.url, placeholder: "https://archivos.tudominio.com", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
-  const err4 = el("p", { class: "form-error", role: "alert" });
+  const err4 = el("p", { class: "form-error", role: "alert" }, errors[4] || "");
   const test = el("button", { class: "btn btn-primary btn-sm", type: "button", onclick: async () => {
-    test.disabled = true;
+    test.disabled = true;  // hasta que se vuelva a pintar: una comprobación cada vez
     test.textContent = "Comprobando…";
-    if (url.value.trim() !== s.url && !await saveShareSettings({ url: url.value.trim() }, err4)) {
-      test.disabled = false;
-      test.textContent = "Guardar y comprobar";
-      return;
-    }
+    if (url.value.trim() !== s.url && !await saveShareSettings({ url: url.value.trim() }, 4)) return;
     try {
       shares = await api("/api/files/shares/check", { method: "POST" });
       if (cur) bars();
       toast(shares.check?.ok ? "Funciona" : "No llega: mira el paso 4", !shares.check?.ok);
       sharesSheet();
     } catch (ex) {
-      err4.textContent = ex.message;
-      test.disabled = false;
-      test.textContent = "Guardar y comprobar";
+      sharesSheet({ 4: ex.message });
     }
   } }, "Guardar y comprobar");
-  const st4 = checked ? "ok" : chk && chk.url === s.url ? "bad" : "todo";
+  const st4 = checked ? "ok" : same ? "bad" : "todo";
   const step4 = stepBox(4, "Poner la URL pública y comprobar", st4,
     el("label", { class: "fm-field" }, "URL pública (con https, sin ruta)", url),
-    chk && chk.url === s.url
+    same
       ? el("p", { class: chk.ok ? "muted small" : "form-error" }, `${chk.ok ? "✓" : "✗"} ${chk.detail} · ${when(chk.at)}`)
       : note("El panel abre tu URL como lo haría cualquiera y comprueba que llega aquí (DNS, certificado, proxy y cortafuegos)."),
     err4, el("div", { class: "btn-row" }, test));
@@ -626,7 +633,7 @@ function sharesSheet() {
         } catch (ex) {
           return toast(ex.message, true);
         }
-        await loadShares();
+        await loadShares(true);
         sharesSheet();
       } }, "Quitar")))))
     : note("Aún no hay enlaces.");
@@ -859,7 +866,7 @@ export function init() {
   $("fm-root").onchange = (ev) => go(ev.target.value);
   $("fm-up").onclick = () => cur?.parent && go(cur.parent);
   $("fm-new").onclick = () => cur && newItem();
-  $("fm-shares").onclick = async () => { await loadShares(); sharesSheet(); };
+  $("fm-shares").onclick = openShares;
   $("fm-upload-btn").onclick = () => $("fm-upload").click();
   $("fm-upload").onchange = (ev) => { upload(ev.target.files); ev.target.value = ""; };
   $("fm-sel-clear").onclick = () => { sel.clear(); select(null, "none"); };

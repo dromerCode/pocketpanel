@@ -62,8 +62,11 @@ def test_listen_and_settings(tmp_path):
         s.set_settings({"enabled": True})
     with pytest.raises(ShareError):
         s.set_settings({"url": "archivos.midominio.com"})
-    with pytest.raises(ShareError):  # sin ruta: las páginas usan /s/… desde la raíz
-        s.set_settings({"url": "https://x.example/archivos"})
+    for bad in ("https://x.example/archivos", "https://x.example:99999", "https://x:abc", "https://[bad"):
+        with pytest.raises(ShareError):  # sin ruta (las páginas usan /s/… desde la raíz) y con un puerto posible
+            s.set_settings({"url": bad})
+    s.set_settings({"url": "https://x.example:8443"})
+    s.set_settings({"url": ""})
     assert s.set_settings({"enabled": True, "listen": "0.0.0.0:9301"}) is True  # paso 1: la URL llega en el 4
     with pytest.raises(ShareError, match="URL pública"):
         s.create("/h/a.txt", False)
@@ -384,12 +387,69 @@ def test_firewall_hint_only_with_ufw_and_a_proxy_in_docker():
     assert firewall_hint(True, found, "") is None
 
 
-def test_panel_api_guide_never_breaks_the_list(api):
-    # en los tests no hay SSH ni Docker: la guía sale sin pistas, pero sale
+def test_panel_api_guide(api):
+    ctx = api.app.state.ctx
+
+    async def broken(*a, **kw):
+        raise ConnectionError("sin Docker ni SSH")
+    ctx.docker.containers = broken
+    ctx.ssh.run = broken
+    # sin SSH ni Docker la guía sale sin pistas, pero sale; y solo si se pide (Archivos no pregunta a Docker siempre)
+    assert "guide" not in api.get("/api/files/shares").json()
     g = api.put("/api/files/shares/settings", json={"listen": "0.0.0.0:9301"}).json()["guide"]
     assert g == {"ufw": False, "proxies": [], "suggest_listen": "0.0.0.0:9301",
                  "forward": "http://<IP de este servidor>:9301", "firewall": None}
-    assert api.get("/api/files/shares").json()["guide"]["forward"] == "http://<IP de este servidor>:9301"
+
+    async def npm():
+        return [{"Names": ["/proxy"], "Image": "jc21/nginx-proxy-manager", "State": "running",
+                 "Ports": [{"PublicPort": 443}],
+                 "NetworkSettings": {"Networks": {"bridge": {"IPAddress": "172.17.0.3", "Gateway": "172.17.0.1"}}}}]
+
+    async def ufw(cmd, **kw):
+        return "on\n"
+    ctx.docker.containers, ctx.ssh.run = npm, ufw
+    g = api.get("/api/files/shares", params={"guide": 1}).json()["guide"]
+    assert g["suggest_listen"] == "172.17.0.1:9301" and g["forward"] == "http://172.17.0.1:9301"
+    assert g["firewall"]["command"].startswith("sudo ufw allow from 172.17.0.3 to any port 9301 proto tcp")
+    # comprobar: apagado da 400 (con el mensaje), no 500
+    r = api.post("/api/files/shares/check")
+    assert r.status_code == 400 and "paso 1" in r.json()["detail"]
+
+
+def test_proxies_prefer_the_ones_publishing_web_ports():
+    from app.modules.files.share import proxies_in_docker
+
+    def c(name, ports, ip):
+        return {"Names": [f"/{name}"], "Image": "x", "State": "running", "Ports": ports,
+                "NetworkSettings": {"Networks": {"n": {"IPAddress": ip, "Gateway": "10.0.0.1"}}}}
+    both = [c("npm-tools", [], "10.0.0.5"), c("caddy", [{"PublicPort": 443}, {"PublicPort": 80}], "10.0.0.6")]
+    assert proxies_in_docker(both) == [{"name": "caddy", "ip": "10.0.0.6", "gateway": "10.0.0.1"}]
+    assert proxies_in_docker(both[:1]) == [{"name": "npm-tools", "ip": "10.0.0.5", "gateway": "10.0.0.1"}]
+
+
+async def test_check_overlapping_and_stale(tree):
+    from app.modules.files.share import check_public
+    files, shares, c = make(tree)
+    shares.settings.update(enabled=True, listen="127.0.0.1:9301")
+    gate = asyncio.Event()
+
+    class Slow(FakeHTTP):
+        async def get(self, url):
+            await gate.wait()
+            return await super().get(url)
+    first = asyncio.create_task(check_public(shares, Slow(c.app)))
+    await asyncio.sleep(0)
+    second = await check_public(shares, FakeHTTP(c.app))  # mientras la otra espera: cada una con su código
+    gate.set()
+    assert second["ok"] and (await first)["ok"] and shares.challenges == set()
+    # si cambian los ajustes mientras se comprueba, el resultado no se guarda
+    gate.clear()
+    shares.check = None
+    late = asyncio.create_task(check_public(shares, Slow(c.app)))
+    await asyncio.sleep(0)
+    shares.settings["listen"] = "127.0.0.1:9302"
+    gate.set()
+    assert (await late)["ok"] and shares.check is None
 
 
 def test_forward_target():
@@ -427,7 +487,7 @@ async def test_check_public_end_to_end(tree):
     fake = FakeHTTP(c.app)
     r = await check_public(shares, fake)
     assert r["ok"] and fake.urls[0].startswith("https://x.example/.well-known/pocketpanel-share/")
-    assert shares.challenge is None and Shares(str(tree / "data")).check["ok"]  # se guarda
+    assert shares.challenges == set() and Shares(str(tree / "data")).check["ok"]  # se guarda
     # el código no sirve dos veces, ni uno inventado: contesta como un enlace que no existe
     assert c.get("/" + fake.urls[0].split("/", 3)[3]).status_code == 404
     assert c.get("/.well-known/pocketpanel-share/inventado").status_code == 404

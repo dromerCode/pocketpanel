@@ -371,6 +371,7 @@ export function show(args = []) {
     if (text) {
       const s = open();
       if (s) s.typeOnce = text;
+      else copyText(text);  // sin sitio para otra sesión: al menos lo tienes copiado para pegarlo en una
       return;
     }
   }
