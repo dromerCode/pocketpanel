@@ -137,6 +137,9 @@
 .as-step > :not(b) { grid-column: 2; min-width: 0; }
 .as-alt { margin: 0; color: var(--muted); }
 .as-alt a { color: var(--muted); }
+.as-device-code { font-size: 22px; font-weight: 700; letter-spacing: 2px; padding: 4px 10px; border-radius: 8px;
+  font-family: var(--mono); background: var(--surface-2); border: 1px solid var(--line); user-select: all; }
+.as-note { margin: 0; }
 .as-pre { white-space: pre-wrap; font-size: 13px; }
 .as-field { display: flex; flex-direction: column; gap: 6px; }
 .as-field > b { font-size: 13px; color: var(--muted); font-weight: 600; }

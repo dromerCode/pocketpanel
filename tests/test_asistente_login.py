@@ -107,3 +107,41 @@ async def test_url_split_across_reads_is_not_cut():
     p.show("ponse_type=code\r\n")
     assert await s.wait_url(1) == "https://accounts.example.com/o/auth?a=1&response_type=code"
     s.close()
+
+
+class DeviceEng:
+    """Login por código de dispositivo (Codex): el CLI da un enlace y un código que se escribe en la página."""
+    login_url = re.compile(r"https://auth\.example\.com/\S+")
+    login_device = re.compile(r"\b[A-Z0-9]{4,5}-[A-Z0-9]{4,6}\b")
+    login_keys = ()
+
+
+async def test_device_code_waits_for_the_code_after_the_url():
+    p = Pty()
+    s = LoginSession(DeviceEng(), p, checker([]))
+    p.show("1. Open this link\r\n   \x1b[94mhttps://auth.example.com/codex/device\x1b[0m\r\n\r\n")
+    await asyncio.sleep(0.05)
+    assert s.url == "https://auth.example.com/codex/device" and await s.wait_url(0.05) is None  # falta el código
+    p.show("2. Enter this one-time code\r\n   \x1b[94mV6JD-GF1DC\x1b[0m\r\n")
+    assert await s.wait_url(1) == "https://auth.example.com/codex/device" and s.code == "V6JD-GF1DC"
+    s.close()
+
+
+async def test_device_code_login_is_awaited_without_typing():
+    p = Pty()
+    s = LoginSession(DeviceEng(), p, checker([False, True]), poll=0.01)
+    p.show("https://auth.example.com/codex/device\r\nAB12-CD34E\r\n")
+    await s.wait_url(1)
+    assert await s.wait_login(timeout=1) == (True, "") and p.written == [] and p.closed
+
+
+async def test_device_code_still_waiting_or_cli_gone():
+    p = Pty()
+    s = LoginSession(DeviceEng(), p, checker([]), poll=0.01)
+    p.show("https://auth.example.com/codex/device\r\nAB12-CD34E\r\n")
+    await s.wait_url(1)
+    assert await s.wait_login(timeout=0.05) == (False, "")  # aún no: el navegador sigue a medias
+    p.show("Error logging in: device code expired\r\n")
+    p.show("")
+    ok, msg = await s.wait_login(timeout=1)
+    assert not ok and "expired" in msg

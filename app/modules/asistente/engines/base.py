@@ -85,9 +85,11 @@ class Engine:
     login_site = ""           # dónde se entra en el login guiado («Google», «Claude»)
     login_url = re.compile(r"https://\S+")  # el enlace que pinta el CLI al iniciar sesión
     login_keys: tuple = ()    # (texto, teclas): menús que salen antes del enlace y cómo contestarlos
+    login_device = None       # regex del código que hay que escribir en la página (login por código de dispositivo)
     install_hint = ""         # cómo se instala en el servidor
     read_tools = True         # en «Solo mirar» puede ejecutar comandos que no cambian nada
     login_optional = False    # funciona sin cuenta: la ficha no pide iniciar sesión, solo ofrece conectar una
+    note = ""                 # aviso que sale en su ficha de ⚙
     level_help = {"read": "Solo mirar", "edit": "Editar archivos", "all": "Todo"}
 
     def __init__(self):
@@ -149,7 +151,8 @@ class Engine:
                 "efforts": list(self.efforts), "key": bool(self.key_env), "key_help": self.key_help,
                 "login_steps": list(self.login_steps), "level_help": self.level_help,
                 "login_site": self.login_site, "install_hint": self.install_hint,
-                "login_optional": self.login_optional}
+                "login_optional": self.login_optional, "device_code": self.login_device is not None,
+                "note": self.note}
 
 
 class Resolver:

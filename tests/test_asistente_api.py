@@ -85,7 +85,7 @@ class DeadPty:
 
 def test_engines_list_with_status(app_):
     r = app_.get("/api/asistente/engines").json()
-    assert [e["id"] for e in r] == ["claude", "agy", "opencode"]
+    assert [e["id"] for e in r] == ["claude", "agy", "opencode", "codex"]
     agy = r[1]
     assert agy["enabled"] and agy["status"]["logged_in"] and agy["level"] == "read" and agy["efforts"] == []
     assert r[0]["default"] is True
@@ -325,7 +325,7 @@ def test_guided_login(app_, monkeypatch):
     monkeypatch.setattr(ssh_mod.SSH, "process", process)
     monkeypatch.setattr(ssh_mod.SSH, "run", run)
     r = app_.post("/api/asistente/engines/agy/login").json()
-    assert r == {"url": "https://accounts.google.com/o/oauth2/auth?x=1", "site": "Google"}
+    assert r == {"url": "https://accounts.google.com/o/oauth2/auth?x=1", "site": "Google", "code": None}
     assert app_.post("/api/asistente/engines/agy/login/code", json={"code": ""}).status_code == 400
     logged.append(1)
     r = app_.post("/api/asistente/engines/agy/login/code", json={"code": "4/abc"}).json()
@@ -334,6 +334,46 @@ def test_guided_login(app_, monkeypatch):
     assert gone.status_code == 400 and "caducado" in gone.json()["detail"]
     assert app_.delete("/api/asistente/engines/agy/login").json() == {"stopped": True}
     assert app_.post("/api/asistente/engines/nope/login").status_code == 404
+
+
+class DevicePty(LoginPty):
+    """El login de Codex de mentira: enlace y código de una vez; luego espera a que se entre en la página."""
+    def __init__(self):
+        self.stdout, self.stdin = self, self
+        self.q = asyncio.Queue()
+        self.q.put_nowait("1. Open this link\r\n   https://auth.openai.com/codex/device\r\n"
+                          "2. Enter this one-time code\r\n   V6JD-GF1DC\r\n")
+        self.written = []
+
+
+def test_guided_device_login(app_, monkeypatch):
+    from app import ssh as ssh_mod
+    pty, logged, cmds = DevicePty(), [], []
+
+    async def process(self, cmd, **kw):
+        cmds.append(cmd)
+        return pty
+
+    old_run = ssh_mod.SSH.run
+
+    async def run(self, cmd, timeout=15, input=None):
+        if cmd.startswith("if ") and "login status" in cmd:
+            return "login:yes\n" if logged else ""
+        return await old_run(self, cmd, timeout, input)
+
+    monkeypatch.setattr(ssh_mod.SSH, "process", process)
+    monkeypatch.setattr(ssh_mod.SSH, "run", run)
+    monkeypatch.setattr("app.modules.asistente.api.LOGIN_WAIT", 0.3)
+    with app_:  # un solo bucle de eventos para todas las peticiones (como en el servidor): la PTY sigue viva
+        r = app_.post("/api/asistente/engines/codex/login").json()
+        assert r == {"url": "https://auth.openai.com/codex/device", "site": "ChatGPT", "code": "V6JD-GF1DC"}
+        assert cmds[0].endswith("login --device-auth")
+        assert app_.post("/api/asistente/engines/codex/login/wait").json() == {"ok": False, "msg": "", "retry": True}
+        logged.append(1)
+        assert app_.post("/api/asistente/engines/codex/login/wait").json() == {"ok": True, "msg": "", "retry": False}
+        assert pty.written == []  # no se le teclea nada
+        gone = app_.post("/api/asistente/engines/codex/login/wait")
+        assert gone.status_code == 400 and "caducado" in gone.json()["detail"]
 
 
 def test_ollama_detect_and_add(app_, monkeypatch):

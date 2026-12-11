@@ -23,6 +23,7 @@ from .store import ChatStore
 from .uploads import MAX_BYTES, clean_old, safe_name
 
 log = logging.getLogger("pocketpanel.asistente")
+LOGIN_WAIT = 45  # segundos que espera cada petición del login por código de dispositivo
 
 DIAGNOSIS = """Diagnóstico completo del servidor
 
@@ -131,7 +132,7 @@ class Asistente:
         if not url:
             self.login_stop(eid)
             raise ValueError("No ha salido el enlace para iniciar sesión" + (f":\n{s.tail()}" if s.tail() else "."))
-        return {"url": url, "site": engine.login_site}
+        return {"url": url, "site": engine.login_site, "code": s.code}
 
     async def login_code(self, eid: str, code: str) -> dict:
         s = self.logins.get(eid)
@@ -140,6 +141,16 @@ class Asistente:
         if not code.strip() or len(code) > 2000:
             raise ValueError("Pega el código que te ha dado la página.")
         ok, msg = await s.send_code(code)
+        if ok or s.ended.is_set():
+            self.logins.pop(eid, None)
+        return {"ok": ok, "msg": msg, "retry": not ok and not s.ended.is_set()}
+
+    async def login_wait(self, eid: str) -> dict:
+        """Login por código de dispositivo: espera un rato a que el usuario acabe en la página (el móvil repite)."""
+        s = self.logins.get(eid)
+        if not s:
+            raise ValueError("El inicio de sesión ha caducado: vuelve a empezar.")
+        ok, msg = await s.wait_login(LOGIN_WAIT)
         if ok or s.ended.is_set():
             self.logins.pop(eid, None)
         return {"ok": ok, "msg": msg, "retry": not ok and not s.ended.is_set()}
@@ -266,6 +277,14 @@ def setup(ctx) -> APIRouter:
         known(eid)
         try:
             return await a.login_code(eid, str((await json_body(request)).get("code") or ""))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @r.post("/api/asistente/engines/{eid}/login/wait", dependencies=authed)
+    async def login_wait(eid: str):
+        known(eid)
+        try:
+            return await a.login_wait(eid)
         except ValueError as e:
             raise HTTPException(400, str(e))
 

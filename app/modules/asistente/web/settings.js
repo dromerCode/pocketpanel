@@ -1,6 +1,6 @@
 // ⚙ del Asistente IA: una tarjeta por motor (encender, estado, iniciar sesión, permisos, modelo), el motor por
 // defecto y el resumen diario. Cada cambio se guarda solo y solo manda lo tocado (PUT parcial a /api/asistente/config).
-import { api, el, toast } from "/js/api.js";
+import { api, copyText, el, toast } from "/js/api.js";
 import { loadModels } from "./picker.js";
 import { ollamaBlock } from "./ollama.js";
 
@@ -122,10 +122,13 @@ function engineCard(e, ctx) {
       state.prepend(el("button", { type: "button", class: "btn btn-sm", onclick: loginFlow }, "Probar otra vez"));
       return;
     }
+    let stopped = false;
     const cancel = () => {
+      stopped = true;
       api(`/api/asistente/engines/${e.id}/login`, { method: "DELETE" }).catch(() => {});
       loginStart();
     };
+    if (r.code) return deviceFlow(r, cancel, () => stopped);
     const code = el("input", { type: "text", placeholder: "Pega aquí el código", autocapitalize: "off", autocomplete: "off",
       spellcheck: "false", "aria-label": "Código de inicio de sesión" });
     const send = el("button", { type: "button", class: "btn btn-primary" }, "Entrar");
@@ -164,6 +167,49 @@ function engineCard(e, ctx) {
             onclick: () => setTimeout(() => code.focus(), 300) }, `Abrir ${r.site || "la página"} ↗`)),
         step2),
       altLinks(cancel));
+  }
+
+  // Código de dispositivo (Codex): se escribe en la página y el panel espera a que haya sesión
+  function deviceFlow(r, cancel, stopped) {
+    const err = el("p", { class: "form-error", role: "alert" });
+    const wait = el("li", { class: "as-step" }, el("b", {}, "Esperando a que termines en la página…"),
+      el("span", { class: "muted small" }, el("span", { class: "spinner" }), " se comprueba solo"), err);
+    state.replaceChildren(
+      el("ol", { class: "as-steps" },
+        el("li", { class: "as-step" }, el("b", {}, `Entra con tu cuenta de ${r.site || e.label}`),
+          el("a", { class: "btn btn-primary as-big", href: r.url, target: "_blank", rel: "noopener" }, `Abrir ${r.site || "la página"} ↗`)),
+        el("li", { class: "as-step" }, el("b", {}, "Escribe allí este código"),
+          el("div", { class: "as-inline" }, el("code", { class: "as-device-code" }, r.code),
+            el("button", { type: "button", class: "btn btn-sm", onclick: async () => {
+              const ok = await copyText(r.code);
+              toast(ok ? "Código copiado" : "No se ha podido copiar: cópialo a mano", !ok);
+            } }, "Copiar"))),
+        wait),
+      altLinks(cancel));
+    (async () => {
+      while (!stopped() && state.contains(wait)) {
+        let res;
+        try {
+          res = await api(`/api/asistente/engines/${e.id}/login/wait`, { method: "POST" });
+        } catch (x) {
+          if (/caducado/.test(x.message)) return loginStart();
+          err.textContent = x.message;
+          await new Promise((ok) => setTimeout(ok, 3000));
+          continue;
+        }
+        if (stopped()) return;
+        if (res.ok) {
+          toast(`Sesión iniciada en ${e.label}`);
+          ctx.changed();
+          return check();
+        }
+        if (!res.retry) {  // el programa se ha cerrado (código caducado…): hay que empezar otra vez
+          wait.replaceChildren(el("b", {}, "No se ha podido iniciar sesión"), el("p", { class: "form-error as-pre" }, res.msg),
+            el("button", { type: "button", class: "btn btn-primary as-big", onclick: loginFlow }, "Volver a empezar"));
+          return;
+        }
+      }
+    })();
   }
 
   // --- permisos y modelo ---
@@ -214,7 +260,7 @@ function engineCard(e, ctx) {
       el("label", {}, "HOME en el servidor", adv.home), el("label", {}, "Carpeta de trabajo", adv.cwd),
       el("label", {}, "Ruta del programa", adv.bin)));
 
-  node.append(head, state,
+  node.append(head, e.note ? el("p", { class: "muted small as-note" }, e.note) : null, state,
     el("div", { class: "as-field" }, el("b", {}, "Qué puede hacer"), levels, help),
     el("div", { class: "as-field" }, el("b", {}, "Modelo"), el("div", { class: "as-inline" }, model, effort)),
     more);
