@@ -137,6 +137,9 @@
 .as-step > :not(b) { grid-column: 2; min-width: 0; }
 .as-alt { margin: 0; color: var(--muted); }
 .as-alt a { color: var(--muted); }
+.as-device-code { font-size: 22px; font-weight: 700; letter-spacing: 2px; padding: 4px 10px; border-radius: 8px;
+  font-family: var(--mono); background: var(--surface-2); border: 1px solid var(--line); user-select: all; }
+.as-note { margin: 0; }
 .as-pre { white-space: pre-wrap; font-size: 13px; }
 .as-field { display: flex; flex-direction: column; gap: 6px; }
 .as-field > b { font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -152,3 +155,9 @@
 .as-row label.inline { flex: 1 1 140px; }
 .as-row label.inline > input, .as-row label.inline > select { flex: 1; }
 .as-checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.form label.as-check { display: flex; gap: 8px; align-items: center; color: var(--text); font-size: 14px; }
+.form .as-check input { width: auto; height: auto; padding: 0; margin: 0; flex: none; }
+.as-ollama pre { word-break: break-all; }
+.as-ollama .as-inline { flex-wrap: wrap; }
+.as-ollama .as-inline input { flex: 1 1 180px; min-width: 0; }
+.as-ollama .help, .as-ollama .as-status { overflow-wrap: anywhere; }

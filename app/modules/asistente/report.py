@@ -39,7 +39,7 @@ RULES_TOOLS = """SOLO LECTURA. No reinicies, no actualices, no borres ni cambies
 lo decidirá el administrador. Los datos ya van abajo, así que ejecutar comandos es opcional: si puedes lanzar comandos
 de solo lectura (docker ps/logs/inspect, df…), úsalos para entender mejor lo que veas; si no te dejan o no puedes,
 no insistas y responde igualmente con los datos de abajo. No hagas un plan: responde directamente."""
-# Para los motores que en «Solo mirar» no pueden ejecutar nada (agy): si se les deja probar, se quedan sin responder
+# Para los motores que en «Solo mirar» no pueden ejecutar nada (agy, OpenCode): si se les deja probar, se quedan sin responder
 RULES_NO_TOOLS = """SOLO LECTURA y SIN HERRAMIENTAS: no puedes ejecutar comandos ni leer archivos, así que no lo
 intentes. Todo lo que necesitas son los datos de abajo: respóndeme directamente con ellos. No hagas un plan."""
 

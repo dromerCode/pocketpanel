@@ -12,7 +12,7 @@ from ...core import json_body
 from ...monitor import due_daily
 from ...secrets import load_secrets, save_secrets
 from ...ssh import RemoteProc, SSHError
-from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY
+from . import CHECKS, ENGINE_DEFAULT, LEVELS, READY, ollama
 from .chat import Chats, summary
 from .login import LoginSession
 from .engines import ENGINES
@@ -23,6 +23,7 @@ from .store import ChatStore
 from .uploads import MAX_BYTES, clean_old, safe_name
 
 log = logging.getLogger("pocketpanel.asistente")
+LOGIN_WAIT = 45  # segundos que espera cada petición del login por código de dispositivo
 
 DIAGNOSIS = """Diagnóstico completo del servidor
 
@@ -131,7 +132,7 @@ class Asistente:
         if not url:
             self.login_stop(eid)
             raise ValueError("No ha salido el enlace para iniciar sesión" + (f":\n{s.tail()}" if s.tail() else "."))
-        return {"url": url, "site": engine.login_site}
+        return {"url": url, "site": engine.login_site, "code": s.code}
 
     async def login_code(self, eid: str, code: str) -> dict:
         s = self.logins.get(eid)
@@ -140,6 +141,16 @@ class Asistente:
         if not code.strip() or len(code) > 2000:
             raise ValueError("Pega el código que te ha dado la página.")
         ok, msg = await s.send_code(code)
+        if ok or s.ended.is_set():
+            self.logins.pop(eid, None)
+        return {"ok": ok, "msg": msg, "retry": not ok and not s.ended.is_set()}
+
+    async def login_wait(self, eid: str) -> dict:
+        """Login por código de dispositivo: espera un rato a que el usuario acabe en la página (el móvil repite)."""
+        s = self.logins.get(eid)
+        if not s:
+            raise ValueError("El inicio de sesión ha caducado: vuelve a empezar.")
+        ok, msg = await s.wait_login(LOGIN_WAIT)
         if ok or s.ended.is_set():
             self.logins.pop(eid, None)
         return {"ok": ok, "msg": msg, "retry": not ok and not s.ended.is_set()}
@@ -269,11 +280,59 @@ def setup(ctx) -> APIRouter:
         except ValueError as e:
             raise HTTPException(400, str(e))
 
+    @r.post("/api/asistente/engines/{eid}/login/wait", dependencies=authed)
+    async def login_wait(eid: str):
+        known(eid)
+        try:
+            return await a.login_wait(eid)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
     @r.delete("/api/asistente/engines/{eid}/login", dependencies=authed)
     async def login_stop(eid: str):
         known(eid)
         a.login_stop(eid)
         return {"stopped": True}
+
+    async def ollama_ctx(url: str | None):
+        try:
+            u = ollama.clean_url(url or ollama.DEFAULT_URL)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        engine, o = a.engine("opencode", need_enabled=False)
+        try:
+            p = await a.paths(engine, o)
+            found = ollama.parse_tags(await ctx.ssh.run(ollama.tags_script(u), timeout=20))
+            path, text = ollama.parse_read(await ctx.ssh.run(ollama.read_script(p.home), timeout=15))
+        except (SSHError, ValueError) as e:
+            raise HTTPException(503, str(e))
+        return u, found, path, text
+
+    @r.get("/api/asistente/engines/opencode/ollama", dependencies=authed)
+    async def ollama_get(url: str = ""):
+        u, found, path, text = await ollama_ctx(url)
+        names = found or []
+        return {"url": u, "found": found is not None, "models": names, "added": ollama.present(text),
+                "config": path, "snippet": ollama.snippet(u, names or ["nombre-del-modelo"])}
+
+    @r.post("/api/asistente/engines/opencode/ollama", dependencies=authed)
+    async def ollama_add(request: Request):
+        b = await json_body(request)
+        u, found, path, text = await ollama_ctx(str(b.get("url") or ""))
+        if found is None:
+            raise HTTPException(400, f"Ollama no contesta en {u}")
+        want = b.get("models") if isinstance(b.get("models"), list) else found
+        if not want or any(m not in found for m in want):
+            raise HTTPException(400, "elige modelos que tenga Ollama")
+        try:
+            new, added = ollama.merge(text, u, want)
+            await ctx.ssh.run(ollama.write_script(path), timeout=15, input=new)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except SSHError as e:
+            raise HTTPException(503, str(e))
+        a.models.forget("opencode")
+        return {"ok": True, "added": added, "config": path, "backup": f"{path}.bak-pocketpanel" if text.strip() else None}
 
     @r.get("/api/asistente/config", dependencies=authed)
     async def get_config():

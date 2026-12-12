@@ -106,6 +106,8 @@ class Yahoo:
             raise YahooNoData("no existe")
         if r.status_code == 429:
             raise YahooError("Yahoo pide esperar (429)")
+        if r.status_code >= 500:  # aunque traiga un JSON con «error»: es un fallo suyo, al rato puede ir
+            raise YahooError(f"Yahoo falla (HTTP {r.status_code})")
         try:
             return r.json()
         except ValueError:
@@ -117,8 +119,11 @@ class Yahoo:
             j = await self._get(f"{Q}/v8/finance/chart/{ticker}", {"range": range_, "interval": interval})
             res = (j.get("chart") or {}).get("result")
             if not res:
-                err = ((j.get("chart") or {}).get("error") or {}).get("description")
-                raise YahooNoData(err or "sin datos")
+                err = (j.get("chart") or {}).get("error") or {}
+                desc = err.get("description") or ""
+                if no_data(err.get("code"), desc):
+                    raise YahooNoData(desc or "sin datos")
+                raise YahooError(desc or "Yahoo no da las velas")  # un error que no es «no lo tengo»: al rato
             res = res[0]
             ind = res.get("indicators", {})
             q = (ind.get("quote") or [{}])[0]
@@ -155,9 +160,12 @@ class Yahoo:
                 res = (j.get("quoteSummary") or {}).get("result")
                 if res:
                     return res[0]
-                err = ((j.get("quoteSummary") or {}).get("error") or {}).get("code", "")
-                if "Unauthorized" not in str(err) and "Invalid Crumb" not in str(j):
+                err = (j.get("quoteSummary") or {}).get("error") or {}
+                if "Unauthorized" in str(err.get("code")) or "Invalid Crumb" in str(j):
+                    continue
+                if no_data(err.get("code"), err.get("description")):
                     raise YahooNoData("sin fundamentales")  # contestó: no los tiene
+                raise YahooError(f"Yahoo no da los fundamentales ({err.get('code') or 'sin motivo'})")
             raise YahooError("Yahoo no acepta el crumb")  # dos veces sin permiso: al rato puede ir
         return await self.cached(f"summary:{ticker}:{modules}", ttl, compute)
 
@@ -189,7 +197,7 @@ class Yahoo:
         d = await self.chart(f"EUR{currency}=X", "5d", "1d")
         rate = d["meta"].get("regularMarketPrice") or (d["c"][-1] if d["c"] else None)
         if not rate:
-            raise YahooError(f"sin cambio EUR/{currency}")
+            raise YahooNoData(f"sin cambio EUR/{currency}")
         return float(rate)
 
     async def close(self) -> None:
@@ -200,6 +208,12 @@ def raw(d: dict | None, key: str):
     """Los números de quoteSummary vienen como {"raw": 1.07, "fmt": "1.07"}."""
     v = (d or {}).get(key)
     return v.get("raw") if isinstance(v, dict) else v
+
+
+def no_data(code, description) -> bool:
+    """¿El error de Yahoo dice «no lo tengo» (respuesta) y no «he fallado» (pasajero)?"""
+    text = f"{code or ''} {description or ''}".lower()
+    return any(k in text for k in ("not found", "no data", "delisted", "no fundamentals"))
 
 
 # Bolsas que cotizan en la centésima parte de su moneda: Londres en peniques (GBp/GBX), Johannesburgo en centavos (ZAc),

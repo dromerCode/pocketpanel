@@ -405,14 +405,14 @@ async def market_data(y: Yahoo, ticker: str, light: bool = False) -> dict:
             # «gone»: Yahoo dice que no lo tiene (no hace falta volver a preguntar); sin él, puede ir bien al rato
             return {"error": f"sin datos de mercado para {ticker}: {e}", **({"gone": True} if isinstance(e, YahooNoData) else {})}
         closes = d["c"]
-        if not closes:
-            return {"error": f"sin datos de mercado para {ticker}"}
+        if not closes:  # Yahoo contestó, pero sin velas: no cambia por preguntar otra vez
+            return {"error": f"sin datos de mercado para {ticker}", "gone": True}
         meta = d["meta"]
         currency = meta.get("currency") or "USD"
         try:
             rate = await y.eur_rate(currency)
         except YahooError as e:
-            return {"error": str(e)}
+            return {"error": str(e), **({"gone": True} if isinstance(e, YahooNoData) else {})}
         crypto = meta.get("instrumentType") == "CRYPTOCURRENCY"
         etf = meta.get("instrumentType") == "ETF"
         price = ind.finite(meta.get("regularMarketPrice")) or closes[-1]

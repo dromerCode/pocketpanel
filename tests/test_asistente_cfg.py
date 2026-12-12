@@ -34,7 +34,6 @@ def test_partial_engines_keep_defaults_of_the_rest(tmp_path):
 @pytest.mark.parametrize("yml, msg", [
     ("engines: {claude: {level: yolo}}", "modules.asistente.engines.claude.level: tiene que ser uno de read, edit, all"),
     ("engines: {gpt9: {}}", "modules.asistente.engines.gpt9: motor desconocido"),
-    ("engines: {codex: {enabled: true}}", "modules.asistente.engines.codex: aún no está disponible"),
     ("engines: {claude: {bin: 3}}", "modules.asistente.engines.claude.bin: tipo no válido"),
     ("engines: {claude: {color: red}}", "modules.asistente.engines.claude.color: opción desconocida"),
     ("engines: {claude: {model: 'a b'}}", "modules.asistente.engines.claude.model: no válido"),
