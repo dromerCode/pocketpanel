@@ -223,7 +223,7 @@ class NPMAccount:
         ninguna otra: para otra dirección, se vuelve a poner la cuenta)."""
         s = await self.get()
         if not s:
-            raise NPMError("conecta primero tu cuenta de Nginx Proxy Manager")
+            raise NPMError("pon el correo y la contraseña de Nginx Proxy Manager: el panel los necesita para cambiarlo allí")
         npm = self.make(s.get("api") or DEFAULT_API)
         try:
             return npm, await npm.login(s["email"], s["password"])

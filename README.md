@@ -125,14 +125,15 @@ walks you through it step by step, and shows ✓ or ✗ on each step:
    only that container in, with «Copiar» and «Abrir en la Terminal». The terminal opens with the command typed
    but not run: the panel never changes the firewall itself. The panel then checks from inside the proxy
    container (`docker exec` + curl) that it gets through.
-3. **Your proxy with HTTPS.** With Nginx Proxy Manager the panel does it: it shows what it will change (create the
-   host, or repoint an existing one), then applies it with an existing or new Let's Encrypt certificate. It uses
-   the panel's NPM account: one for every module, kept in `data/secrets.json` and never sent back by the API. The
-   `clientes` module shares it both ways. With other proxies it shows the address to forward to and a Caddy snippet.
-4. **Public URL and check.** The panel opens your URL like anyone would, with a one-time code only it can answer.
-   It tells you whether it works or where it stops: DNS, certificate, proxy can't reach the port, access list, or
-   the domain points somewhere else.
-5. **Share.** Select one file or folder → **Compartir**: permanent or expiring (1 hour to 30 days), optionally
+3. **Your public address, with HTTPS.** One field (the domain) and **Comprobar**: the panel opens your URL like
+   anyone would, with a one-time code only it can answer, and tells you whether it works or where it stops (DNS,
+   certificate, proxy can't reach the port, access list, or the domain points somewhere else). If it doesn't work
+   and your proxy is Nginx Proxy Manager, the same button shows what the panel would change there (create the host,
+   or repoint an existing one) and «Crearlo/Cambiarlo en NPM» does it, with an existing or new Let's Encrypt
+   certificate, and checks again. It uses the panel's NPM account: one for every module, kept in
+   `data/secrets.json` and never sent back by the API. The `clientes` module shares it both ways. With other
+   proxies it shows the address to forward to and a Caddy snippet.
+4. **Share.** Select one file or folder → **Compartir**: permanent or expiring (1 hour to 30 days), optionally
    with a password.
 
 Folders show their contents (no hidden files or symlinks; nothing outside the folder is ever served) and download
