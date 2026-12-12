@@ -133,7 +133,7 @@ walks you through it step by step, and shows ✓ or ✗ on each step:
    certificate, and checks again. It uses the panel's NPM account: one for every module, kept in
    `data/secrets.json` and never sent back by the API. The `clientes` module shares it both ways. With other
    proxies it shows the address to forward to and a Caddy snippet.
-4. **Share.** Select one file or folder → **Compartir**: permanent or expiring (1 hour to 30 days), optionally
+4. **Share.** Select one file or folder → **Compartir**: permanent or for as many days as you choose, optionally
    with a password.
 
 Folders show their contents (no hidden files or symlinks; nothing outside the folder is ever served) and download
