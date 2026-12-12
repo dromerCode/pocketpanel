@@ -48,6 +48,8 @@ class Context:
     deps_pending: list = field(default_factory=list)  # módulos activos que aún esperan sus dependencias
     hooks: list = field(default_factory=list)       # objetos con `async tick(n, now)`, ver Monitor
     busy_checks: list = field(default_factory=list)  # funciones -> motivo para no reiniciar ahora, o None
+    npm: object = None  # app.npm.NPMAccount: la cuenta de Nginx Proxy Manager, una para todos los módulos
+    lifecycle: list = field(default_factory=list)  # objetos con `async start()` y `async stop()`: viven lo que la app
     info: dict = field(default_factory=dict)  # extra de /api/me por módulo
     visible: dict = field(default_factory=dict)  # id(ws) → la app está en primer plano
 

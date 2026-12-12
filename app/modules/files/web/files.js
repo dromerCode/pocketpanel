@@ -5,7 +5,10 @@
 // fila: lo de esa fila o de la selección; en el hueco: lo de la carpeta). Con el dedo: tocar abre, mantener pulsado
 // (o tocar el icono) selecciona y, con algo seleccionado, tocar suma o quita. Teclado: Ctrl+A/C/X/V, Alt+Mayús+C
 // (copiar la ruta), Supr, F2, Intro, Retroceso, Esc y la tecla de menú (o Mayús+F10).
-import { api, copyText, el, fmtBytes, toast } from "/js/api.js";
+//
+// Compartir: 🔗 (arriba) enciende los enlaces públicos y los lista; con uno seleccionado, «Compartir» crea un enlace
+// permanente o con caducidad. Los enlaces los sirve el panel en otro puerto (ver share.py).
+import { api, copyText, el, fmtBytes, has, toast } from "/js/api.js";
 import { watchJob } from "/js/ui.js";
 
 const $ = (id) => document.getElementById(id);
@@ -23,6 +26,7 @@ let anchor = null;       // para Mayús+clic
 let clip = load(CLIP_KEY, null);  // { op: "copy" | "cut", paths, from }
 let showHidden = load(HIDDEN_KEY, false);
 let busy = false;
+let shares = null;       // lo último de /api/files/shares
 
 function load(k, d) { try { return JSON.parse(sessionStorage.getItem(k)) ?? d; } catch { return d; } }
 function store(k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch { /* sin almacenamiento */ } }
@@ -144,6 +148,9 @@ function bars() {
   $("fm-selbar").hidden = !n;
   $("fm-sel-count").textContent = plural(n, "seleccionado", "seleccionados");
   $("fm-selbar").querySelector('[data-act="rename"]').disabled = n !== 1;
+  const sh = $("fm-selbar").querySelector('[data-act="share"]');
+  sh.hidden = !shareOn();
+  sh.disabled = n !== 1;
   $("fm-clipbar").hidden = !!n || !clip;
   if (clip) {
     $("fm-clip-text").replaceChildren(`${plural(clip.paths.length, "elemento", "elementos")} para ${clip.op === "cut" ? "mover" : "copiar"}`,
@@ -240,7 +247,13 @@ function sheet(title, sub, ...body) {
   $("fm-sh-sub").textContent = sub || "";
   $("fm-sh-body").replaceChildren(...body);
   sheetGuard = null;
+  $("fm-sheet").classList.remove("fm-fit", "fm-fit-wide");
   $("fm-sheet").hidden = false;
+}
+/** La última ventana, centrada y del tamaño de lo que lleva (no la grande de la vista previa); wide: la guía de 🔗. */
+function fit(wide = false) {
+  $("fm-sheet").classList.add("fm-fit");
+  $("fm-sheet").classList.toggle("fm-fit-wide", wide);
 }
 function closeSheet(force = false) {
   if ($("fm-sheet").hidden) return;
@@ -397,6 +410,388 @@ function progress(text, pct = null, onlog = null) {
   $("fm-progress-log").onclick = onlog;
 }
 
+// --- compartir ---------------------------------------------------------------------------------------------
+const MAX_DAYS = 3650;  // lo que acepta el servidor: 10 años
+const shareOn = () => !!(shares?.settings.enabled && shares.settings.url);
+
+let sharesError = "";
+const REOPEN_KEY = "fm-reopen-shares";
+let npmConn = null;  // la sesión con Nginx Proxy Manager (paso 3): solo en memoria, se pierde al recargar
+let npmDraft = {};  // lo escrito en el formulario de NPM (sin la contraseña), para no perderlo al volver a pintar
+const openShares = async () => { await loadShares(true); sharesSheet(); };
+async function loadShares(guide = false) {
+  try {
+    shares = await api(`/api/files/shares${guide ? "?guide=1" : ""}`);  // la guía (Docker, ufw) solo al abrir 🔗
+    sharesError = "";
+  } catch (e) {
+    sharesError = e.message;
+    if (e.message !== "no autenticado" && !guide) toast(e.message, true);
+  }
+  if (cur) bars();
+  return shares;
+}
+
+function until(l) {
+  if (l.expired) return "Caducado";
+  if (!l.expires) return "Permanente";
+  const d = new Date(l.expires * 1000);
+  return `Hasta el ${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/** El botón dice «¡Copiado!» un momento y vuelve a lo que ponía. */
+function copied(btn) {
+  const was = btn.dataset.was || btn.textContent;
+  btn.dataset.was = was;
+  btn.textContent = "¡Copiado!";
+  btn.classList.add("fm-copied");
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.textContent = was; btn.classList.remove("fm-copied"); }, 1800);
+}
+
+function linkBox(url, auto = false) {
+  const input = el("input", { class: "fm-link mono", readonly: true, value: url, onfocus: (ev) => ev.target.select() });
+  const copy = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+    if (await copyText(url)) return copied(copy);
+    input.focus();
+    toast("Cópialo a mano: ya está seleccionado", true);
+  } }, "Copiar");
+  if (auto) copyText(url).then((ok) => ok && copied(copy));  // recién creado: ya va copiado
+  return el("div", { class: "fm-linkrow" }, input, copy);
+}
+
+function shareSelected() {
+  const e = sel.size === 1 ? entry([...sel][0]) : null;
+  if (e) shareDialog(join(cur.path, e.name), e);
+}
+
+function shareDialog(p, e) {
+  if (!shareOn()) return openShares();
+  const days = el("input", { type: "number", min: 1, max: MAX_DAYS, step: 1, value: 7, inputmode: "numeric", class: "fm-days" });
+  const daysRow = el("label", { class: "fm-days-row" }, "Días", days);
+  const opt = (value, title) => el("label", { class: "fm-opt" },
+    el("input", { type: "radio", name: "fm-exp", value, checked: value === "temp", onchange: () => {
+      daysRow.hidden = value !== "temp";  // los días, solo con «Temporal»
+      if (value === "temp") days.focus();
+    } }), title);
+  const pw = el("input", { type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false",
+    placeholder: "Sin contraseña", maxlength: 200, class: "mono" });
+  const err = el("p", { class: "form-error" });
+  const btn = el("button", { class: "btn btn-primary" }, "Crear enlace");
+  const form = el("form", { class: "form fm-ask" },
+    el("fieldset", { class: "fm-exp" }, el("legend", {}, "Duración"),
+      el("div", { class: "fm-opts" }, opt("temp", "Temporal"), opt("perm", "Permanente")), daysRow),
+    el("label", {}, "Contraseña (opcional)", pw,
+      el("span", { class: "muted small" }, "Se ve al escribirla: tendrás que pasársela a quien le mandes el enlace.")),
+    el("p", { class: "muted small" }, e.dir
+      ? "Quien tenga el enlace verá lo que hay dentro de la carpeta (sin archivos ocultos ni enlaces simbólicos) y podrá bajarla en .zip."
+      : "Quien tenga el enlace podrá ver y descargar este archivo."),
+    err, btn);
+  form.noValidate = true;  // los días se comprueban abajo (y con «Permanente» no cuentan)
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    err.textContent = "";
+    const temp = form.querySelector("input[name=fm-exp]:checked").value === "temp";
+    const n = Number(days.value);
+    if (temp && !(Number.isInteger(n) && n >= 1 && n <= MAX_DAYS)) {
+      err.textContent = `Pon un número de días entero, de 1 a ${MAX_DAYS}.`;
+      return days.focus();
+    }
+    btn.disabled = true;
+    try {
+      const l = await api("/api/files/shares", { method: "POST",
+        body: { path: p, expires: temp ? n * 86400 : null, password: pw.value.trim() || null } });
+      await loadShares();
+      shareCreated(l, pw.value.trim());
+    } catch (ex) {
+      err.textContent = ex.message;
+      btn.disabled = false;
+    }
+  };
+  sheet(`Compartir ${e.name}`, p, form);
+  fit();
+}
+
+function shareCreated(l, password = "") {
+  sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`, linkBox(l.url, true),
+    ...(password ? [el("p", { class: "muted small" }, "Contraseña (apúntala: después ya no se puede ver):"), linkBox(password)] : []),
+    el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: openShares }, "Ver todos los enlaces")));
+  fit();
+}
+
+// La ventana de 🔗: una guía por pasos (cada uno dice si está hecho) y, debajo, los enlaces.
+function stepBox(n, title, state, ...body) {
+  const mark = { ok: "✓", bad: "✗", skip: "–", todo: String(n) }[state];
+  return el("section", { class: `fm-step ${state}` },
+    el("header", {}, el("span", { class: "fm-step-n" }, mark), el("b", {}, title)),
+    ...body);
+}
+
+function cmdBox(text, terminal = false) {
+  return el("div", { class: "fm-cmdbox" },
+    el("code", { class: "fm-cmd mono" }, text),
+    el("div", { class: "btn-row" },
+      el("button", { class: "btn btn-sm", type: "button", onclick: async (ev) => {
+        const b = ev.currentTarget;
+        if (await copyText(text)) copied(b); else toast("No se ha podido copiar: selecciónalo a mano", true);
+      } }, "Copiar"),
+      terminal && has("terminal") ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+        sessionStorage.setItem("term-type", text);  // por aquí y no en la URL: un enlace de fuera no puede
+        sessionStorage.setItem(REOPEN_KEY, String(Date.now()));  // al volver a Archivos, 🔗 se abre solo y vuelve a comprobar
+        closeSheet(true);
+        location.hash = "#terminal/type";
+      } }, "Abrir en la Terminal") : null));
+}
+
+const note = (...t) => el("p", { class: "muted small" }, ...t);
+
+/** Guarda ajustes y vuelve a pintar la guía; un error sale en el paso `step`. */
+async function saveShareSettings(body, step) {
+  try {
+    shares = await api("/api/files/shares/settings", { method: "PUT", body });
+    if (cur) bars();
+    return true;
+  } catch (ex) {
+    sharesSheet({ [step]: ex.message });
+    return false;
+  }
+}
+
+/** La cuenta de NPM del panel (la misma que Clientes) en el paso 3: si no hay (o se está cambiando), correo y
+ *  contraseña. creds() da lo que hay que mandar con la comprobación para que se guarde. */
+function npmAccount(g) {
+  const acct = g.npm_account;
+  const ask = !acct || npmDraft.other;
+  const apiIn = el("input", { value: npmDraft.api || acct?.api || g.npm.api, autocomplete: "off", spellcheck: "false" });
+  const email = el("input", { type: "email", autocomplete: "username", value: npmDraft.email || acct?.email || "" });
+  const pw = el("input", { type: "password", autocomplete: "current-password" });
+  const nodes = ask ? [
+    note(acct ? `Otra cuenta de NPM: sustituye a la de ahora en todo el panel${has("clientes") ? " (también en Clientes)" : ""}.`
+      : `Tu cuenta de NPM (con la que entras en su web), por si hay que cambiar algo allí. Se comprueba y se guarda en el panel para todos los módulos${has("clientes") ? ": también la usa Clientes" : ""}.`),
+    el("label", { class: "fm-field" }, "Correo de NPM", email),
+    el("label", { class: "fm-field" }, "Contraseña de NPM", pw),
+    el("details", { class: "fm-howto" }, el("summary", {}, "Dirección de NPM"), el("label", { class: "fm-field" }, "API (el puerto de administración)", apiIn)),
+  ] : [note(`Si hace falta, lo cambia en NPM con la cuenta del panel: ${acct.email}${has("clientes") ? " (la misma que usa Clientes)" : ""}.`)];
+  const swap = acct ? (keep) => el("button", { class: "btn btn-sm", type: "button", onclick: () => {
+    npmDraft = { ...npmDraft, ...keep(), other: !npmDraft.other };
+    sharesSheet();
+  } }, npmDraft.other ? "Usar la de siempre" : "Usar otra cuenta") : null;
+  return { nodes, swap, remember: () => { npmDraft = { ...npmDraft, api: apiIn.value.trim(), email: email.value }; },
+    creds: () => (ask ? { api: apiIn.value.trim(), email: email.value, password: pw.value } : {}) };
+}
+
+/** Lo que el panel haría en NPM para que la dirección llegue aquí, y el botón para hacerlo. */
+function npmPlan(c, err) {
+  const h = c.host;
+  const same = h && h.forward === c.forward;
+  const cert = el("select", {},
+    ...c.certs.map((x) => el("option", { value: String(x.id) }, `${x.name}${x.expires ? ` · hasta ${x.expires}` : ""}${x.match ? " · vale para este dominio" : ""}`)),
+    el("option", { value: "new" }, "Pedir uno nuevo a Let's Encrypt"));
+  const pick = h && c.certs.some((x) => x.id === h.cert) ? h.cert : c.certs.find((x) => x.match)?.id;
+  cert.value = pick ? String(pick) : "new";
+  const what = [];
+  if (!h) what.push(`Crear el host ${c.domain} → ${c.forward}, con HTTPS forzado.`);
+  else if (same) what.push(`${c.domain} ya reenvía a ${c.forward}: solo se asegura el HTTPS.`);
+  else what.push(`${c.domain} ya existe y ahora va a ${h.forward}. Pasará a ${c.forward}: lo que sirve ahora dejará de verse en ese dominio.`);
+  if (h?.access_list) what.push("Se le quita la lista de acceso: el enlace lo tiene que poder abrir cualquiera.");
+  if (h?.advanced) what.push("Tiene configuración avanzada (Advanced): se deja como está.");
+  if (h && !h.enabled) what.push("Está desactivado: se activa.");
+  const blocked = h?.others?.length;
+  const doIt = el("button", { class: "btn btn-primary btn-sm", type: "button", disabled: !!blocked, onclick: async () => {
+    if (h && !same && !confirm(`${c.domain} dejará de ir a ${h.forward} y servirá tus enlaces. ¿Seguro?`)) return;
+    doIt.disabled = true;
+    doIt.textContent = cert.value === "new" ? "Pidiendo el certificado…" : "Aplicando…";
+    try {
+      shares = await api("/api/files/shares/npm/apply", { method: "POST",
+        body: { domain: c.domain, cert: cert.value === "new" ? "new" : Number(cert.value) } });
+      npmConn = null;
+      if (cur) bars();
+      toast(shares.check?.ok ? "Hecho: ya funciona" : "Hecho en NPM, pero aún no llega: mira el paso 3", !shares.check?.ok);
+      sharesSheet();
+    } catch (ex) {
+      if (/sesión de NPM|cuenta de NPM|correo y contraseña/.test(ex.message)) npmConn = null;
+      sharesSheet({ 3: ex.message });
+    }
+  } }, h ? "Cambiarlo en NPM" : "Crearlo en NPM");
+  return el("div", { class: "fm-npm" },
+    note(`En Nginx Proxy Manager (${c.account?.email || "tu cuenta"}) el panel haría esto para que llegue:`),
+    el("ul", { class: "small" }, ...what.map((t) => el("li", {}, t))),
+    blocked ? el("p", { class: "form-error" }, `Ese host también lleva ${h.others.join(", ")}: cambiarlo los rompería. Usa otra dirección o sepáralo a mano en NPM.`) : null,
+    el("label", { class: "fm-field" }, "Certificado", cert),
+    note("«Pedir uno nuevo» necesita que el dominio ya apunte a tu IP pública y que el puerto 80 llegue a NPM."),
+    err,
+    el("div", { class: "btn-row" }, doIt,
+      el("button", { class: "btn btn-sm", type: "button", onclick: () => { npmConn = null; sharesSheet(); } }, "Ahora no")));
+}
+
+function sharesSheet(errors = {}) {
+  if (!shares?.settings) {  // sin datos no se enseña nada que se pueda guardar encima de lo que hay
+    return sheet("Compartir", "Enlaces públicos a archivos y carpetas", el("p", { class: "form-error" },
+      `No se ha podido cargar: ${sharesError || "error desconocido"}`),
+    el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+      await loadShares(true);
+      sharesSheet();
+    } }, "Reintentar"))), fit(true);
+  }
+  const s = shares.settings;
+  const st = shares.status || {};
+  const g = shares.guide || {};
+  const chk = shares.check;
+  const same = !!chk && chk.url === s.url && chk.listen === s.listen;
+  const checked = same && chk.ok;
+
+  // 1 · encender y dónde escucha
+  const on = el("input", { type: "checkbox", role: "switch", checked: s.enabled });
+  const listen = el("input", { value: s.listen || g.suggest_listen || "", autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const err1 = el("p", { class: "form-error", role: "alert" }, errors[1] || "");
+  const save1 = el("button", { class: "btn btn-primary btn-sm", type: "button", onclick: async () => {
+    save1.disabled = true;
+    save1.textContent = "Guardando…";
+    if (await saveShareSettings({ enabled: on.checked, listen: listen.value.trim() }, 1)) sharesSheet();
+  } }, "Guardar");
+  const st1 = st.error ? "bad" : st.running ? "ok" : "todo";
+  const proxy = g.proxies?.[0];
+  const step1 = stepBox(1, "Encender y elegir dónde escucha", st1,
+    note("El panel sirve los enlaces en un puerto aparte que solo sabe enseñar lo que compartas: nada más del panel (ni login, ni terminal, ni el resto de archivos)."),
+    el("div", { class: "switch-row" }, el("b", {}, "Enlaces públicos"), el("span", { class: "switch" }, on, el("span", {}))),
+    el("label", { class: "fm-field" }, "Escuchar en (IP:puerto)", listen),
+    note(proxy
+      ? `Recomendado: ${g.suggest_listen}, la red de Docker de tu proxy (${proxy.name}). Así ni tu red local lo ve: solo el proxy.`
+      : "Por ejemplo 0.0.0.0:9301 (todas las IPs del servidor) o la IP concreta que alcance tu proxy. No lo abras en el router: lo publica tu proxy."),
+    st.error ? el("p", { class: "form-error" }, st.error)
+      : st.running ? note(el("span", { class: "fm-dot on" }), ` Escuchando en ${st.listen}`)
+        : note(el("span", { class: "fm-dot" }), " Apagado"),
+    err1, el("div", { class: "btn-row" }, save1));
+
+  // 2 · cortafuegos: el panel lo comprueba desde dentro del contenedor del proxy
+  const reach = g.reach;
+  const names = (g.proxies || []).map((p) => p.name).join(", ");
+  const recheck = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+    recheck.disabled = true;
+    recheck.textContent = "Comprobando…";
+    await loadShares(true);
+    sharesSheet();
+  } }, "Comprobar otra vez");
+  let step2;
+  if (!s.listen || !st.running) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", "todo",
+      note("Primero el paso 1: con los enlaces apagados no hay nada que comprobar."));
+  } else if (reach?.ok) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", "ok",
+      note(`Comprobado: tu proxy (${names}) ya llega a ${reach.target}.`));
+  } else if (g.firewall || reach?.ok === false) {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", reach?.ok === false ? "bad" : "todo",
+      reach?.ok === false
+        ? el("p", { class: "form-error" }, `✗ Tu proxy (${names}) aún no llega a ${reach.target}.`)
+        : note("No he podido comprobar si tu proxy llega (no tiene curl ni wget dentro): el paso 3 lo dirá."),
+      g.firewall ? note(`Este servidor tiene ufw activo y tu proxy va en Docker (${g.firewall.proxies.map((p) => `${p.name}, ${p.ip}`).join("; ")}). Esta regla abre el puerto ${g.firewall.port} solo a ese contenedor:`)
+        : note("Algo corta el paso entre tu proxy y este puerto: revisa el cortafuegos del servidor."),
+      g.firewall ? cmdBox(g.firewall.command, true) : null,
+      g.firewall ? note("Pulsa «Abrir en la Terminal» y luego Intro (te pedirá la contraseña de sudo). El panel no puede hacerlo él: no tiene root, y mejor así. Al volver a Archivos esta ventana se abre sola y lo vuelve a comprobar.") : null,
+      el("div", { class: "btn-row" }, recheck));
+  } else {
+    step2 = stepBox(2, "Dejar pasar a tu proxy por el cortafuegos", "skip",
+      note(g.ufw ? "ufw está activo pero no veo tu proxy en Docker: si va en otra máquina, deja pasar su IP a este puerto."
+        : "No hace falta: este servidor no tiene ufw activo."));
+  }
+
+  // 3 · la dirección pública: se comprueba de verdad; si no llega y el proxy es NPM, el panel enseña qué cambiaría allí
+  const fwd = g.forward || "http://<IP>:<puerto>";
+  const manual = [
+    note("En tu proxy inverso crea un sitio para tu dirección (p. ej. archivos.tudominio.com) que reenvíe a:"),
+    cmdBox(fwd),
+    el("details", { class: "fm-howto" }, el("summary", {}, "Nginx Proxy Manager"),
+      el("ol", { class: "small" },
+        el("li", {}, "Hosts → Proxy Hosts → Add Proxy Host."),
+        el("li", {}, "Domain Names: tu dominio. Scheme: http. Forward Hostname/IP y Port: los de arriba."),
+        el("li", {}, "Pestaña SSL: Request a new SSL Certificate, Force SSL y HTTP/2. Guardar."),
+        el("li", {}, "Sin Access List: el enlace lo tiene que poder abrir cualquiera."))),
+    el("details", { class: "fm-howto" }, el("summary", {}, "Caddy"),
+      cmdBox(`archivos.tudominio.com {\n  reverse_proxy ${fwd.replace(/^http:\/\//, "")}\n}`)),
+    note("El dominio tiene que apuntar (DNS) a tu IP pública y el router llevar el 443 a tu proxy, como cualquier web que ya publiques.")];
+  if (npmConn && npmConn.listen !== s.listen) npmConn = null;  // otro «Escuchar en»: otro reenvío, a mirar otra vez
+  const viaNpm = !!g.npm && !!st.running;
+  const addr = el("input", { value: npmDraft.url ?? s.url.replace(/^https:\/\//, ""), placeholder: "archivos.tudominio.com",
+    autocomplete: "off", autocapitalize: "off", spellcheck: "false" });
+  const acct = viaNpm && !npmConn && !checked ? npmAccount(g) : null;
+  const err3 = el("p", { class: "form-error", role: "alert" }, errors[3] || "");
+  const test = el("button", { class: "btn btn-primary btn-sm", type: "button", onclick: async () => {
+    test.disabled = true;  // hasta que se vuelva a pintar: una comprobación cada vez
+    test.textContent = "Comprobando…";
+    const typed = addr.value.trim().replace(/\/+$/, "");
+    const url = !typed || /^https?:\/\//i.test(typed) ? typed : `https://${typed}`;
+    npmDraft = { ...npmDraft, url: typed };  // si falla, sigue escrito
+    acct?.remember();
+    npmConn = null;
+    if (url !== s.url && !await saveShareSettings({ url }, 3)) return;
+    try {
+      shares = await api("/api/files/shares/check", { method: "POST" });
+      if (cur) bars();
+      if (!shares.check?.ok && viaNpm) {  // no llega: lo que haría el panel en NPM para que llegue
+        const plan = await api("/api/files/shares/npm/connect", { method: "POST", body: { domain: url, ...(acct?.creds() || {}) } });
+        npmConn = { listen: s.listen, ...plan };
+        npmDraft = { ...npmDraft, other: false };
+        if (shares.guide) shares.guide.npm_account = plan.account;
+        if (plan.warnings?.length) toast(`Cuenta guardada en el panel, pero no en otro módulo: ${plan.warnings.join("; ")}`, true);
+      } else {
+        toast(shares.check?.ok ? "Funciona" : "No llega: mira el paso 3", !shares.check?.ok);
+      }
+      sharesSheet();
+    } catch (ex) {
+      sharesSheet({ 3: ex.message });
+    }
+  } }, checked ? "Comprobar otra vez" : "Comprobar");
+  const result = same
+    ? el("p", { class: chk.ok ? "muted small" : "form-error" }, `${chk.ok ? "✓" : "✗"} ${chk.detail} · ${when(chk.at)}`)
+    : note(viaNpm
+      ? `El panel abre tu dirección como lo haría cualquiera. Si no llega, como tu proxy es Nginx Proxy Manager (${g.npm.name}), te enseña qué cambiaría allí y lo hace por ti.`
+      : "El panel abre tu dirección como lo haría cualquiera y comprueba que llega aquí (DNS, certificado, proxy y cortafuegos).");
+  const step3 = stepBox(3, "Tu dirección pública, con HTTPS", checked ? "ok" : same ? "bad" : "todo",
+    g.npm && !st.running ? note("Primero el paso 1: después el panel podrá hacerlo él en Nginx Proxy Manager.") : null,
+    !viaNpm && !checked ? manual : null,
+    el("label", { class: "fm-field" }, "Dirección pública (el dominio, con HTTPS)", addr),
+    result,
+    acct ? acct.nodes : null,
+    npmConn ? null : err3,
+    el("div", { class: "btn-row" }, test, acct?.swap?.(() => ({ url: addr.value.trim() }))),
+    npmConn ? npmPlan(npmConn, err3) : null,
+    viaNpm || checked ? el("details", { class: "fm-howto" }, el("summary", {}, "Hacerlo a mano u otro proxy"), ...manual) : null);
+
+  // 4 · compartir
+  const step4 = stepBox(4, "Compartir", checked ? "ok" : "todo",
+    note(checked
+      ? "Listo. Selecciona un archivo o una carpeta y pulsa «Compartir» (o clic derecho → Compartir…): permanente o con caducidad, con contraseña si quieres."
+      : "Cuando el paso 3 salga bien: selecciona un archivo o una carpeta y pulsa «Compartir»."));
+
+  // los enlaces
+  const links = shares?.links || [];
+  const list = links.length ? el("ul", { class: "fm-shares" }, ...links.map((l) => el("li", { class: l.expired ? "off" : null },
+    el("div", { class: "fm-share-main" },
+      el("b", { class: "ellipsis" }, `${l.dir ? "📁" : "📄"} ${l.name}`),
+      el("a", { class: "fm-share-url mono small", href: l.url, target: "_blank", rel: "noopener noreferrer" }, l.url),
+      el("span", { class: "muted small ellipsis" }, l.path),
+      el("span", { class: "muted small" }, [until(l), l.password ? "🔒 contraseña" : "", `${l.hits} ${l.hits === 1 ? "descarga" : "descargas"}`].filter(Boolean).join(" · "))),
+    el("div", { class: "fm-share-btns" },
+      l.expired ? null : el("button", { class: "btn btn-sm", type: "button", onclick: async (ev) => {
+        const b = ev.currentTarget;  // después del await ya no está
+        if (await copyText(l.url)) copied(b); else shareCreated(l);
+      } }, "Copiar"),
+      el("button", { class: "btn btn-sm fm-danger", type: "button", onclick: async () => {
+        if (!confirm(`¿Quitar el enlace de «${l.name}»? Dejará de funcionar para quien lo tenga.`)) return;
+        try {
+          await api(`/api/files/shares/${encodeURIComponent(l.token)}`, { method: "DELETE" });
+        } catch (ex) {
+          return toast(ex.message, true);
+        }
+        await loadShares(true);
+        sharesSheet();
+      } }, "Quitar")))))
+    : note("Aún no hay enlaces.");
+  sheet("Compartir", "Enlaces públicos a archivos y carpetas, paso a paso",
+    el("div", { class: "fm-steps" }, step1, step2, step3, step4),
+    el("h3", { class: "fm-sub" }, "Enlaces"), list);
+  fit(true);
+}
+
 // --- menú (clic derecho) -----------------------------------------------------------------------------------
 let menuEl = null;
 function closeMenu() {
@@ -432,6 +827,7 @@ function itemMenu(x, y) {
     "-",
     one && { label: "Renombrar", fn: rename, key: "F2" },
     { label: "Descargar", fn: download },
+    one && shareOn() && { label: "Compartir…", fn: shareSelected },
     "-",
     { label: "Borrar", fn: remove, key: "Supr", danger: true },
   ]);
@@ -620,12 +1016,14 @@ export function init() {
   $("fm-root").onchange = (ev) => go(ev.target.value);
   $("fm-up").onclick = () => cur?.parent && go(cur.parent);
   $("fm-new").onclick = () => cur && newItem();
+  $("fm-shares").onclick = openShares;
   $("fm-upload-btn").onclick = () => $("fm-upload").click();
   $("fm-upload").onchange = (ev) => { upload(ev.target.files); ev.target.value = ""; };
   $("fm-sel-clear").onclick = () => { sel.clear(); select(null, "none"); };
   $("fm-clip-clear").onclick = () => { clip = null; store(CLIP_KEY, null); render(); };
   $("fm-paste").onclick = paste;
-  const acts = { copy: () => toClip("copy"), cut: () => toClip("cut"), path: () => copyPaths(selected()), rename, download, delete: remove };
+  const acts = { copy: () => toClip("copy"), cut: () => toClip("cut"), path: () => copyPaths(selected()), rename, download,
+    share: shareSelected, delete: remove };
   for (const b of $("fm-selbar").querySelectorAll("[data-act]")) b.onclick = acts[b.dataset.act];
   $("fm-sh-close").onclick = () => closeSheet();
   $("fm-sheet").addEventListener("click", (ev) => { if (ev.target.id === "fm-sheet") closeSheet(); });
@@ -634,9 +1032,13 @@ export function init() {
   document.addEventListener("pointerdown", (ev) => { if (menuEl && !menuEl.contains(ev.target)) closeMenu(); }, true);
   window.addEventListener("resize", closeMenu);
   window.addEventListener("blur", closeMenu);
+  loadShares();
 }
 
 export function show(args = []) {
+  const since = Date.now() - Number(sessionStorage.getItem(REOPEN_KEY) || 0);
+  sessionStorage.removeItem(REOPEN_KEY);
+  if (since < 15 * 60e3) openShares();  // vuelta de la Terminal tras pegar la regla: no días después
   const path = args[0] ? decodeURIComponent(args.join("/")) : null;
   if (path && path === cur?.path) return;  // volver a la pestaña: tal cual estaba
   open(path || cur?.path);

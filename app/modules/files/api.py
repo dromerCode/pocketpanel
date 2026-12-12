@@ -1,24 +1,17 @@
-import mimetypes
+import asyncio
 import re
-from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ... import auth
 from ...core import json_body
+from ...npm import NPMError, domain_of, npm_hint
 from .files import Files
 from .fs import FilesError, NotFound, SftpFS
-
-# Lo que se puede ver en el navegador sin descargar. Nada que ejecute código (html, svg…): se serviría desde el
-# mismo origen que el panel.
-INLINE = re.compile(r"^(image/(png|jpeg|gif|webp|avif|bmp)|video/.*|audio/.*|application/pdf|text/plain)$")
-RANGE_RE = re.compile(r"^bytes=(\d*)-(\d*)$")
-
-
-def _disposition(kind: str, name: str) -> str:
-    ascii_name = name.encode("ascii", "replace").decode().replace('"', "_").replace("?", "_")
-    return f"{kind}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+from .respond import SAFE, disposition, send_file
+from .share import (UFW_ON, ShareError, Shares, ShareServer, check_public, firewall_hint, forward_target,
+                    probe_proxies, proxies_in_docker, public_app)
 
 
 def setup(ctx) -> APIRouter:
@@ -85,28 +78,135 @@ def setup(ctx) -> APIRouter:
     @r.get("/download")
     async def download(path: str, request: Request, inline: bool = False):
         p, st = await run(files.file(path))
-        headers = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "sandbox", "Cache-Control": "no-store"}
         if st["dir"]:
             name, chunks = await run(files.tar(p))
             return StreamingResponse(chunks, media_type="application/x-tar",
-                                     headers={**headers, "Content-Disposition": _disposition("attachment", name)})
-        name = p.rsplit("/", 1)[-1]
-        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        show = inline and INLINE.match(mime)
-        size, start, end, status = st["size"], 0, st["size"], 200
-        if m := RANGE_RE.match(request.headers.get("range", "")):
-            a, b = m.groups()
-            if a:
-                start, end = int(a), min(size, int(b) + 1) if b else size
-            elif b:
-                start = max(0, size - int(b))
-            if start >= size or start >= end:
-                raise HTTPException(416, "rango fuera del archivo", headers={"Content-Range": f"bytes */{size}"})
-            status = 206
-            headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
-        headers.update({"Accept-Ranges": "bytes", "Content-Length": str(end - start),
-                        "Content-Disposition": _disposition("inline" if show else "attachment", name)})
-        return StreamingResponse(files.fs.read(p, start, end), status_code=status,
-                                 media_type=mime if show else "application/octet-stream", headers=headers)
+                                     headers={**SAFE, "Content-Disposition": disposition("attachment", name)})
+        return send_file(files.fs, p, st, request.headers.get("range", ""), inline)
+
+    # --- enlaces para compartir (se sirven en otro puerto: share.py) ------------------------------------------
+    shares = Shares(ctx.cfg.data_dir)
+    server = ShareServer(public_app(files, shares, ctx.cfg.secret, ctx.tz), shares)
+    ctx.lifecycle.append(server)
+
+    async def containers() -> list:
+        try:
+            found = await asyncio.wait_for(ctx.docker.containers(), 4)
+        except Exception:  # noqa: BLE001
+            return []
+
+        async def named(c):
+            # Si la etiqueta de la imagen se movió (p. ej. se bajó una versión nueva), Docker da su ID y no su nombre:
+            # el nombre de verdad está en la configuración del contenedor
+            if c.get("State") == "running" and re.fullmatch(r"(sha256:)?[0-9a-f]{12,64}", c.get("Image") or ""):
+                try:
+                    info = await asyncio.wait_for(ctx.docker.inspect_container(c["Id"]), 3)
+                    return {**c, "Image": (info.get("Config") or {}).get("Image") or c["Image"]}
+                except Exception:  # noqa: BLE001
+                    pass
+            return c
+        return list(await asyncio.gather(*(named(c) for c in found)))
+
+    async def forward() -> str:
+        return forward_target(shares.settings["listen"], proxies_in_docker(await containers()))
+
+    async def guide() -> dict:
+        """Las pistas de la guía de 🔗: el proxy en Docker, si hay ufw, adónde reenviar, la regla del cortafuegos, si el
+        proxy ya llega (paso 2) y si es Nginx Proxy Manager (paso 3 desde aquí). Sin SSH o sin Docker, sin esas pistas."""
+        async def ufw_on():
+            try:
+                return (await ctx.ssh.run(UFW_ON, timeout=4)).strip() == "on"
+            except Exception:  # noqa: BLE001
+                return False
+        found, ufw = await asyncio.gather(containers(), ufw_on())
+        proxies = proxies_in_docker(found)
+        listen = shares.settings["listen"]
+        gw = next((p["gateway"] for p in proxies if p.get("gateway")), "")
+        reach = await probe_proxies(shares, ctx.docker, proxies, listen) if server.status()["running"] else None
+        return {"ufw": ufw, "proxies": proxies, "suggest_listen": f"{gw or '0.0.0.0'}:9301",
+                "forward": forward_target(listen, proxies) if listen else "",
+                "firewall": firewall_hint(ufw, proxies, listen), "reach": reach, "npm": npm_hint(found),
+                "npm_account": await ctx.npm.info()}
+
+    async def share_state(with_guide: bool = True) -> dict:
+        out = {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check}
+        return {**out, "guide": await guide()} if with_guide else out
+
+    @r.get("/shares")
+    async def list_shares(guide: bool = False):
+        return await share_state(guide)  # la guía solo al abrir 🔗: Archivos no pregunta a Docker cada vez
+
+    @r.post("/shares/check")
+    async def share_check():
+        try:
+            await check_public(shares)
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+        return await share_state()
+
+    @r.put("/shares/settings")
+    async def share_settings(request: Request):
+        try:
+            restart = shares.set_settings(await json_body(request))
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+        if restart:
+            await server.reload()
+        return await share_state()
+
+    @r.post("/shares")
+    async def share(request: Request):
+        b = await json_body(request)
+        if not shares.settings["enabled"]:
+            raise HTTPException(400, "compartir está apagado: enciéndelo en 🔗 (arriba)")
+        p, st = await run(files.file(b.get("path")))
+        try:
+            return shares.create(p, st["dir"], b.get("expires"), b.get("password") or None)
+        except ShareError as e:
+            raise HTTPException(400, str(e))
+
+    # paso 3 desde el panel, si el proxy es Nginx Proxy Manager, con la cuenta de NPM del panel (ctx.npm: la misma que
+    # Clientes). Con correo y contraseña, primero se guarda esa (para todo el panel).
+    def npm_errors(fn):
+        async def wrapped(request: Request):
+            try:
+                return await fn(await json_body(request))
+            except (ShareError, NPMError) as e:
+                raise HTTPException(400, str(e))
+            except (KeyError, TypeError, AttributeError):  # NPM contesta algo que no es lo de siempre
+                raise HTTPException(400, "NPM ha contestado algo inesperado: ¿es Nginx Proxy Manager?") from None
+        return wrapped
+
+    @r.post("/shares/npm/connect")
+    @npm_errors
+    async def npm_connect(b: dict):
+        domain = domain_of(b.get("domain"))
+        warnings = []
+        if b.get("email") or b.get("password"):  # la dirección solo cuenta con la cuenta: van juntas
+            warnings = await ctx.npm.save(b.get("email"), b.get("password"), str(b.get("api") or "").strip())
+        npm, token = await ctx.npm.session()
+        return {**await npm.plan(token, domain), "forward": await forward(), "account": await ctx.npm.info(),
+                "warnings": warnings}
+
+    @r.post("/shares/npm/apply")
+    @npm_errors
+    async def npm_apply(b: dict):
+        domain = domain_of(b.get("domain"))
+        if not shares.settings["enabled"] or not server.status()["running"]:
+            raise ShareError("primero el paso 1: encenderlo y que esté escuchando")
+        npm, token = await ctx.npm.session()
+        done = await npm.apply(token, domain, await forward(), b.get("cert"))
+        if shares.set_settings({"url": f"https://{domain}"}):
+            await server.reload()
+        await check_public(shares)
+        return {**await share_state(), "npm_done": done}
+
+    @r.delete("/shares/{token}")
+    async def unshare(token: str):
+        try:
+            shares.remove(token)
+        except KeyError:
+            raise HTTPException(404, "ese enlace ya no existe")
+        return {"ok": True}
 
     return r

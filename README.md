@@ -41,7 +41,7 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | `asistente` | Chat with the AI on your server: [Claude Code](https://claude.com/claude-code), Google Antigravity's `agy` [OpenCode](https://opencode.ai) (any provider, or a local model with Ollama) or OpenAI's [Codex](https://github.com/openai/codex) (tested against a simulated API only), several conversations at once, attach files, a 🩺 diagnosis button and a daily health report by push | at least one of them installed on the server (you log in from the panel) |
 | `backups` | Nightly incremental backups (rsync + hardlinks) of a folder to another machine over SSH, restore one app's folder from the container sheet | `rsync` on both ends |
 | `raid` | mdadm RAID state + SMART (local or on another box over SSH) | `mdadm`, `smartctl` |
-| `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list | – |
+| `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list. Optional public share links (see below) | – |
 | `servidores` | Several pocketpanels in one: totals of every server (CPU weighted by cores, RAM, local disks, containers), a card per server with its containers (start / stop / restart with a "see and touch" key) and a button to open its own panel. Push when one stops answering and when it's back | the other panels must listen on the network (`PANEL_BIND`) |
 | `sites` | Checks that your websites answer and how many days their TLS certificate has left; push alert when one goes down, comes back or is about to expire | – |
 | `ntfy` | Messages from one or more [ntfy](https://ntfy.sh) topics in an Estado widget (filter by topic, priority, links and attachments). Subscribe from the widget itself; the panel polls (no open connection): on opening Estado and every 10 min in the background so nothing expires unseen, or every 30 s with the optional push for each new message. ntfy.sh or your own server, with an access token for protected topics | – |
@@ -112,6 +112,36 @@ Open `http://<server>:9300`. Over plain HTTP everything works except push notifi
 app, which browsers only allow over HTTPS: put it behind your reverse proxy (NPM, Caddy, Traefik…, with
 WebSockets on) and set `PANEL_TRUSTED_PROXIES` to the proxy's IP (CIDR allowed, e.g. `172.16.0.0/12` for a
 proxy in Docker) so the panel sees the real client IP for the login limit.
+
+## Share links (files module)
+
+Share a file or a folder with someone who isn't on your tailnet, without exposing the panel. **❐ Archivos → 🔗**
+walks you through it step by step, and shows ✓ or ✗ on each step:
+
+1. **Turn it on and choose where it listens** (`IP:port`). The panel serves *only* the links there, on a separate
+   listener: no login, API, terminal or files outside the links. With your proxy in Docker it suggests the gateway
+   of the proxy's network (e.g. `172.17.0.1:9301`), so not even your LAN sees it.
+2. **Firewall**, only when needed. With ufw on and a proxy container running, it shows the exact rule that lets
+   only that container in, with «Copiar» and «Abrir en la Terminal». The terminal opens with the command typed
+   but not run: the panel never changes the firewall itself. The panel then checks from inside the proxy
+   container (`docker exec` + curl) that it gets through.
+3. **Your public address, with HTTPS.** One field (the domain) and **Comprobar**: the panel opens your URL like
+   anyone would, with a one-time code only it can answer, and tells you whether it works or where it stops (DNS,
+   certificate, proxy can't reach the port, access list, or the domain points somewhere else). If it doesn't work
+   and your proxy is Nginx Proxy Manager, the same button shows what the panel would change there (create the host,
+   or repoint an existing one) and «Crearlo/Cambiarlo en NPM» does it, with an existing or new Let's Encrypt
+   certificate, and checks again. It uses the panel's NPM account: one for every module, kept in
+   `data/secrets.json` and never sent back by the API. The `clientes` module shares it both ways. With other
+   proxies it shows the address to forward to and a Caddy snippet.
+4. **Share.** Select one file or folder → **Compartir**: permanent or for as many days as you choose, optionally
+   with a password (visible while you type it and shown once with the new link; only its hash is kept). The
+   list shows each exact link.
+
+Folders show their photos as a gallery (each one opens on its own page with previous/next, like videos and audio)
+and the rest of their contents (no hidden files or symlinks; nothing outside the folder is ever served), and download
+as a `.zip`. 🔗 also lists every link with its downloads and lets you remove it. Links and settings live in
+`data/shares.json`; expired links are cleaned up a week later. If the proxy isn't on `127.0.0.1` or in Docker
+(`172.16.0.0/12`), set `PANEL_SHARE_TRUSTED_PROXIES` in `.env` so the password retry limit sees real client IPs.
 
 ## Several servers in one panel
 
@@ -222,6 +252,9 @@ Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para 
   En los demás pon `PANEL_BIND` (su IP de la red local) y `PANEL_PORT` en el `.env`, y en su pestaña ⧉ → ⚙ crea
   una **clave de enlace** (*Solo ver* o *Ver y tocar*). En el principal, ⧉ → **Conectar un servidor** con
   `http://<ip>:<puerto>` y esa clave. La clave solo deja ver recursos y arrancar/parar/reiniciar contenedores.
+- Compartir archivos o carpetas con un enlace público: ❐ Archivos → 🔗 te guía paso a paso (dónde escucha,
+  cortafuegos, tu proxy con HTTPS y una comprobación de que funciona). Luego selecciona algo → **Compartir**
+  (permanente o con caducidad, con contraseña si quieres). Detalles en *Share links*.
 - Ojo: con el PIN se puede usar la terminal y Docker de tu servidor. No lo compartas y no lo expongas a
   internet.
 

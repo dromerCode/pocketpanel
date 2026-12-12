@@ -21,7 +21,11 @@ def save_secrets(data_dir: str, module: str, values: dict, clear=()) -> None:
         s[module].pop(k, None)
     Path(data_dir).mkdir(parents=True, exist_ok=True)
     f = Path(data_dir) / FILE
-    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = f.with_name(f".{FILE}.tmp")  # entero o nada: un corte a medias no deja el archivo roto
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh:
         json.dump(s, fh)
-    os.chmod(f, 0o600)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, f)
