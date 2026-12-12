@@ -206,6 +206,39 @@ def test_password(tree):
     assert 'type="password"' in c3.get(f"/s/{tok}", headers={b"cookie": "pp_share=ñé".encode("latin-1")}).text
 
 
+
+def test_folder_shows_photos(tree):
+    fotos = tree / "home" / "fotos"
+    (fotos / "c.png").write_bytes(b"\x89PNG")
+    (fotos / "d.heic").write_bytes(b"heic")  # el navegador no la enseña: se descarga, como cualquier archivo
+    (fotos / "e.mp4").write_bytes(b"0123")
+    files, shares, c = make(tree)
+    tok = shares.create(str(fotos), True)["token"]
+    page = c.get(f"/s/{tok}").text
+    # galería con las fotos, que se ven sin bajarlas (y no cuentan como descarga)
+    assert f'<div class="gallery"><a href="/s/{tok}?p=a.jpg"' in page
+    assert f'src="/s/{tok}/dl?p=c.png&inline=1"' in page and 'loading="lazy"' in page
+    assert f'/s/{tok}/dl?p=d.heic"' in page and "d.heic&inline" not in page
+    assert f'<a href="/s/{tok}?p=e.mp4">e.mp4</a>' in page  # el vídeo, en su página
+    pic = c.get(f"/s/{tok}/dl", params={"p": "c.png", "inline": 1})
+    assert pic.content == b"\x89PNG" and pic.headers["cache-control"] == "private, max-age=3600"
+    assert shares.get(tok)["hits"] == 0
+    assert c.get(f"/s/{tok}/dl", params={"p": "c.png"}).headers["cache-control"] == "no-store"  # descargar: sin caché
+    # la foto en su página: volver a la carpeta y pasar a la siguiente (fotos y vídeos, en orden)
+    one = c.get(f"/s/{tok}", params={"p": "a.jpg"}).text
+    assert f'<nav><a href="/s/{tok}">fotos</a></nav>' in one and "1 de 3" in one and "Anterior" not in one
+    assert f'href="/s/{tok}?p=c.png">Siguiente' in one
+    last = c.get(f"/s/{tok}", params={"p": "e.mp4"}).text
+    assert "3 de 3" in last and f'href="/s/{tok}?p=c.png">← Anterior' in last and "Siguiente" not in last
+    # en una subcarpeta, lo mismo con su ruta
+    (fotos / "viaje" / "f.jpg").write_bytes(b"\xff\xd8")
+    sub = c.get(f"/s/{tok}", params={"p": "viaje/f.jpg"}).text
+    assert f'<a href="/s/{tok}?p=viaje">viaje</a>' in sub and "1 de 1" in sub
+    # un archivo compartido solo, sin carpeta: ni navegación ni contador
+    solo = shares.create(str(fotos / "a.jpg"), False)["token"]
+    alone = c.get(f"/s/{solo}").text
+    assert "<img" in alone and "<nav>" not in alone and "1 de 1" not in alone
+
 def test_password_page_and_spaces(tree):
     import base64, hashlib, re as _re
     files, shares, c = make(tree)

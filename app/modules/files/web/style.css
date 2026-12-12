@@ -86,15 +86,14 @@
 #fm-sheet.fm-fit .sheet-panel { height: auto; max-height: 92dvh; }
 #fm-sheet.fm-fit .fm-sh-body { flex: 0 1 auto; overflow-y: auto; }
 #fm-sheet.fm-fit .fm-ask { max-width: none; }
-.fm-exp { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; }
+.fm-exp { margin: 0; padding: 0; border: 0; display: grid; gap: 10px; }
 .fm-exp legend { padding: 0 0 6px; font-size: 13px; color: var(--muted); }
-.form label.fm-opt { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); cursor: pointer; }
-.form label.fm-opt:has(input:checked) { border-color: var(--accent); }
-.fm-opt input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
-.fm-opt > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.fm-days-row { display: inline-flex; align-items: center; gap: 6px; }
-.fm-days { width: 72px; height: 30px; padding: 0 8px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
-.form label.fm-opt:not(:has(input:checked)) .fm-days { opacity: .5; }
+.fm-opts { display: flex; gap: 22px; }
+.form label.fm-opt { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 14px; cursor: pointer; }
+.fm-opt input[type=radio] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.form label.fm-days-row { display: flex; align-items: center; gap: 10px; }
+.form label.fm-days-row[hidden] { display: none; }
+.fm-days { width: 90px; height: 36px; padding: 0 10px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
 .fm-share-url { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; user-select: all; }
 .fm-share-url:hover { text-decoration: underline; }
 .btn.fm-copied { border-color: var(--accent); color: var(--accent); }
