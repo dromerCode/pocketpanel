@@ -247,7 +247,13 @@ function sheet(title, sub, ...body) {
   $("fm-sh-sub").textContent = sub || "";
   $("fm-sh-body").replaceChildren(...body);
   sheetGuard = null;
+  $("fm-sheet").classList.remove("fm-fit", "fm-fit-wide");
   $("fm-sheet").hidden = false;
+}
+/** La última ventana, centrada y del tamaño de lo que lleva (no la grande de la vista previa); wide: la guía de 🔗. */
+function fit(wide = false) {
+  $("fm-sheet").classList.add("fm-fit");
+  $("fm-sheet").classList.toggle("fm-fit-wide", wide);
 }
 function closeSheet(force = false) {
   if ($("fm-sheet").hidden) return;
@@ -405,7 +411,7 @@ function progress(text, pct = null, onlog = null) {
 }
 
 // --- compartir ---------------------------------------------------------------------------------------------
-const EXPIRES = [["3600", "1 hora"], ["86400", "1 día"], ["604800", "7 días"], ["2592000", "30 días"], ["", "Permanente"]];
+const MAX_DAYS = 3650;  // lo que acepta el servidor: 10 años
 const shareOn = () => !!(shares?.settings.enabled && shares.settings.url);
 
 let sharesError = "";
@@ -432,13 +438,24 @@ function until(l) {
   return `Hasta el ${d.toLocaleDateString("es-ES", { day: "numeric", month: "short" })} ${d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
-function linkBox(url) {
+/** El botón dice «¡Copiado!» un momento y vuelve a lo que ponía. */
+function copied(btn) {
+  const was = btn.dataset.was || btn.textContent;
+  btn.dataset.was = was;
+  btn.textContent = "¡Copiado!";
+  btn.classList.add("fm-copied");
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.textContent = was; btn.classList.remove("fm-copied"); }, 1800);
+}
+
+function linkBox(url, auto = false) {
   const input = el("input", { class: "fm-link mono", readonly: true, value: url, onfocus: (ev) => ev.target.select() });
   const copy = el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-    if (await copyText(url)) return toast("Enlace copiado");
+    if (await copyText(url)) return copied(copy);
     input.focus();
     toast("Cópialo a mano: ya está seleccionado", true);
   } }, "Copiar");
+  if (auto) copyText(url).then((ok) => ok && copied(copy));  // recién creado: ya va copiado
   return el("div", { class: "fm-linkrow" }, input, copy);
 }
 
@@ -449,25 +466,37 @@ function shareSelected() {
 
 function shareDialog(p, e) {
   if (!shareOn()) return openShares();
-  const exp = el("select", {}, ...EXPIRES.map(([v, t]) => el("option", { value: v }, t)));
-  exp.value = "604800";
+  const days = el("input", { type: "number", min: 1, max: MAX_DAYS, step: 1, value: 7, inputmode: "numeric", class: "fm-days", "aria-label": "Días" });
+  const opt = (value, title, ...extra) => el("label", { class: "fm-opt" },
+    el("input", { type: "radio", name: "fm-exp", value, checked: value === "temp", onchange: () => value === "temp" && days.focus() }),
+    el("span", {}, el("b", {}, title), ...extra));
+  days.addEventListener("focus", () => { form.querySelector("input[name=fm-exp][value=temp]").checked = true; });  // escribir días es elegir temporal
   const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "Sin contraseña", maxlength: 200 });
   const err = el("p", { class: "form-error" });
   const btn = el("button", { class: "btn btn-primary" }, "Crear enlace");
   const form = el("form", { class: "form fm-ask" },
-    el("label", {}, "Caduca", exp),
+    el("fieldset", { class: "fm-exp" }, el("legend", {}, "Duración"),
+      opt("perm", "Permanente", el("span", { class: "muted small" }, "Hasta que lo quites")),
+      opt("temp", "Temporal", el("span", { class: "fm-days-row muted small" }, "durante ", days, " días"))),
     el("label", {}, "Contraseña (opcional)", pw),
     el("p", { class: "muted small" }, e.dir
       ? "Quien tenga el enlace verá lo que hay dentro de la carpeta (sin archivos ocultos ni enlaces simbólicos) y podrá bajarla en .zip."
       : "Quien tenga el enlace podrá ver y descargar este archivo."),
     err, btn);
+  form.noValidate = true;  // los días se comprueban abajo (y con «Permanente» no cuentan)
   form.onsubmit = async (ev) => {
     ev.preventDefault();
     err.textContent = "";
+    const temp = form.querySelector("input[name=fm-exp]:checked").value === "temp";
+    const n = Number(days.value);
+    if (temp && !(Number.isInteger(n) && n >= 1 && n <= MAX_DAYS)) {
+      err.textContent = `Pon un número de días entero, de 1 a ${MAX_DAYS}.`;
+      return days.focus();
+    }
     btn.disabled = true;
     try {
       const l = await api("/api/files/shares", { method: "POST",
-        body: { path: p, expires: exp.value ? Number(exp.value) : null, password: pw.value || null } });
+        body: { path: p, expires: temp ? n * 86400 : null, password: pw.value || null } });
       await loadShares();
       shareCreated(l);
     } catch (ex) {
@@ -476,12 +505,13 @@ function shareDialog(p, e) {
     }
   };
   sheet(`Compartir ${e.name}`, p, form);
+  fit();
 }
 
 function shareCreated(l) {
-  sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`, linkBox(l.url),
+  sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`, linkBox(l.url, true),
     el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: openShares }, "Ver todos los enlaces")));
-  copyText(l.url).then((ok) => ok && toast("Enlace copiado"));
+  fit();
 }
 
 // La ventana de 🔗: una guía por pasos (cada uno dice si está hecho) y, debajo, los enlaces.
@@ -496,8 +526,9 @@ function cmdBox(text, terminal = false) {
   return el("div", { class: "fm-cmdbox" },
     el("code", { class: "fm-cmd mono" }, text),
     el("div", { class: "btn-row" },
-      el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-        toast(await copyText(text) ? "Copiado" : "No se ha podido copiar: selecciónalo a mano");
+      el("button", { class: "btn btn-sm", type: "button", onclick: async (ev) => {
+        const b = ev.currentTarget;
+        if (await copyText(text)) copied(b); else toast("No se ha podido copiar: selecciónalo a mano", true);
       } }, "Copiar"),
       terminal && has("terminal") ? el("button", { class: "btn btn-sm", type: "button", onclick: () => {
         sessionStorage.setItem("term-type", text);  // por aquí y no en la URL: un enlace de fuera no puede
@@ -595,7 +626,7 @@ function sharesSheet(errors = {}) {
     el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
       await loadShares(true);
       sharesSheet();
-    } }, "Reintentar")));
+    } }, "Reintentar"))), fit(true);
   }
   const s = shares.settings;
   const st = shares.status || {};
@@ -735,8 +766,9 @@ function sharesSheet(errors = {}) {
       el("span", { class: "muted small ellipsis" }, l.path),
       el("span", { class: "muted small" }, [until(l), l.password ? "🔒 contraseña" : "", `${l.hits} ${l.hits === 1 ? "descarga" : "descargas"}`].filter(Boolean).join(" · "))),
     el("div", { class: "fm-share-btns" },
-      l.expired ? null : el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
-        if (await copyText(l.url)) toast("Enlace copiado"); else shareCreated(l);
+      l.expired ? null : el("button", { class: "btn btn-sm", type: "button", onclick: async (ev) => {
+        const b = ev.currentTarget;  // después del await ya no está
+        if (await copyText(l.url)) copied(b); else shareCreated(l);
       } }, "Copiar"),
       el("button", { class: "btn btn-sm fm-danger", type: "button", onclick: async () => {
         if (!confirm(`¿Quitar el enlace de «${l.name}»? Dejará de funcionar para quien lo tenga.`)) return;
@@ -752,6 +784,7 @@ function sharesSheet(errors = {}) {
   sheet("Compartir", "Enlaces públicos a archivos y carpetas, paso a paso",
     el("div", { class: "fm-steps" }, step1, step2, step3, step4),
     el("h3", { class: "fm-sub" }, "Enlaces"), list);
+  fit(true);
 }
 
 // --- menú (clic derecho) -----------------------------------------------------------------------------------
