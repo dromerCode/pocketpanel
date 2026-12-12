@@ -153,6 +153,14 @@ class DockerClient:
     async def create(self, name: str, body: dict) -> str:
         return (await self._req("POST", "/containers/create", params={"name": name}, json=body)).json()["Id"]
 
+    async def exec_run(self, name: str, cmd: list[str], timeout: float = 10) -> tuple[int | None, bytes]:
+        """Ejecuta `cmd` dentro de un contenedor en marcha y devuelve (código de salida, stdout+stderr)."""
+        eid = (await self._req("POST", f"/containers/{name}/exec",
+                               json={"AttachStdout": True, "AttachStderr": True, "Cmd": cmd})).json()["Id"]
+        r = await self._req("POST", f"/exec/{eid}/start", json={"Detach": False, "Tty": False}, timeout=timeout)
+        out, _ = demux(r.content)
+        return (await self._req("GET", f"/exec/{eid}/json")).json().get("ExitCode"), out
+
     async def remove(self, name: str) -> None:
         # sin v=1: nunca se borran volúmenes
         await self._req("DELETE", f"/containers/{name}", params={"force": 1}, ok=(204, 404))

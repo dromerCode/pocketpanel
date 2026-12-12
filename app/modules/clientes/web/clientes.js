@@ -340,7 +340,7 @@ function npmSheet(then) {
   const ok = el("button", { class: "btn btn-primary", type: "submit" }, "Comprobar y guardar");
   const form = el("form", { class: "form" },
     note("Los de tu cuenta de Nginx Proxy Manager (el panel de casa en el puerto 81). Con ellos el panel crea y quita el proxy de cada prueba."),
-    field("Correo", email), field("Contraseña", pass, "Se comprueba con Nginx Proxy Manager y se guarda solo en este servidor (~/.config/npm-cred, permisos 600)."),
+    field("Correo", email), field("Contraseña", pass, "Se comprueba con Nginx Proxy Manager y vale para todo el panel (también Archivos). Se guarda solo en este servidor."),
     err, el("div", { class: "sheet-actions" }, el("button", { class: "btn", type: "button", onclick: closeSheet }, "Cancelar"), ok));
   form.onsubmit = async (e) => {
     e.preventDefault(); err.hidden = true; ok.disabled = true; ok.textContent = "Comprobando…";

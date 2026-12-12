@@ -2,6 +2,7 @@
   <header class="topbar">
     <h1>Archivos</h1>
     <select id="fm-root" class="fm-root" aria-label="Carpeta de inicio"></select>
+    <button id="fm-shares" class="icon-btn" title="Enlaces para compartir" aria-label="Enlaces para compartir">🔗</button>
     <button id="fm-new" class="icon-btn" title="Nuevo" aria-label="Nueva carpeta o archivo">+</button>
     <button id="fm-upload-btn" class="icon-btn" title="Subir archivos" aria-label="Subir archivos">⇪</button>
     <input id="fm-upload" type="file" multiple hidden>
@@ -27,6 +28,7 @@
     <button class="btn btn-sm" type="button" data-act="path">Copiar ruta</button>
     <button class="btn btn-sm" type="button" data-act="rename">Renombrar</button>
     <button class="btn btn-sm" type="button" data-act="download">Descargar</button>
+    <button class="btn btn-sm" type="button" data-act="share" hidden>Compartir</button>
     <button class="btn btn-sm fm-danger" type="button" data-act="delete">Borrar</button>
   </div>
   <div id="fm-clipbar" class="fm-actions" hidden>
