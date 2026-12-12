@@ -471,14 +471,16 @@ function shareDialog(p, e) {
     el("input", { type: "radio", name: "fm-exp", value, checked: value === "temp", onchange: () => value === "temp" && days.focus() }),
     el("span", {}, el("b", {}, title), ...extra));
   days.addEventListener("focus", () => { form.querySelector("input[name=fm-exp][value=temp]").checked = true; });  // escribir días es elegir temporal
-  const pw = el("input", { type: "password", autocomplete: "new-password", placeholder: "Sin contraseña", maxlength: 200 });
+  const pw = el("input", { type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false",
+    placeholder: "Sin contraseña", maxlength: 200, class: "mono" });
   const err = el("p", { class: "form-error" });
   const btn = el("button", { class: "btn btn-primary" }, "Crear enlace");
   const form = el("form", { class: "form fm-ask" },
     el("fieldset", { class: "fm-exp" }, el("legend", {}, "Duración"),
       opt("perm", "Permanente", el("span", { class: "muted small" }, "Hasta que lo quites")),
       opt("temp", "Temporal", el("span", { class: "fm-days-row muted small" }, "durante ", days, " días"))),
-    el("label", {}, "Contraseña (opcional)", pw),
+    el("label", {}, "Contraseña (opcional)", pw,
+      el("span", { class: "muted small" }, "Se ve al escribirla: tendrás que pasársela a quien le mandes el enlace.")),
     el("p", { class: "muted small" }, e.dir
       ? "Quien tenga el enlace verá lo que hay dentro de la carpeta (sin archivos ocultos ni enlaces simbólicos) y podrá bajarla en .zip."
       : "Quien tenga el enlace podrá ver y descargar este archivo."),
@@ -496,9 +498,9 @@ function shareDialog(p, e) {
     btn.disabled = true;
     try {
       const l = await api("/api/files/shares", { method: "POST",
-        body: { path: p, expires: temp ? n * 86400 : null, password: pw.value || null } });
+        body: { path: p, expires: temp ? n * 86400 : null, password: pw.value.trim() || null } });
       await loadShares();
-      shareCreated(l);
+      shareCreated(l, pw.value.trim());
     } catch (ex) {
       err.textContent = ex.message;
       btn.disabled = false;
@@ -508,8 +510,9 @@ function shareDialog(p, e) {
   fit();
 }
 
-function shareCreated(l) {
+function shareCreated(l, password = "") {
   sheet(`Enlace de ${l.name}`, `${until(l)}${l.password ? " · con contraseña" : ""}`, linkBox(l.url, true),
+    ...(password ? [el("p", { class: "muted small" }, "Contraseña (apúntala: después ya no se puede ver):"), linkBox(password)] : []),
     el("div", { class: "btn-row" }, el("button", { class: "btn btn-sm", type: "button", onclick: openShares }, "Ver todos los enlaces")));
   fit();
 }
@@ -763,6 +766,7 @@ function sharesSheet(errors = {}) {
   const list = links.length ? el("ul", { class: "fm-shares" }, ...links.map((l) => el("li", { class: l.expired ? "off" : null },
     el("div", { class: "fm-share-main" },
       el("b", { class: "ellipsis" }, `${l.dir ? "📁" : "📄"} ${l.name}`),
+      el("a", { class: "fm-share-url mono small", href: l.url, target: "_blank", rel: "noopener noreferrer" }, l.url),
       el("span", { class: "muted small ellipsis" }, l.path),
       el("span", { class: "muted small" }, [until(l), l.password ? "🔒 contraseña" : "", `${l.hits} ${l.hits === 1 ? "descarga" : "descargas"}`].filter(Boolean).join(" · "))),
     el("div", { class: "fm-share-btns" },

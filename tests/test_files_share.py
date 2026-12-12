@@ -206,6 +206,29 @@ def test_password(tree):
     assert 'type="password"' in c3.get(f"/s/{tok}", headers={b"cookie": "pp_share=ñé".encode("latin-1")}).text
 
 
+def test_password_page_and_spaces(tree):
+    import base64, hashlib, re as _re
+    files, shares, c = make(tree)
+    # el teclado del móvil deja espacios a los lados: no cuentan, ni al crear ni al entrar
+    tok = shares.create(str(tree / "home" / "fotos"), True, password="  Feria 2026! ")["token"]
+    assert shares.create(str(tree / "home" / "fotos"), True, password="   ")["password"] is False
+    lock = c.get(f"/s/{tok}")
+    # que el navegador no rellene otra contraseña guardada para ese dominio, y «Mostrar» para ver lo escrito
+    assert 'autocomplete="off"' in lock.text and 'id="ver"' in lock.text and "current-password" not in lock.text
+    script = _re.search(r"<script>(.*?)</script>", lock.text).group(1)
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    assert f"script-src 'sha256-{digest}'" in lock.headers["content-security-policy"]
+    assert "unsafe-inline" not in lock.headers["content-security-policy"].split("script-src")[1].split(";")[0]
+    assert c.post(f"/s/{tok}", data={"password": "Feria 2026"}).status_code == 401
+    assert c.post(f"/s/{tok}", data={"password": "Feria 2026! "}, follow_redirects=False).status_code == 303
+    assert "a.jpg" in c.get(f"/s/{tok}").text
+    # uno creado antes, con el espacio dentro de la huella, sigue abriendo con lo mismo que se escribió
+    from app import auth
+    old = shares.create(str(tree / "home" / "fotos"), True, password="x")["token"]
+    shares.links[old]["password"] = auth.hash_pin("clave ")
+    assert TestClient(c.app).post(f"/s/{old}", data={"password": "clave "}, follow_redirects=False).status_code == 303
+
+
 def test_names_are_escaped(tree):
     files, shares, c = make(tree)
     (tree / "home" / "fotos" / "<img src=x onerror=alert(1)>.txt").write_text("x")

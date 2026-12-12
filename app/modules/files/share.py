@@ -8,6 +8,7 @@ Ajustes (encendido, URL pública, dónde escuchar) y enlaces van en data/shares.
 estar dentro de las carpetas de inicio de Archivos, y lo que hay dentro de una carpeta compartida se comprueba en
 cada petición (sin «..», sin ocultos y sin enlaces que se salgan de ella)."""
 import asyncio
+import base64
 import contextlib
 import hashlib
 import hmac
@@ -235,6 +236,7 @@ class Shares:
                 raise ShareError("caducidad no válida")
         if password is not None and (not isinstance(password, str) or len(password) > 200):
             raise ShareError("contraseña no válida")
+        password = password or ""
         self.prune()
         if len(self.links) >= MAX_LINKS:
             raise ShareError(f"hay demasiados enlaces ({MAX_LINKS}): quita alguno")
@@ -242,7 +244,8 @@ class Shares:
         now = self.clock()
         self.links[token] = {"path": path, "name": posixpath.basename(path) or "/", "dir": bool(is_dir),
                              "created": int(now), "expires": int(now + expires) if expires else None,
-                             "password": auth.hash_pin(password) if password else None, "hits": 0, "last": None}
+                             "password": auth.hash_pin(password.strip()) if password.strip() else None,
+                             "hits": 0, "last": None}
         self.save()
         return self.view(token)
 
@@ -288,7 +291,11 @@ class Shares:
 
 
 # --- la web pública ---------------------------------------------------------------------------------------------
+# «Mostrar» la contraseña en la página del enlace: el único script, permitido por su hash y nada más
+SHOW_PW = ('document.getElementById("ver").onclick=function(){var i=document.getElementById("pw"),'
+           'o=i.type==="password";i.type=o?"text":"password";this.textContent=o?"Ocultar":"Mostrar";i.focus()};')
 CSP = ("default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; form-action 'self'; "
+       f"script-src 'sha256-{base64.b64encode(hashlib.sha256(SHOW_PW.encode()).digest()).decode()}'; "
        "frame-ancestors 'none'; base-uri 'none'")
 HEADERS = {"Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow", "X-Frame-Options": "DENY",
            "X-Content-Type-Options": "nosniff"}
@@ -504,9 +511,12 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         return page(link["name"], f'<div class="card"><h1>{html.escape(link["name"])}</h1>'
                     f'<p class="muted">Este enlace tiene contraseña.</p>{err}'
                     f'<form method="post" action="/s/{token}" class="row">'
-                    f'<input type="password" name="password" autocomplete="current-password" required autofocus '
-                    f'aria-label="Contraseña" placeholder="Contraseña">'
-                    f'<button class="btn primary">Entrar</button></form></div>', status)
+                    # autocomplete off: la contraseña del enlace no es la de nadie; que el navegador no rellene otra
+                    f'<input type="password" id="pw" name="password" autocomplete="off" autocapitalize="off" '
+                    f'autocorrect="off" spellcheck="false" required autofocus aria-label="Contraseña" '
+                    f'placeholder="Contraseña">'
+                    f'<button type="button" class="btn" id="ver">Mostrar</button>'
+                    f'<button class="btn primary">Entrar</button></form><script>{SHOW_PW}</script></div>', status)
 
     @app.get("/.well-known/pocketpanel-share/{code}")
     async def check_answer(code: str):
@@ -585,7 +595,7 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
                 return lock_page(token, link, "Contraseña demasiado larga.", 413)
         body = body.decode(errors="replace")
         pw = (parse_qs(body).get("password") or [""])[0]
-        if not auth.verify_pin(pw, link["password"]):
+        if not (auth.verify_pin(pw, link["password"]) or (pw != pw.strip() and auth.verify_pin(pw.strip(), link["password"]))):
             limiter.fail(ip)
             return lock_page(token, link, "Contraseña incorrecta.", 401)
         limiter.ok(ip)

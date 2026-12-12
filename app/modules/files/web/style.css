@@ -95,6 +95,8 @@
 .fm-days-row { display: inline-flex; align-items: center; gap: 6px; }
 .fm-days { width: 72px; height: 30px; padding: 0 8px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
 .form label.fm-opt:not(:has(input:checked)) .fm-days { opacity: .5; }
+.fm-share-url { color: var(--accent); text-decoration: none; overflow-wrap: anywhere; user-select: all; }
+.fm-share-url:hover { text-decoration: underline; }
 .btn.fm-copied { border-color: var(--accent); color: var(--accent); }
 
 @media (max-width: 520px) {
