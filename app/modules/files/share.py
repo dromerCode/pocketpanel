@@ -327,6 +327,9 @@ li a { flex: 1; min-width: 0; color: var(--text); text-decoration: none; overflo
 li a:hover { color: var(--accent); }
 li .muted { flex: none; text-align: right; }
 .ico { flex: none; width: 22px; text-align: center; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin-top: 14px; }
+.gallery a { display: block; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: var(--line); }
+.gallery img { width: 100%; height: 100%; object-fit: cover; display: block; }
 input { font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
   color: var(--text); width: 100%; max-width: 320px; }
 .error { color: #d24a3c; }
@@ -449,6 +452,17 @@ def _when(ts: int, tz) -> str:
     return f"{d.day} {MONTHS[d.month - 1]} {d.year}, {d:%H:%M}"
 
 
+def sorted_entries(entries: list) -> list:
+    """Lo que enseña una carpeta compartida: sin ocultos ni enlaces simbólicos, carpetas primero."""
+    return sorted((e for e in entries if not e["name"].startswith(".") and not e["link"]),
+                  key=lambda e: (not e["dir"], e["name"].casefold()))
+
+
+def media(name: str) -> bool:
+    """Se ve en el navegador (foto, vídeo, audio): se abre en su página en vez de descargarse."""
+    return can_inline(name) and mime_of(name).startswith(("image/", "video/", "audio/"))
+
+
 def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
     """Solo /s/<código>: la página del enlace, la descarga, el .zip de una carpeta y la contraseña."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -536,40 +550,60 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
             return lock_page(token, link)
         path, rel, st = await target(link, p)
         dl = f"/s/{token}/dl?p={quote(rel)}"
+        parts = rel.split("/") if rel else []
+        crumbs = [f'<a href="/s/{token}">{html.escape(link["name"])}</a>']
+        for i, x in enumerate(parts[:-1] if not st["dir"] else parts):
+            crumbs.append(f'<a href="/s/{token}?p={quote("/".join(parts[:i + 1]))}">{html.escape(x)}</a>')
         if not st["dir"]:
             name = html.escape(posixpath.basename(path))
             mime = mime_of(path)
-            preview = ""
+            preview = nav = ""
             if can_inline(path) and not mime.startswith(("application/", "text/")):
                 src = dl + "&inline=1"
                 tag = mime.split("/")[0]
                 preview = (f'<div class="preview"><img src="{src}" alt="{name}"></div>' if tag == "image" else
                            f'<div class="preview"><{tag} src="{src}" controls preload="metadata"></{tag}></div>')
+            if parts:  # dentro de una carpeta compartida: volver a ella y pasar a la foto de al lado
+                folder = "/".join(parts[:-1])
+                nav = f'<nav>{" / ".join(crumbs)}</nav>'
+                if preview:
+                    try:
+                        near = [e["name"] for e in sorted_entries(await files.fs.listdir(posixpath.dirname(path)))
+                                if not e["dir"] and media(e["name"])]
+                    except (FilesError, SSHError):
+                        near = []
+                    if parts[-1] in near:
+                        i = near.index(parts[-1])
+                        hrefs = [f"/s/{token}?p={quote(posixpath.join(folder, n) if folder else n)}" for n in near]
+                        prev = f'<a class="btn" href="{hrefs[i - 1]}">← Anterior</a>' if i > 0 else ""
+                        nxt = f'<a class="btn" href="{hrefs[i + 1]}">Siguiente →</a>' if i + 1 < len(near) else ""
+                        nav += f'<div class="row">{prev}{nxt}<span class="muted">{i + 1} de {len(near)}</span></div>'
             return page(posixpath.basename(path), f'<div class="card"><h1>{name}</h1>'
                         f'<p class="muted">{fmt_bytes(st["size"])} {("· " + expiry(link)) if expiry(link) else ""}</p>'
-                        f'{preview}<div class="row"><a class="btn primary" href="{dl}">Descargar</a></div></div>')
+                        f'{nav}{preview}<div class="row"><a class="btn primary" href="{dl}">Descargar</a></div></div>')
         try:
             entries = await files.fs.listdir(path)
         except FilesError:
             raise HTTPException(404) from None
         except SSHError:
             raise HTTPException(503) from None
-        entries = sorted((e for e in entries if not e["name"].startswith(".") and not e["link"]),
-                         key=lambda e: (not e["dir"], e["name"].casefold()))
+        entries = sorted_entries(entries)
         more = len(entries) > MAX_ITEMS
         entries = entries[:MAX_ITEMS]
-        crumbs = [f'<a href="/s/{token}">{html.escape(link["name"])}</a>']
-        parts = rel.split("/") if rel else []
-        for i, x in enumerate(parts):
-            crumbs.append(f'<a href="/s/{token}?p={quote("/".join(parts[:i + 1]))}">{html.escape(x)}</a>')
-        rows = []
+        rows, pics = [], []
         for e in entries:
             r = f"{rel}/{e['name']}" if rel else e["name"]
-            href = f"/s/{token}?p={quote(r)}" if e["dir"] else f"/s/{token}/dl?p={quote(r)}"
+            # fotos, vídeos y audio se abren en su página (se ven sin bajarlos); lo demás, se descarga
+            href = f"/s/{token}?p={quote(r)}" if e["dir"] or media(e["name"]) else f"/s/{token}/dl?p={quote(r)}"
+            if not e["dir"] and mime_of(e["name"]).startswith("image/") and can_inline(e["name"]):
+                pics.append(f'<a href="{href}" title="{html.escape(e["name"])}"><img src="/s/{token}/dl?p={quote(r)}'
+                            f'&inline=1" alt="{html.escape(e["name"])}" loading="lazy" decoding="async"></a>')
+                continue  # ya sale en la galería
             meta = "" if e["dir"] else fmt_bytes(e["size"])
             rows.append(f'<li><span class="ico">{"📁" if e["dir"] else "📄"}</span>'
                         f'<a href="{href}">{html.escape(e["name"])}</a><span class="muted">{meta}</span></li>')
-        listing = "".join(rows) or '<li><span class="muted">Carpeta vacía</span></li>'
+        gallery = f'<div class="gallery">{"".join(pics)}</div>' if pics else ""
+        listing = "".join(rows) or ("" if pics else '<li><span class="muted">Carpeta vacía</span></li>')
         if more:
             listing += f'<li><span class="muted">Y más: aquí salen los {MAX_ITEMS} primeros. Bájala en .zip.</span></li>'
         title = posixpath.basename(path) or link["name"]
@@ -578,7 +612,8 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
                     f'{(" · " + expiry(link)) if expiry(link) else ""}</p>'
                     f'<nav>{" / ".join(crumbs)}</nav>'
                     f'<div class="row"><a class="btn primary" href="/s/{token}/zip?p={quote(rel)}">'
-                    f'Descargar todo (.zip)</a></div><ul>{listing}</ul></div>')
+                    f'Descargar todo (.zip)</a></div>'
+                    f'{gallery}{f"<ul>{listing}</ul>" if listing else ""}</div>')
 
     @app.post("/s/{token}")
     async def unlock(token: str, request: Request):
@@ -616,7 +651,9 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
         rng = request.headers.get("range", "")
         if not inline and not rng:
             shares.hit(token)
-        return send_file(files.fs, path, st, rng, inline, extra=HEADERS)
+        # lo que se ve en la página (galería, foto, vídeo) se queda en ese navegador un rato: volver no lo baja otra vez
+        cache = {"Cache-Control": "private, max-age=3600"} if inline else {}
+        return send_file(files.fs, path, st, rng, inline, extra={**HEADERS, **cache})
 
     @app.get("/s/{token}/zip")
     async def download_zip(token: str, request: Request, p: str = ""):

@@ -466,19 +466,20 @@ function shareSelected() {
 
 function shareDialog(p, e) {
   if (!shareOn()) return openShares();
-  const days = el("input", { type: "number", min: 1, max: MAX_DAYS, step: 1, value: 7, inputmode: "numeric", class: "fm-days", "aria-label": "Días" });
-  const opt = (value, title, ...extra) => el("label", { class: "fm-opt" },
-    el("input", { type: "radio", name: "fm-exp", value, checked: value === "temp", onchange: () => value === "temp" && days.focus() }),
-    el("span", {}, el("b", {}, title), ...extra));
-  days.addEventListener("focus", () => { form.querySelector("input[name=fm-exp][value=temp]").checked = true; });  // escribir días es elegir temporal
+  const days = el("input", { type: "number", min: 1, max: MAX_DAYS, step: 1, value: 7, inputmode: "numeric", class: "fm-days" });
+  const daysRow = el("label", { class: "fm-days-row" }, "Días", days);
+  const opt = (value, title) => el("label", { class: "fm-opt" },
+    el("input", { type: "radio", name: "fm-exp", value, checked: value === "temp", onchange: () => {
+      daysRow.hidden = value !== "temp";  // los días, solo con «Temporal»
+      if (value === "temp") days.focus();
+    } }), title);
   const pw = el("input", { type: "text", autocomplete: "off", autocapitalize: "off", autocorrect: "off", spellcheck: "false",
     placeholder: "Sin contraseña", maxlength: 200, class: "mono" });
   const err = el("p", { class: "form-error" });
   const btn = el("button", { class: "btn btn-primary" }, "Crear enlace");
   const form = el("form", { class: "form fm-ask" },
     el("fieldset", { class: "fm-exp" }, el("legend", {}, "Duración"),
-      opt("perm", "Permanente", el("span", { class: "muted small" }, "Hasta que lo quites")),
-      opt("temp", "Temporal", el("span", { class: "fm-days-row muted small" }, "durante ", days, " días"))),
+      el("div", { class: "fm-opts" }, opt("temp", "Temporal"), opt("perm", "Permanente")), daysRow),
     el("label", {}, "Contraseña (opcional)", pw,
       el("span", { class: "muted small" }, "Se ve al escribirla: tendrás que pasársela a quien le mandes el enlace.")),
     el("p", { class: "muted small" }, e.dir
