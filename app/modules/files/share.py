@@ -179,7 +179,7 @@ class Shares:
         settings = d.get("settings") if isinstance(d.get("settings"), dict) else {}
         links = d.get("links") if isinstance(d.get("links"), dict) else {}
         self.settings = {**DEFAULTS, **{k: v for k, v in settings.items() if k in DEFAULTS}}
-        self.check = d.get("check") if isinstance(d.get("check"), dict) else None  # la última comprobación (paso 4)
+        self.check = d.get("check") if isinstance(d.get("check"), dict) else None  # la última comprobación (paso 3)
         self.challenges: set[str] = set()  # los códigos de un solo uso de las comprobaciones en marcha
         self.links: dict[str, dict] = {k: v for k, v in links.items() if TOKEN_RE.match(k) and isinstance(v, dict)
                                        and isinstance(v.get("path"), str) and isinstance(v.get("created"), int)}
@@ -229,7 +229,7 @@ class Shares:
 
     def create(self, path: str, is_dir: bool, expires=None, password=None) -> dict:
         if not self.settings["url"]:
-            raise ShareError("falta la URL pública: paso 4 en 🔗 (arriba)")
+            raise ShareError("falta la dirección pública: paso 3 en 🔗 (arriba)")
         if expires is not None:
             if isinstance(expires, bool) or not isinstance(expires, int) or not 60 <= expires <= MAX_EXPIRES:
                 raise ShareError("caducidad no válida")
@@ -637,11 +637,11 @@ def public_app(files, shares: Shares, secret: str, tz=None) -> FastAPI:
 
 
 async def check_public(shares: Shares, client=None) -> dict:
-    """Paso 4: pide a la URL pública una dirección que solo este panel sabe contestar ahora mismo. Si contesta, el
+    """Paso 3: pide a la URL pública una dirección que solo este panel sabe contestar ahora mismo. Si contesta, el
     DNS, el certificado, el proxy y el cortafuegos están bien; si no, dice en qué se ha quedado."""
     s = dict(shares.settings)  # lo que se comprueba: si cambia mientras tanto, el resultado no vale
     if not s["enabled"] or not s["url"]:
-        raise ShareError("primero enciéndelo (paso 1) y pon la URL pública (paso 4)")
+        raise ShareError("primero enciéndelo (paso 1) y pon la dirección pública (paso 3)")
     code = secrets.token_urlsafe(24)
     shares.challenges.add(code)
     url = f"{s['url']}/.well-known/pocketpanel-share/{code}"
@@ -658,7 +658,7 @@ async def check_public(shares: Shares, client=None) -> dict:
             ok, detail = True, f"{s['url']} llega a los enlaces de este panel"
         elif r.status_code in (502, 503, 504):
             detail = (f"tu proxy contesta ({r.status_code}) pero no llega a «Escuchar en»: revisa el cortafuegos "
-                      "(paso 2) y que reenvíe a la dirección del paso 3")
+                      "(paso 2) y que reenvíe a la dirección que dice el paso 3")
         elif r.status_code in (401, 403):
             detail = f"tu proxy no deja pasar ({r.status_code}): quita la lista de acceso o la contraseña de ese host"
         else:

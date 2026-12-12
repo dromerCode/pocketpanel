@@ -58,7 +58,7 @@ async def test_taken_from_a_module_when_there_is_none(tmp_path):
 
 async def test_session_needs_an_account(tmp_path):
     a, _ = account(tmp_path)
-    with pytest.raises(NPMError, match="conecta primero"):
+    with pytest.raises(NPMError, match="correo y la contraseña"):
         await a.session()
 
 

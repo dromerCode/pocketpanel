@@ -68,7 +68,7 @@ def test_listen_and_settings(tmp_path):
     s.set_settings({"url": "https://x.example:8443"})
     s.set_settings({"url": ""})
     assert s.set_settings({"enabled": True, "listen": "0.0.0.0:9301"}) is True  # paso 1: la URL llega en el 4
-    with pytest.raises(ShareError, match="URL pública"):
+    with pytest.raises(ShareError, match="dirección pública"):
         s.create("/h/a.txt", False)
     s.set_settings({"enabled": False, "listen": ""})
     assert s.set_settings({"enabled": True, "listen": " 0.0.0.0:9301 ", "url": "https://x.example/"}) is True
@@ -677,7 +677,7 @@ def test_panel_api_npm(api, monkeypatch):
     ctx.docker.containers = docker
     body = {"api": "http://127.0.0.1:81", "domain": "archivos.example.com"}
     r = api.post("/api/files/shares/npm/connect", json=body)  # sin cuenta todavía
-    assert r.status_code == 400 and "conecta primero" in r.json()["detail"]
+    assert r.status_code == 400 and "correo y la contraseña" in r.json()["detail"]
     r = api.post("/api/files/shares/npm/connect", json={**body, "email": "yo@example.com", "password": "mal"})
     assert r.status_code == 400 and "contraseña" in r.json()["detail"] and ctx.npm.saved() is None  # mala: no se guarda
     assert api.post("/api/files/shares/npm/connect", json={**body, "domain": "x"}).status_code == 400
