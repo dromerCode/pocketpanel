@@ -1,0 +1,193 @@
+"""Comprueba que unas webs responden y cuánto le queda a su certificado, y avisa de los cambios."""
+import asyncio
+import copy
+import json
+import logging
+import os
+import socket
+import ssl
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+from cryptography import x509
+
+DOWN_AFTER = 2  # fallos seguidos antes de avisar (un fallo suelto no es una caída)
+
+
+log = logging.getLogger(__name__)
+FILE = "webs.json"
+DEFAULTS = {"extra": [], "interval": 5, "cert_warn_days": 14}
+MAX_EXTRA = 100
+NPM_TIMEOUT = 30  # login + lista de hosts; si tarda más, se sigue con la última lista buena
+
+
+class WebsError(ValueError):
+    pass
+
+
+def _clean(data) -> dict:
+    if not isinstance(data, dict):
+        raise WebsError("ajustes no válidos")
+    out = {k: data.get(k, default) for k, default in DEFAULTS.items()}
+    extra = out["extra"]
+    if not isinstance(extra, list) or len(extra) > MAX_EXTRA:
+        raise WebsError(f"las webs extra tienen que ser una lista de como mucho {MAX_EXTRA}")
+    urls = []
+    for value in extra:
+        url = value.strip().rstrip("/") if isinstance(value, str) else ""
+        try:
+            p = urlsplit(url)
+            if p.scheme not in ("http", "https") or not p.hostname or p.port == 0:
+                raise ValueError
+            httpx.URL(url)
+        except (ValueError, httpx.InvalidURL) as e:
+            raise WebsError(f"URL no válida: {url or '(vacía)'}") from e
+        if url not in urls:
+            urls.append(url)
+    for k, lo, hi in (("interval", 1, 1440), ("cert_warn_days", 1, 90)):
+        v = out[k]
+        if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
+            raise WebsError(f"{k}: tiene que ser un número entre {lo} y {hi}")
+    out["extra"] = urls
+    return out
+
+
+def load_webs(data_dir: str) -> dict:
+    try:
+        return _clean(json.loads((Path(data_dir) / FILE).read_text()))
+    except (OSError, ValueError, RecursionError):
+        return copy.deepcopy(DEFAULTS)
+
+
+def save_webs(data_dir: str, data) -> dict:
+    clean = _clean(data)
+    path = Path(data_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    tmp = path / f".{FILE}.tmp"
+    tmp.write_text(json.dumps(clean))
+    os.replace(tmp, path / FILE)
+    return clean
+
+
+def npm_hosts_urls(hosts: list[dict]) -> list[str]:
+    out = []
+    for host in hosts or []:
+        if host.get("enabled"):
+            scheme = "https" if host.get("certificate_id") else "http"
+            out.extend(f"{scheme}://{d}" for d in host.get("domain_names") or [] if isinstance(d, str))
+    return out
+
+
+def label(url: str) -> str:
+    u = urlsplit(url)
+    return (u.netloc + u.path).rstrip("/")
+
+
+async def check_site(http: httpx.AsyncClient, url: str, timeout: float = 10) -> dict:
+    t0 = time.monotonic()
+    try:
+        r = await http.get(url, timeout=timeout, follow_redirects=True)
+        ok = r.status_code < 400
+        return {"ok": ok, "status": r.status_code, "ms": round((time.monotonic() - t0) * 1000),
+                "error": None if ok else f"HTTP {r.status_code}"}
+    except httpx.HTTPError as e:
+        return {"ok": False, "status": None, "ms": None, "error": str(e) or type(e).__name__}
+
+
+def _cert_days_sync(host: str, port: int) -> int | None:
+    ctx = ssl.create_default_context()
+    ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE  # queremos la fecha aunque esté caducado
+    with socket.create_connection((host, port), timeout=8) as sock:
+        with ctx.wrap_socket(sock, server_hostname=host) as s:
+            der = s.getpeercert(binary_form=True)
+    if not der:
+        return None
+    exp = x509.load_der_x509_certificate(der).not_valid_after_utc
+    return (exp - datetime.now(timezone.utc)).days
+
+
+async def cert_days(url: str) -> int | None:
+    u = urlsplit(url)
+    if u.scheme != "https" or not u.hostname:
+        return None
+    try:
+        return await asyncio.to_thread(_cert_days_sync, u.hostname, u.port or 443)
+    except (OSError, ssl.SSLError, ValueError, KeyError):
+        return None
+
+
+class SiteMonitor:
+    def __init__(self, data_dir, npm_urls, http: httpx.AsyncClient | None = None, cert_days=cert_days, today=None):
+        self.data_dir = data_dir
+        self.npm_urls = npm_urls
+        self.settings = load_webs(data_dir)
+        self._npm: list[str] = []
+        self.http = http or httpx.AsyncClient(verify=False)  # la caducidad la miramos aparte
+        self.cert_days = cert_days
+        self.today = today or (lambda: time.strftime("%Y-%m-%d"))
+        self.results: dict[str, dict] = {}
+        self._fails: dict[str, int] = {}
+        self._down: set[str] = set()
+        self._cert_warned: dict[str, str] = {}
+
+    def set_settings(self, data) -> dict:
+        self.settings = save_webs(self.data_dir, data)
+        return self.settings
+
+    def urls(self) -> list[str]:
+        return sorted(dict.fromkeys(self._npm + self.settings["extra"]),
+                      key=lambda u: (urlsplit(u).hostname or "").removeprefix("www."))
+
+    async def _one(self, url: str) -> list:
+        r, days = await asyncio.gather(check_site(self.http, url), self.cert_days(url))
+        r.update(url=url, name=label(url), cert_days=days, checked=int(time.time()))
+        self.results[url] = r
+        notes, name = [], r["name"]
+        if r["ok"]:
+            self._fails[url] = 0
+            if url in self._down:
+                self._down.discard(url)
+                notes.append((f"{name} vuelve a funcionar", "/#status"))
+        else:
+            self._fails[url] = self._fails.get(url, 0) + 1
+            if self._fails[url] >= DOWN_AFTER and url not in self._down:
+                self._down.add(url)
+                notes.append((f"{name} no responde ({r['error']})", "/#status"))
+        warn = self.settings["cert_warn_days"]
+        if days is not None and days <= warn and self._cert_warned.get(url) != self.today():
+            self._cert_warned[url] = self.today()
+            notes.append((f"El certificado de {name} caduca en {days} días" if days >= 0
+                          else f"El certificado de {name} ha caducado", "/#status"))
+        return notes
+
+    async def check_all(self) -> list:
+        try:
+            async with asyncio.timeout(NPM_TIMEOUT):
+                self._npm = list(await self.npm_urls())
+        except Exception as e:
+            log.warning("No se han podido actualizar las webs de NPM: %s", e)
+        urls = self.urls()
+        for gone in set(self.results) - set(urls):
+            self.results.pop(gone)
+            self._fails.pop(gone, None)
+            self._down.discard(gone)
+            self._cert_warned.pop(gone, None)
+        out = await asyncio.gather(*(self._one(u) for u in urls))
+        return [n for notes in out for n in notes]
+
+    async def tick(self, n: int, now: float) -> list:
+        every = self.settings["interval"] * 2  # vueltas de 30 s
+        return await self.check_all() if n % every == 0 else []
+
+    def view(self) -> list:
+        rows = []
+        for url in self.urls():
+            row = self.results.get(url) or {
+                "url": url, "name": label(url), "ok": None, "status": None, "ms": None,
+                "error": None, "cert_days": None, "checked": None,
+            }
+            rows.append({**row, "source": "npm" if url in self._npm else "extra"})
+        return rows
