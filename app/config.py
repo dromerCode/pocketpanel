@@ -34,7 +34,7 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 # Valores por defecto de cada módulo, sacados de su manifiesto (app/modules/<nombre>/__init__.py)
 MODULE_DEFAULTS: dict[str, dict] = {name: m.defaults() for name, m in REGISTRY.items()}
 # Módulos que ya no lo son: un config.yml que aún los tenga tiene que seguir arrancando
-RETIRED_MODULES = {"tailscale", "claude"}
+RETIRED_MODULES = {"tailscale", "claude", "sites"}
 
 TOP_DEFAULTS = {"name": "servidor", "timezone": "Europe/Madrid", "disks": [], "disk_alert_percent": 90,
                 "host_env": {}, "push_contact": "mailto:admin@example.com", "services": {}}
@@ -74,6 +74,7 @@ class Config:
     allowed_hosts: str = ""  # PANEL_ALLOWED_HOSTS: nombres con punto a los que contesta (el dominio del proxy)
     panel_port: int = 9300  # PANEL_PORT: el del panel (los enlaces no pueden escuchar en él)
     extra: dict = field(default_factory=dict)
+    legacy_sites: dict | None = None
 
     def enabled(self, name: str) -> bool:
         return name in self.modules
@@ -226,9 +227,12 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
         panel_port = int(e("PANEL_PORT", "9300"))
     except ValueError as ex:
         raise ConfigError("PANEL_PORT: tiene que ser un número") from ex
+    mods = raw.get("modules")
+    legacy = mods.get("sites") if isinstance(mods, dict) else None
     return Config(
         **top,
-        modules=_modules(raw.get("modules")),
+        modules=_modules(mods),
+        legacy_sites=legacy if isinstance(legacy, dict) else None,
         pin_hash=stored.get("pin_hash") or e("PANEL_PIN_HASH", ""),
         secret=e("PANEL_SECRET", "") or stored.get("secret", ""),
         setup_code=e("PANEL_SETUP_CODE", ""),

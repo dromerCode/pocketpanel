@@ -109,3 +109,12 @@ def test_asistente_level_validated(tmp_path):
     assert c.mod("asistente")["engines"]["claude"]["level"] == "all"
     with pytest.raises(ConfigError, match="modules.asistente.engines.claude.level: tiene que ser uno de"):
         cfg(tmp_path, "modules:\n  asistente: {enabled: true, engines: {claude: {level: yolo}}}\n")
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_retired_sites_module_is_kept_as_legacy(tmp_path, enabled):
+    env = {"PANEL_DATA": str(tmp_path)}
+    config = cfg(tmp_path, f"modules:\n  sites:\n    enabled: {enabled}\n    urls: [https://a.example.com]\n", env)
+    assert "sites" not in config.modules
+    assert config.legacy_sites == {"enabled": enabled, "urls": ["https://a.example.com"]}
+    assert cfg(tmp_path, "modules: {}\n", env).legacy_sites is None

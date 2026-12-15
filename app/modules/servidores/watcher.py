@@ -1,4 +1,4 @@
-"""Consulta a todos los servidores conectados, guarda lo último de cada uno y avisa de caídas (como sites)."""
+"""Consulta a todos los servidores conectados, guarda lo último de cada uno y avisa de caídas (como el widget Webs)."""
 import asyncio
 import time
 

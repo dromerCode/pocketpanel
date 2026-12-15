@@ -206,3 +206,22 @@ async def test_npm_timeout_keeps_extra(tmp_path, monkeypatch):
     m.npm_urls = blocked
     assert await asyncio.wait_for(m.check_all(), timeout=1) == []
     assert m.view()[0]["ok"] is True
+
+
+def test_migrate_sites_once(tmp_path):
+    from app.webs import migrate_sites
+
+    assert migrate_sites(str(tmp_path), None) is False
+    assert not (tmp_path / "webs.json").exists()
+    legacy = {"enabled": True, "urls": ["https://a.example.com", "ftp://malo"], "interval": 10, "cert_warn_days": 7}
+    assert migrate_sites(str(tmp_path), legacy) is True
+    assert load_webs(str(tmp_path)) == {"extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 7}
+    assert migrate_sites(str(tmp_path), {"urls": ["https://b.example.com"]}) is False
+    assert load_webs(str(tmp_path))["extra"] == ["https://a.example.com"]
+
+
+def test_migrate_sites_bad_values_use_defaults(tmp_path):
+    from app.webs import migrate_sites
+
+    assert migrate_sites(str(tmp_path), {"urls": "no", "interval": "x"}) is True
+    assert load_webs(str(tmp_path)) == DEFAULTS

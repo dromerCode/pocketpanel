@@ -56,7 +56,7 @@ def test_defaults_come_from_fields():
     ("modules: {asistente: {enabled: true, engines: {claude: {level: yolo}}}}",
      "modules.asistente.engines.claude.level: tiene que ser uno de"),
     ("modules: {updates: {enabled: true, check_at: '25:00'}}", "modules.updates.check_at: hora no válida"),
-    ("modules: {sites: {enabled: true, interval: 'cinco'}}", "modules.sites.interval: tipo no válido"),
+    ("modules: {stocks: {enabled: true, alert_every: 'cinco'}}", "modules.stocks.alert_every: tipo no válido"),
     ("modules: {raid: {enabled: true, disco: /dev/md0}}", "modules.raid.disco: opción desconocida"),
 ])
 def test_validation_comes_from_manifest(tmp_path, yml, err):

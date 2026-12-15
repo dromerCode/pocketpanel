@@ -55,12 +55,6 @@ def test_downloads():
     assert s["radarr_url"]["value"] == "http://127.0.0.1:7878" and "radarr_key" not in s
 
 
-def test_sites_from_npm_and_traefik():
-    s = run("sites", {"proxy_host": "https www.example.org\nhttps example.org\nhttp lan.example.org\n"})
-    assert s["urls"]["value"] == ["https://a.example.com", "https://b.example.com", "https://example.org",
-                                  "https://www.example.org", "http://lan.example.org"]
-
-
 def test_backups_jellyfin_files_raid():
     assert run("backups")["source"]["value"] == "/srv/appdata"
     j = run("jellyfin", {"test -s": "yes\n"})

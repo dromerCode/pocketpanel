@@ -72,6 +72,36 @@ def save_webs(data_dir: str, data) -> dict:
     return clean
 
 
+def migrate_sites(data_dir: str, legacy: dict | None) -> bool:
+    """Pasa las URLs de «Webs y certificados» al widget Webs una sola vez."""
+    if not isinstance(legacy, dict) or (Path(data_dir) / FILE).exists():
+        return False
+    data = {"extra": []}
+    urls = legacy.get("urls")
+    if isinstance(urls, list):
+        for url in urls:
+            if not isinstance(url, str):
+                continue
+            try:
+                clean = _clean({"extra": [url]})["extra"][0]
+            except WebsError:
+                log.warning("webs: se omite una URL no válida del módulo antiguo")
+                continue
+            if clean not in data["extra"]:
+                if len(data["extra"]) >= MAX_EXTRA:
+                    log.warning("webs: se ha alcanzado el límite de %s webs extra", MAX_EXTRA)
+                    break
+                data["extra"].append(clean)
+    for key in ("interval", "cert_warn_days"):
+        try:
+            data[key] = _clean({key: legacy.get(key)})[key]
+        except WebsError:
+            pass
+    save_webs(data_dir, data)
+    log.info("webs: las URLs del módulo «Webs y certificados» pasan al widget Webs")
+    return True
+
+
 def npm_hosts_urls(hosts: list[dict]) -> list[str]:
     out = []
     for host in hosts or []:
