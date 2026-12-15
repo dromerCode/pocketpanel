@@ -83,7 +83,7 @@ def parse_forward(v) -> tuple[str, str, int]:
                 or u.path or u.query or u.fragment or "@" in u.netloc:
             raise ValueError
     except ValueError:
-        raise NPMError("destino no válido: p. ej. http://192.168.1.10:8096") from None
+        raise NPMError("destino no válido: p. ej. http://jellyfin:8096 o http://<IP>:8096") from None
     return u.scheme, host, port
 
 
