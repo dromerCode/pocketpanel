@@ -711,9 +711,36 @@ class FakeNPM:
         if (req.method, path) == ("POST", "/api/nginx/certificates"):
             return httpx.Response(201, json={"id": 9, **body})
         if (req.method, path) == ("POST", "/api/nginx/proxy-hosts"):
-            return httpx.Response(201, json={"id": 8, **body})
-        if req.method == "PUT" and path.startswith("/api/nginx/proxy-hosts/"):
-            return httpx.Response(200, json={"id": int(path.rsplit("/", 1)[1]), **body})
+            host = {"id": max((h["id"] for h in self.hosts), default=0) + 1, **body}
+            self.hosts.append(host)
+            return httpx.Response(201, json=host)
+        if path.startswith("/api/nginx/proxy-hosts/"):
+            hid = int(path.split("/")[4])
+            host = next((h for h in self.hosts if h["id"] == hid), None)
+            if host is None:
+                return httpx.Response(404, json={"error": {"message": "Not Found"}})
+            if req.method == "GET":
+                return httpx.Response(200, json=host)
+            if req.method == "PUT":
+                host.update(body)
+                return httpx.Response(200, json=host)
+            if req.method == "POST" and path.endswith(("/enable", "/disable")):
+                on = path.endswith("/enable")
+                if bool(host.get("enabled")) == on:
+                    msg = f"Host is already {'enabled' if on else 'disabled'}"
+                    return httpx.Response(400, json={"error": {"message": msg}})
+                host["enabled"] = on
+                return httpx.Response(200, json=True)
+            if req.method == "DELETE":
+                self.hosts.remove(host)
+                return httpx.Response(200, json=True)
+        if path.startswith("/api/nginx/certificates/"):
+            cid = int(path.split("/")[4])
+            if req.method == "POST" and path.endswith("/renew"):
+                return httpx.Response(200, json={"id": cid})
+            if req.method == "DELETE":
+                self.certs = [c for c in self.certs if c["id"] != cid]
+                return httpx.Response(200, json=True)
         return httpx.Response(404, json={"error": {"message": "Not Found"}})
 
     def npm(self):

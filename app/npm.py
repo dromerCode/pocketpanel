@@ -71,6 +71,36 @@ def covers(c: dict, domain: str) -> bool:
     return domain in names or f"*.{domain.split('.', 1)[1]}" in names
 
 
+HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9._-]{0,251}[a-z0-9])?$", re.I)
+
+
+def parse_forward(v) -> tuple[str, str, int]:
+    """El destino de un host: http(s)://host:puerto, con host una IP o el nombre de un contenedor."""
+    try:
+        u = urlsplit(str(v or "").strip().rstrip("/"))
+        host, port = u.hostname, u.port
+        if u.scheme not in ("http", "https") or not host or not HOST_RE.match(host) or not port \
+                or u.path or u.query or u.fragment or "@" in u.netloc:
+            raise ValueError
+    except ValueError:
+        raise NPMError("destino no válido: p. ej. http://192.168.1.10:8096") from None
+    return u.scheme, host, port
+
+
+def is_managed(h: dict) -> bool:
+    """Si el panel puede editarlo: sin access list, sin locations y sin más config avanzada que la suya."""
+    adv = (h.get("advanced_config") or "").strip()
+    return not h.get("access_list_id") and not h.get("locations") and adv in ("", ADVANCED.strip())
+
+
+def _days(expires) -> int | None:
+    try:
+        exp = datetime.strptime(str(expires)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+    return (exp - datetime.now(timezone.utc)).days
+
+
 class NPM:
     def __init__(self, api: str, client: httpx.AsyncClient | None = None):
         self.api = api_of(api)
@@ -168,6 +198,117 @@ class NPM:
             "caching_enabled": False, "hsts_enabled": False, "hsts_subdomains": False, "advanced_config": ADVANCED,
             "meta": {}, "locations": []})
         return {"id": new["id"], "created": True}
+
+
+    # --- Gestión de hosts y certificados (módulo Dominios) ---
+
+    async def hosts(self, token: str) -> list[dict]:
+        return [{"id": h["id"], "domains": list(h.get("domain_names") or []),
+                 "forward": f"{h.get('forward_scheme') or 'http'}://{h.get('forward_host')}:{h.get('forward_port')}",
+                 "port": h.get("forward_port"), "cert_id": h.get("certificate_id") or 0, "enabled": bool(h.get("enabled")),
+                 "websockets": bool(h.get("allow_websocket_upgrade")), "managed": is_managed(h)}
+                for h in await self._req("GET", "/nginx/proxy-hosts", token) or []]
+
+    async def certs(self, token: str) -> list[dict]:
+        hosts = await self._req("GET", "/nginx/proxy-hosts", token) or []
+        out = []
+        for c in await self._req("GET", "/nginx/certificates", token) or []:
+            out.append({"id": c["id"], "name": c.get("nice_name") or ", ".join(c.get("domain_names") or []),
+                        "domains": list(c.get("domain_names") or []), "provider": c.get("provider"),
+                        "expires": str(c.get("expires_on") or "")[:10], "days": _days(c.get("expires_on")),
+                        "used_by": [h["id"] for h in hosts if (h.get("certificate_id") or 0) == c["id"]]})
+        out.sort(key=lambda c: (c["days"] is None, c["days"] or 0))
+        return out
+
+    async def _raw_host(self, token: str, host_id: int) -> dict:
+        h = await self._req("GET", f"/nginx/proxy-hosts/{int(host_id)}", token)
+        if not isinstance(h, dict):
+            raise NPMError("ese host ya no está en NPM")
+        return h
+
+    @staticmethod
+    def _domains(domains) -> list[str]:
+        if not isinstance(domains, list):
+            raise NPMError("pon al menos un dominio")
+        out = list(dict.fromkeys(domain_of(d) for d in domains))
+        if not out:
+            raise NPMError("pon al menos un dominio")
+        return out
+
+    async def _check_domains(self, token: str, domains: list[str], skip_id=None) -> None:
+        for h in await self._req("GET", "/nginx/proxy-hosts", token) or []:
+            if h.get("id") == skip_id:
+                continue
+            for d in domains:
+                if d in (h.get("domain_names") or []):
+                    raise NPMError(f"{d} ya está en otro host de NPM")
+
+    async def _cert_id(self, token: str, domains: list[str], cert) -> int:
+        if cert == "new":
+            c = await self._req("POST", "/nginx/certificates", token, timeout=300, body={
+                "provider": "letsencrypt", "nice_name": domains[0], "domain_names": domains, "meta": {"dns_challenge": False}})
+            return c["id"]
+        if isinstance(cert, int) and not isinstance(cert, bool) and cert >= 0:
+            return cert
+        raise NPMError("elige un certificado")
+
+    @staticmethod
+    def _protect(h: dict, protect_ports) -> None:
+        if h.get("forward_port") in protect_ports:
+            raise NPMError("ese host lleva al propio panel: no se cambia desde aquí")
+
+    async def create(self, token: str, domains, forward, cert, websockets: bool = False) -> dict:
+        domains = self._domains(domains)
+        scheme, fhost, fport = parse_forward(forward)
+        if cert != "new" and not (isinstance(cert, int) and not isinstance(cert, bool) and cert >= 0):
+            raise NPMError("elige un certificado")
+        await self._check_domains(token, domains)
+        cert_id = await self._cert_id(token, domains, cert)
+        return await self._req("POST", "/nginx/proxy-hosts", token, body={
+            "domain_names": domains, "forward_scheme": scheme, "forward_host": fhost, "forward_port": fport,
+            "certificate_id": cert_id, "ssl_forced": cert_id > 0, "access_list_id": 0, "enabled": True,
+            "http2_support": True, "block_exploits": True, "allow_websocket_upgrade": bool(websockets),
+            "caching_enabled": False, "hsts_enabled": False, "hsts_subdomains": False, "advanced_config": ADVANCED,
+            "meta": {}, "locations": []})
+
+    async def update(self, token: str, host_id: int, domains, forward, cert, websockets: bool = False,
+                     protect_ports=()) -> dict:
+        h = await self._raw_host(token, host_id)
+        self._protect(h, protect_ports)
+        if not is_managed(h):
+            raise NPMError("ese host tiene opciones que el panel no toca: cámbialo en NPM")
+        domains = self._domains(domains)
+        scheme, fhost, fport = parse_forward(forward)
+        if cert != "new" and not (isinstance(cert, int) and not isinstance(cert, bool) and cert >= 0):
+            raise NPMError("elige un certificado")
+        await self._check_domains(token, domains, skip_id=h["id"])
+        cert_id = await self._cert_id(token, domains, cert)
+        return await self._req("PUT", f"/nginx/proxy-hosts/{h['id']}", token, body={
+            "domain_names": domains, "forward_scheme": scheme, "forward_host": fhost, "forward_port": fport,
+            "certificate_id": cert_id, "ssl_forced": cert_id > 0, "allow_websocket_upgrade": bool(websockets)})
+
+    async def toggle(self, token: str, host_id: int, on: bool, protect_ports=()) -> None:
+        h = await self._raw_host(token, host_id)
+        self._protect(h, protect_ports)
+        try:
+            await self._req("POST", f"/nginx/proxy-hosts/{h['id']}/{'enable' if on else 'disable'}", token)
+        except NPMError as e:
+            if "already" not in str(e):
+                raise
+
+    async def delete(self, token: str, host_id: int, protect_ports=()) -> None:
+        h = await self._raw_host(token, host_id)
+        self._protect(h, protect_ports)
+        await self._req("DELETE", f"/nginx/proxy-hosts/{h['id']}", token)
+
+    async def renew(self, token: str, cert_id: int) -> None:
+        await self._req("POST", f"/nginx/certificates/{int(cert_id)}/renew", token, timeout=300)
+
+    async def delete_cert(self, token: str, cert_id: int) -> None:
+        cert_id = int(cert_id)
+        if any((h.get("certificate_id") or 0) == cert_id for h in await self._req("GET", "/nginx/proxy-hosts", token) or []):
+            raise NPMError("ese certificado lo usa algún dominio: quítaselo antes")
+        await self._req("DELETE", f"/nginx/certificates/{cert_id}", token)
 
 
 class NPMAccount:
