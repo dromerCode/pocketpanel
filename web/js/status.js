@@ -5,6 +5,7 @@ import { closeProcs, initProcs } from "./procs.js";
 import { diskDot, initDisks, loadHealth, otherDisks } from "./disks.js";
 import { cards } from "./registry.js";
 import { initTailscale, loadTailscale } from "./tailscale.js";
+import { initWebs, loadWebs } from "./webs.js";
 import { initWidgets, layoutReady, leaveWidgets } from "./widgets.js";
 
 let timer = null;
@@ -59,7 +60,7 @@ async function loadHistory() {
 }
 
 // Lo que se oculta en «Organizar» no pide nada; al volver a sacarlo, se pone al día (evento wshow, widgets.js).
-// Lo lento del propio Estado, por widget (Tailscale lo mira él mismo, en tailscale.js):
+// Lo lento del propio Estado, por widget (Tailscale y Webs se miran solos, en tailscale.js y webs.js):
 const widget = (id) => document.querySelector(`#st-grid > [data-w="${id}"]`);
 const SLOW = { history: () => loadHistory(), disks: () => loadHealth() };
 
@@ -73,6 +74,7 @@ let slowAt = 0;
 async function slowTick(entering = false) {
   slowAt = Date.now();
   loadTailscale();
+  loadWebs();
   // al entrar, las que tienen show lo usan en vez de slow (si no, se pedía todo dos veces)
   each((c) => (entering ? c.show ?? c.slow ?? c.fast : c.slow));
   await layoutReady;
@@ -93,6 +95,7 @@ export function init() {
   initProcs();
   initDisks(() => { if (lastSystem) render(lastSystem); });
   initTailscale();
+  initWebs();
   for (const c of cards()) c.init?.();
   for (const [id, load] of Object.entries(SLOW)) widget(id)?.addEventListener("wshow", load);  // (módulos: registry.js)
 }

@@ -1,0 +1,76 @@
+// El widget Webs de Estado: si responden las webs y cuánto le queda a su certificado. Salen solas las de los hosts
+// activos de Nginx Proxy Manager (si el panel tiene la cuenta) y las extra que se añadan con ✎. Sale siempre, también
+// vacío (si no, no habría dónde pulsar ✎); oculto no pide nada.
+import { api, el, toast } from "./api.js";
+import { field } from "./modules.js";
+import { closeSheet, initSheet, openSheet } from "./ui.js";
+import { layoutReady } from "./widgets.js";
+
+const $ = (id) => document.getElementById(id);
+const widget = () => document.querySelector('#st-grid > [data-w="sites"]');
+const EMPTY = "Sin webs: añade alguna con ✎ o conecta Nginx Proxy Manager en Dominios";
+let settings = null;
+
+function siteRow(s) {
+  const cert = s.cert_days == null ? "" : `🔒 ${s.cert_days} d`;
+  const certCls = s.cert_days == null ? "" : s.cert_days < 0 || s.cert_days <= 3 ? "cert-bad" : s.cert_days <= 14 ? "cert-warn" : "";
+  return el("li", { title: s.source === "npm" ? "De Nginx Proxy Manager" : "Web extra" },
+    el("i", { class: `dot ${s.ok === false ? "off" : ""}`, style: s.ok == null ? "background:var(--muted)" : null }),
+    el("a", { class: "site-name", href: s.url, target: "_blank", rel: "noopener" }, s.name,
+      el("span", { class: "site-src" }, s.source === "npm" ? "NPM" : "extra")),
+    el("span", { class: "site-meta" }, s.ms != null ? `${s.ms} ms ` : "", el("span", { class: certCls }, cert)),
+    s.ok === false ? el("span", { class: "site-err" }, s.error) : null);
+}
+
+function paint(r) {
+  settings = r.settings;
+  $("webs-list").replaceChildren(...(r.sites.length ? r.sites.map(siteRow) : [el("li", { class: "muted small" }, EMPTY)]));
+}
+
+export async function loadWebs(fresh = false) {
+  await layoutReady;
+  const w = widget();
+  if (!w || w.hidden) return;
+  try {
+    paint(await api(fresh ? "/api/webs/check" : "/api/webs", fresh ? { method: "POST" } : {}));
+  } catch (e) {
+    if (e.message !== "no autenticado") $("webs-list").replaceChildren(el("li", { class: "muted small" }, e.message));
+  }
+}
+
+function openSettings() {
+  const s = settings || { extra: [], interval: 5, cert_warn_days: 14 };
+  const f = {
+    extra: field({ type: "list", label: "Webs extra (una por línea)" }, s.extra),
+    interval: field({ type: "int", label: "Comprobar cada (minutos)" }, s.interval),
+    cert_warn_days: field({ type: "int", label: "Avisar si al certificado le quedan (días)" }, s.cert_warn_days),
+  };
+  const save = async () => {
+    try {
+      paint(await api("/api/webs/settings", { method: "PUT",
+        body: { extra: f.extra.get(), interval: Number(f.interval.get()), cert_warn_days: Number(f.cert_warn_days.get()) } }));
+      toast("Guardado");
+      closeSheet();
+      loadWebs(true);
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  initSheet();
+  openSheet("Webs", "Las de Nginx Proxy Manager salen solas; aquí van las demás",
+    el("div", { class: "form" }, Object.values(f).map((x) => x.node)),
+    el("p", { class: "muted small" }, "Avisa si una web deja de responder dos veces seguidas y cuando a su certificado le quedan pocos días."),
+    el("button", { class: "btn btn-primary", onclick: save }, "Guardar"));
+}
+
+export function initWebs() {
+  $("webs-check").onclick = () => {
+    $("webs-list").replaceChildren(el("li", { class: "muted small" }, "Comprobando…"));
+    loadWebs(true);
+  };
+  $("webs-edit").onclick = async () => {
+    if (!settings) await loadWebs();
+    openSettings();
+  };
+  widget()?.addEventListener("wshow", () => loadWebs());
+}

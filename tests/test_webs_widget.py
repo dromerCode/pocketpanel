@@ -1,0 +1,112 @@
+"""El JS del widget Webs, en node y con un DOM mínimo: webs.js de verdad, lo demás de mentira."""
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parent.parent
+
+API = """
+export const api = (...a) => globalThis.apiCall(...a);
+export const el = (tag, attrs, ...children) => ({ tag, attrs, children });
+export const toast = (msg) => globalThis.toasts.push(msg);
+"""
+WIDGETS = "export const layoutReady = globalThis.layout;\n"
+MODULES = "export const field = (f, v) => ({ node: { f }, get: () => v });\n"
+UI = """
+export const initSheet = () => {};
+export const closeSheet = () => { globalThis.sheet = null; };
+export const openSheet = (title, sub, ...body) => { globalThis.sheet = { title, body }; };
+"""
+
+TESTS = r"""
+import assert from "node:assert/strict";
+import { test, beforeEach } from "node:test";
+
+globalThis.layout = new Promise((r) => { globalThis.layoutLoaded = r; });
+const { loadWebs, initWebs } = await import("./webs.js");
+
+let w, list, check, edit, calls, last, log;
+const answer = (t) => { globalThis.apiCall = async (path, opts) => { calls++; last = [path, opts]; log.push(last); return t; }; };
+const settings = { extra: [], interval: 5, cert_warn_days: 14 };
+
+beforeEach(() => {
+  calls = 0;
+  log = [];
+  globalThis.toasts = [];
+  globalThis.sheet = null;
+  w = { hidden: false, dataset: {}, addEventListener() {} };
+  list = { replaceChildren(...c) { this.items = c; } };
+  check = {}; edit = {};
+  globalThis.document = {
+    querySelector: () => w,
+    getElementById: (id) => ({ "webs-list": list, "webs-check": check, "webs-edit": edit })[id],
+  };
+  answer({ sites: [], settings, npm: false });
+});
+
+test("sin nada que vigilar, mensaje de vacío", async () => {
+  globalThis.layoutLoaded();
+  await loadWebs();
+  assert.equal(list.items.length, 1);
+  assert.match(JSON.stringify(list.items[0]), /Sin webs/);
+});
+
+test("con webs, filas con su origen y el certificado", async () => {
+  answer({ sites: [{ url: "https://a.example.com", name: "a.example.com", ok: true, ms: 12, cert_days: 9, source: "npm" }],
+           settings, npm: true });
+  await loadWebs();
+  assert.equal(list.items.length, 1);
+  const row = JSON.stringify(list.items[0]);
+  assert.match(row, /NPM/);
+  assert.match(row, /cert-warn/);
+  assert.match(row, /🔒 9 d/);
+});
+
+test("oculto no pide nada", async () => {
+  w.hidden = true;
+  await loadWebs();
+  assert.equal(calls, 0);
+});
+
+test("⟳ comprueba en el servidor", async () => {
+  initWebs();
+  check.onclick();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(last, ["/api/webs/check", { method: "POST" }]);
+});
+
+test("un error se enseña en la lista", async () => {
+  globalThis.apiCall = async () => { throw new Error("sin conexión"); };
+  await loadWebs();
+  assert.match(JSON.stringify(list.items[0]), /sin conexión/);
+});
+
+test("✎ abre la hoja y guardar manda los ajustes", async () => {
+  initWebs();
+  await edit.onclick();
+  assert.equal(sheet.title, "Webs");
+  const save = sheet.body.at(-1).attrs.onclick;
+  await save();
+  const put = log.find(([p]) => p === "/api/webs/settings");
+  assert.deepEqual(put[1], { method: "PUT", body: settings });
+  assert.deepEqual(toasts, ["Guardado"]);
+});
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="sin node")
+def test_widget(tmp_path):
+    shutil.copy(ROOT / "web" / "js" / "webs.js", tmp_path)
+    for name, src in (("api.js", API), ("widgets.js", WIDGETS), ("modules.js", MODULES), ("ui.js", UI)):
+        (tmp_path / name).write_text(src)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    (tmp_path / "t.mjs").write_text(TESTS)
+    r = subprocess.run(["node", "--test", "--test-reporter=spec", "t.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_widget_is_always_there_with_the_old_id():
+    html = (ROOT / "web" / "index.html").read_text()
+    assert '<div class="w" data-w="sites" data-title="Webs"' in html  # sin data-absent: siempre se ve el ✎

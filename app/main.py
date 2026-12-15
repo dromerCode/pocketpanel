@@ -33,6 +33,7 @@ from .assets import IMMUTABLE, Assets, GzipJSON
 from .systemd import Systemd, SystemdError, logs_command
 from .smart import EVERY, DiskHealth, SmartError
 from .tailscale import SCRIPT as TS_SCRIPT, parse_status as ts_status
+from .webs import SiteMonitor, WebsError, migrate_sites, npm_hosts_urls
 from .processes import ProcessError, Processes
 from .system import SystemSampler
 from .wsutil import until_disconnect
@@ -75,6 +76,16 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     ctx.history = HistoryDB(f"{cfg.data_dir}/history.db")
     ctx.deps = deps or Deps(cfg.data_dir)
     ctx.npm = NPMAccount(cfg.data_dir)
+    migrate_sites(cfg.data_dir, cfg.legacy_sites)
+
+    async def npm_urls():
+        """Los dominios de los hosts activos de NPM, si el panel tiene la cuenta."""
+        if not ctx.npm.saved():
+            return []
+        npm, token = await ctx.npm.session()
+        return npm_hosts_urls(await npm._req("GET", "/nginx/proxy-hosts", token))
+    ctx.webs = SiteMonitor(cfg.data_dir, npm_urls)
+    ctx.hooks.append(ctx.webs)
     ctx.deps.prune([m for m in modules.MODULES if cfg.enabled(m)])
     routers = modules.load(ctx)
     ctx.health = DiskHealth(ctx.ssh, cfg.data_dir, ctx.tz)
@@ -201,6 +212,27 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     @app.get("/api/tailscale", dependencies=authed)
     async def tailscale():
         return await tailscale_now.get()
+
+    def webs_state():
+        return {"sites": ctx.webs.view(), "settings": ctx.webs.settings, "npm": bool(ctx.npm.saved())}
+
+    @app.get("/api/webs", dependencies=authed)
+    async def webs():
+        return webs_state()
+
+    @app.post("/api/webs/check", dependencies=authed)
+    async def webs_check():
+        for body, url in await ctx.webs.check_all():
+            await ctx.push.send(cfg.name, body, url)
+        return webs_state()
+
+    @app.put("/api/webs/settings", dependencies=authed)
+    async def webs_settings(request: Request):
+        try:
+            ctx.webs.set_settings(await json_body(request))
+        except WebsError as e:
+            raise HTTPException(400, str(e)) from None
+        return webs_state()
 
     @app.get("/api/disks/health", dependencies=authed)
     async def disk_health(fresh: bool = False):
