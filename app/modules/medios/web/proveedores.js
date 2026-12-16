@@ -229,6 +229,7 @@ function servicio(s, d) {
   }),
   s.alojable ? el("div", { class: "seg med-sitio", role: "group", "aria-label": "Dónde corre" }, sitio("publico", "Instancia pública"), sitio("local", "En mi servidor")) : null,
   donde === "local" || p?.activo ? el("p", { class: "muted small" }, donde === "local" ? s.alojable.notas : s.notas) : null,  // apagado ya sale arriba
+  s.alojable ? null : el("p", { class: "muted small" }, s.alojar),
   falta ? [el("p", { class: "small" }, "Configúralo en ", el("a", { class: "link", href: s.base, target: "_blank", rel: "noopener" }, "su web ↗"),
     ", copia la dirección de su manifest y pégala aquí."),
   direccion("Dirección de su manifest", "Guardar y activar", async (url) => {
@@ -243,6 +244,13 @@ function servicio(s, d) {
 /* ---------- Los demás ---------- */
 
 const otro = (p, d) => desplegable(p.id, cabecera(p, p.nombre, "apagado", (on) => encender(p, on)), probar(p), mas(p, d));
+
+/** Lo que ayuda con los subtítulos: no da torrents. */
+function ayudas(d) {
+  return [el("h2", { class: "section-title" }, "Subtítulos"), ...d.ayudas.map((a) => el("div", { class: "med-prov med-ayuda" },
+    el("span", { class: "med-prov-n" }, el("b", {}, a.nombre), el("span", { class: "muted small" }, a.notas)),
+    interruptor(a.activo, a.nombre, (on) => hacer(`/api/medios/ayudas/${a.id}`, { method: "PUT", body: { activo: on } }))))];
+}
 
 function anadir() {
   return desplegable("anadir", el("span", { class: "med-prov-n" }, el("b", {}, "＋ Otro por su dirección"),
@@ -273,7 +281,7 @@ export async function cargar(siempre = true) {
     const otros = d.proveedores.filter((p) => !conocidos.has(p.id));
     const n = d.proveedores.filter((p) => p.activo).length;
     box.replaceChildren(el("p", { class: n ? "muted small" : "med-ojo small" }, n ? (n === 1 ? "1 encendido." : `${n} encendidos: se les pregunta a la vez.`) : "Enciende al menos uno para poder descargar."),
-      ...d.servicios.map((s) => servicio(s, d)), ...otros.map((p) => otro(p, d)), anadir(), total(d));
+      ...d.servicios.map((s) => servicio(s, d)), ...otros.map((p) => otro(p, d)), anadir(), ...ayudas(d), total(d));
   } catch (e) {
     if (e.message !== "no autenticado") box.replaceChildren(el("p", { class: "form-error" }, e.message));
   }

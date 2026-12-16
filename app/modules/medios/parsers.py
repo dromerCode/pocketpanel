@@ -30,10 +30,13 @@ NOMBRES = {"english": "en", "spanish": "es", "latino": "lat", "french": "fr", "g
 EN_NOMBRE = [(re.compile(p, re.I), k) for p, k in (
     (r"\b(castellano|español|espanol|spa(nish)?)\b", "es"), (r"\b(latino|lat)\b", "lat"),
     (r"\b(ingl[eé]s|english|eng)\b", "en"), (r"\b(japon[eé]s|japanese|jpn|jap)\b", "ja"),
-    (r"\b(coreano|korean|kor)\b", "ko"), (r"\b(chino|chinese|mandarin)\b", "zh"))]
+    (r"\b(coreano|korean|kor)\b", "ko"), (r"\b(chino|chinese|mandarin)\b", "zh"),
+    (r"\b(true)?french\b|\bvf[fq]\b", "fr"), (r"\b(german|deutsch|ger)\b", "de"), (r"\b(italian[oa]?|ita)\b", "it"),
+    (r"\b(portugu[eêé]se?|dublado)\b", "pt"), (r"\b(russian|rus)\b", "ru"), (r"\b(hindi|hin)\b", "hi"))]
 SUB_ES = re.compile(r"\b(vose|subs?[ ._-]*(esp|español|espanol|castellano|spa(nish)?|es)|(esp|spa(nish)?)[ ._-]*subs?)\b",
                     re.I)
 SUB_EN = re.compile(r"\b(esubs?|(english|eng)[ -]*subs?(titles?|bed)?|subs?[ -]*(english|eng))\b", re.I)
+SUB_OTRO = re.compile(r"\b(subs?(titles?)?|legendado)[ ._-]*(french|fr|german|ger|ita(lian[oa]?)?|portugu[eêé]se?|rus(sian)?|hindi)\b", re.I)
 LATINO = re.compile(r"\b(español|espanol|spanish|spa)[ -]*(latino|lat)\b", re.I)
 # Donde acaba el título y empieza lo demás: el año, la temporada o el episodio
 MARCA = re.compile(r"\b(19|20)\d\d\b|\bs\d{1,2}\b|\bs\d{1,2}[ -]*e\d|\b\d{1,2}x\d{2,3}\b|\b(temporada|season)\b", re.I)
@@ -89,7 +92,7 @@ def sin_titulo(nombre: str) -> str:
 
 def idiomas_del_nombre(nombre: str) -> list[str]:
     n = sin_titulo(re.sub(r"[._]", " ", nombre or ""))
-    n = LATINO.sub("latino", SUB_EN.sub(" ", SUB_ES.sub(" ", n)))  # «Sub Esp» no es audio en español
+    n = LATINO.sub("latino", SUB_OTRO.sub(" ", SUB_EN.sub(" ", SUB_ES.sub(" ", n))))  # «Sub Esp» no es audio en español
     return [k for rx, k in EN_NOMBRE if rx.search(n)]
 
 
@@ -178,7 +181,7 @@ def peerflix(s: dict) -> dict:
 
 
 def torrentclaw(s: dict) -> dict:
-    """El nombre solo está en behaviorHints; 🔊 y 🗣️ son el audio, 💬 los subtítulos. 💾 es el torrent entero."""
+    """«TrueSpec Verified»: han mirado las pistas del archivo. El nombre solo está en behaviorHints; 🔊 y 🗣️ son el audio, 💬 los subtítulos. 💾 es el torrent entero."""
     t = _texto(s)
     h = _hints(s)
     audio = " ".join(x for x in t.split("\n") if x.startswith(("🔊", "🗣")))
@@ -192,7 +195,7 @@ def torrentclaw(s: dict) -> dict:
     else:
         de = "torrent" if not h.get("folderName") else "archivo"
     return {**o, "nombre": str(h.get("folderName") or h.get("filename") or ""), "idiomas": banderas(audio),
-            "subs": banderas(subs), "tamano_de": de}
+            "subs": banderas(subs), "tamano_de": de, "consta": "TrueSpec Verified" in t and bool(banderas(audio))}
 
 
 def mediafusion(s: dict) -> dict:
@@ -254,6 +257,6 @@ def parsear(formato: str, data, tipo: str) -> tuple[list[dict], int]:
         out.append({"hash": h, "nombre": nombre, "archivo": o["archivo"][:300], "tamano": o["tamano"],
                     "tamano_de": o["tamano_de"], "seeds": o["seeds"], "fuente": o["fuente"][:80],
                     "calidad": calidad(nombre, o["archivo"], str(s.get("name") or "")),
-                    "idiomas": idiomas, "subs": subs, "trackers": trackers(s.get("sources")),
+                    "idiomas": idiomas, "subs": subs, "consta": bool(o.get("consta")), "trackers": trackers(s.get("sources")),
                     "pack": es_pack(nombre) if tipo == "series" else es_coleccion(nombre)})
     return out, inutiles

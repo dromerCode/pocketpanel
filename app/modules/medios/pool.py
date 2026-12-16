@@ -7,7 +7,7 @@ from collections import deque
 
 import httpx
 
-from .parsers import parsear
+from .parsers import idiomas_del_nombre, parsear
 
 MAX_BYTES = 8 * 1024 * 1024   # una respuesta más grande no es una lista de streams
 VACIO_TTL = 120               # «no hay nada» se recuerda menos: puede ser que aún no lo haya encontrado
@@ -43,8 +43,11 @@ def fusionar(listas: list[list[dict]], nombres: list[str]) -> list[dict]:
     """Una opción por infoHash: los seeds más altos, y los idiomas, trackers y proveedores de todos. `listas` viene en
     orden de prioridad: para el resto de datos manda el primero que los tenga."""
     out: dict[str, dict] = {}
+    consta: dict[str, tuple[dict, str]] = {}  # lo de quien ha mirado el archivo por dentro manda sobre las banderas
     for opciones, quien in zip(listas, nombres):
         for o in opciones:
+            if o.get("consta"):
+                consta.setdefault(o["hash"], (o, quien))
             y = out.get(o["hash"])
             if not y:
                 out[o["hash"]] = {**o, "idiomas": list(o["idiomas"]), "subs": list(o["subs"]),
@@ -66,6 +69,12 @@ def fusionar(listas: list[list[dict]], nombres: list[str]) -> list[dict]:
                 y["pack"], y["nombre"] = o["pack"], o["nombre"]
             elif o["pack"] == "varias":
                 y["pack"] = "varias"
+    for h, (o, quien) in consta.items():
+        y = out[h]
+        y["consta"] = True
+        y["idiomas"] = list(dict.fromkeys(o["idiomas"] + idiomas_del_nombre(y["nombre"]) + idiomas_del_nombre(y["archivo"])))
+        if o["subs"]:
+            y["subs"], y["subs_por"] = list(o["subs"]), quien
     return list(out.values())
 
 

@@ -19,19 +19,25 @@ MAX = 30
 # Para añadir con un toque. Ninguno viene dado de alta. `config` dice si sin ella no sirve
 PLANTILLAS = [
     {"id": "torrentio", "nombre": "Torrentio", "formato": "torrentio", "base": "https://torrentio.strem.fun",
-     "config": False, "notas": "Instancia pública. Incluye webs en castellano y latino."},
+     "config": False, "notas": "Instancia pública. Incluye webs en castellano y latino.",
+     "alojar": "Solo en su instancia pública: el addon es abierto, pero ni su rastreador ni su base de datos (millones de "
+               "torrents) se publican, y sin ella no encuentra nada."},
     {"id": "peerflix", "nombre": "Peerflix", "formato": "peerflix", "base": "https://addon.peerflix.mov",
-     "config": False, "notas": "Instancia pública, especializada en castellano."},
+     "config": False, "notas": "Instancia pública, especializada en castellano.",
+     "alojar": "Solo en su instancia pública: no publica su código."},
     {"id": "torrentclaw", "nombre": "TorrentClaw", "formato": "torrentclaw",
      "base": "https://torrentclaw.com/api/stremio", "config": False,
-     "notas": "Instancia pública. Gratis da hasta 15 resultados por título."},
+     "notas": "Instancia pública. Gratis da hasta 15 resultados por título.",
+     "alojar": "Solo en su instancia pública: no publica su código."},
     {"id": "comet", "nombre": "Comet", "formato": "comet", "base": "https://comet.feels.legal",
      "config": False, "notas": "Instancia pública que da torrents sin debrid. Otras, como la de ElfHosted, no."},
     {"id": "mediafusion", "nombre": "MediaFusion", "formato": "mediafusion",
      "base": "https://mediafusion.elfhosted.com", "config": True,
-     "notas": "Sin configurar no da resultados: configúralo en su web y pega aquí la URL de su manifest."},
+     "notas": "Sin configurar no da resultados: configúralo en su web y pega aquí la URL de su manifest.",
+     "alojar": "El panel no lo aloja: necesita tres contenedores (el suyo, PostgreSQL y Redis). Si lo montas tú, pega su dirección."},
     {"id": "magnetio", "nombre": "Magnetio", "formato": "magnetio", "base": "https://magnetio.peterdsp.dev",
-     "config": True, "notas": "Necesita la URL que te da su página de configuración, también si lo alojas tú."},
+     "config": True, "notas": "Necesita la URL que te da su página de configuración, también si lo alojas tú.",
+     "alojar": "El panel no lo aloja: no publica imágenes, hay que construirlas. Si lo montas tú, pega su dirección."},
 ]
 CONFIG_RE = re.compile(r"^[A-Za-z0-9._~%!$&'()*+,;=:@|{}\"\[\]/-]{1,8000}\Z")
 

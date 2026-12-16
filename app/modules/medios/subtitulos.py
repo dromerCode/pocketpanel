@@ -283,7 +283,7 @@ class Post:
         if faltan:
             que = f"faltan en {faltan} de {len(vs)} episodios" if len(vs) > 1 else "no los trae"
             if not self.oss.clave:
-                x.update(estado="faltan", detalle=f"{que}; sin API key de OpenSubtitles no se pueden buscar")
+                x.update(estado="faltan", detalle=f"{que}. Para buscarlos, enciende OpenSubtitles en Proveedores")
             elif x["intentos"] < len(REINTENTOS):
                 x.update(estado="pendiente", cuando=self.clock() + REINTENTOS[x["intentos"]], intentos=x["intentos"] + 1,
                          detalle=f"{que} y aún no hay en OpenSubtitles: se volverá a mirar")

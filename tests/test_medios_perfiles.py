@@ -8,7 +8,7 @@ import pytest
 from app.connections import CONNECTIONS, ConnectionFailed
 from app.config import ConfigError, load_config
 from app.modules.medios.parsers import idiomas_del_nombre, parsear
-from app.modules.medios.perfiles import clasificar, decidir, marcar
+from app.modules.medios.perfiles import audio_de, clasificar, decidir, en_idiomas, marcar, por_pais
 from app.modules.medios.pool import ordenar
 from app.modules.medios.tmdb import Tmdb, TmdbError
 from app.secrets import save_secrets
@@ -16,7 +16,6 @@ from tests.medios_fakes import H1, Reloj, stream
 from tests.test_medios_api import con_torrentio, espera_tarea, panel  # noqa: F401 — panel es una fixture
 
 CLAVE = "c1a0e" + "0" * 27
-INGLES = ["SubsPlease"]
 
 
 def tmdb(resp, clave=CLAVE, reloj=None):
@@ -82,15 +81,25 @@ async def test_errors_never_carry_the_key(resp, msg):
 @pytest.mark.parametrize("info, perfil, motivo", [
     ({"idioma": "ko", "anime": False}, "vos", "coreano"), ({"idioma": "en", "anime": False}, "doblaje", "inglés"),
     ({"idioma": "es", "anime": False}, "doblaje", "español"), ({"idioma": "xx", "anime": False}, "doblaje", "xx"),
-    (None, "doblaje", "no conoce")])
+    (None, "doblaje", "no se sabe")])
 def test_profile(info, perfil, motivo):
     p, m = decidir(info, ["ja", "ko"])
     assert p == perfil and motivo in m
 
 
-def test_anime_is_subbed_even_if_japanese_is_not_in_the_list():
-    assert decidir({"idioma": "ja", "anime": True}, []) == ("vos", "anime")
-    assert decidir({"idioma": "ja", "anime": False}, [])[0] == "doblaje"
+def test_the_chosen_languages_decide():
+    assert decidir({"idioma": "ja", "anime": True}, ["es", "ja"])[0] == "vos"
+    assert decidir({"idioma": "ja", "anime": True}, ["es"])[0] == "doblaje"
+    assert decidir({"idioma": "es", "anime": False}, ["es"])[0] == "doblaje"
+
+
+@pytest.mark.parametrize("t, esperado", [
+    ({"pais": "Japan", "generos": ["Animation"]}, {"idioma": "ja", "anime": True}),
+    ({"pais": "Japan", "generos": ["Drama"]}, {"idioma": "ja", "anime": False}),
+    ({"pais": "United Kingdom, United States"}, {"idioma": "en", "anime": False}),
+    ({"pais": "Belgium"}, None), ({"pais": None}, None), ({}, None)])
+def test_original_language_from_the_country(t, esperado):
+    assert por_pais(t) == esperado
 
 
 # --- qué es cada opción -------------------------------------------------------------------------------------------
@@ -106,7 +115,8 @@ def op(nombre, idiomas=None, subs=(), **kw):
     ("Peli 2020 Dual Latino Castellano", ["es", "lat"]), ("The.Spanish.Apartment.2002.1080p", []),
     ("The English Patient 1996 SPANISH", ["es"]), ("[Castellano] Peli 2020", ["es"]),
     ("Serie S01E01 VOSE 1080p", []), ("[Grupo] Serie - 01 [English Subs]", []), ("Serie.S01.Korean.1080p", ["ko"]),
-    ("Serie S01E01 Jap Sub Esp", ["ja"])])
+    ("Serie S01E01 Jap Sub Esp", ["ja"]), ("Peli 2020 TRUEFRENCH 1080p", ["fr"]), ("Serie S01E01 Sub Ita 1080p", []),
+    ("The Italian Job 2003 1080p", [])])
 def test_languages_in_the_name(nombre, idiomas):
     assert idiomas_del_nombre(nombre) == idiomas
 
@@ -130,36 +140,36 @@ def test_latino_flagged_as_spanish_is_latino():
     (op("X 2020"), "es", ("vo", False)),  # rodada en español: sin decir el idioma, no necesita nada
 ])
 def test_dubbed_profile(o, vo, esperado):
-    assert clasificar(o, "doblaje", vo, INGLES) == esperado
+    assert clasificar(o, "doblaje", vo) == esperado
 
 
 @pytest.mark.parametrize("o, esperado", [
     (op("X S01E01 VOSE"), ("subs", False)), (op("X.S01E01.Sub.Esp.1080p"), ("subs", False)),
     (op("X S01E01", ["ja"], subs=["es"]), ("subs", False)),
-    (op("[Grupo] X - 01 [Multi-Subs]"), ("subs", None)), (op("[Grupo] X - 01 (MultiSub)"), ("subs", None)),
-    (op("X.S01E01.SPANISH.1080p"), ("subs", None)),         # ¿audio o subtítulos? no lo aclara
+    (op("[Grupo] X - 01 [Multi-Subs]"), ("quiza", None)), (op("[Grupo] X - 01 (MultiSub)"), ("quiza", None)),
+    (op("X.S01E01.SPANISH.1080p"), ("quiza", None)),         # ¿audio o subtítulos? no lo aclara
     (op("X.S01E01.1080p"), ("vo", True)), (op("X S01E01", ["ja", "en"]), ("vo", True)),
-    (op("[SubsPlease] X - 01 (1080p)"), ("solo_ingles", True)),
-    (op("[SubsPlease] X - 01 [Multi-Subs]"), ("subs", None)),  # lo que dice el nombre manda sobre la lista
-    (op("X S01E01", ["en"]), ("solo_ingles", True)),
+    (op("[SubsPlease] X - 01 (1080p)"), ("sin_subs", True)),
+    (op("[SubsPlease] X - 01 [Multi-Subs]"), ("quiza", None)),  # lo que dice el nombre manda sobre la lista
+    (op("X S01E01", ["en"]), ("sin_subs", True)),
     (op("X S01E01 Castellano"), ("doblaje", False)), (op("X S01E01 Latino", ["lat"]), ("doblaje", False)),
     (op("X S01E01 Castellano Japones"), ("vo", True)),      # dual: lleva el audio original
     (op("X S01E01", ["ru"]), ("otro", True)),
-    (op("X 1950 1080p", ["pt", "es", "fr", "de", "cs", "da"]), ("subs", None)),
+    (op("X 1950 1080p", ["pt", "es", "fr", "de", "cs", "da"]), ("quiza", None)),
     (op("X 1950 1080p", ["pt", "en", "fr", "de", "cs", "da"]), ("vo", True)),
     (op("[Grupo] X - 01 ~ 12 [1080p][Multiple Subtitle] [ENG][SPA-LA][SPA]", ["en", "es", "fr"]), ("subs", False)),
 ])
 def test_subtitled_profile(o, esperado):
-    assert clasificar(o, "vos", "ja", INGLES) == esperado
+    assert clasificar(o, "vos", "ja") == esperado
 
 
 def test_a_spanish_film_has_no_subtitled_profile():
-    r = marcar([op("X 2020", seeds=90), op("X 2020 Castellano", seeds=5)], "vos", "es", [])
+    r = marcar([op("X 2020", seeds=90), op("X 2020 Castellano", seeds=5)], "vos", "es")
     assert [o["grupo"] for o in ordenar(r)] == ["castellano", "vo"]
 
 
 def nombres(ops, perfil, vo, **kw):
-    return [o["nombre"] for o in ordenar(marcar(ops, perfil, vo, INGLES), **kw)]
+    return [o["nombre"] for o in ordenar(marcar(ops, perfil, vo), **kw)]
 
 
 def test_order_dubbed():
@@ -181,7 +191,7 @@ def test_a_pack_only_goes_first_if_it_is_surely_better():
     ops = [op("Suelto S01E01 1080p", seeds=20), op("Quiza S01 1080p Multi-Subs", seeds=99, pack="temporada"),
            op("Seguro S01 1080p VOSE", seeds=9, pack="temporada")]
     assert [n.split()[0] for n in nombres(ops, "vos", "ja")] == ["Seguro", "Suelto", "Quiza"]
-    assert [n.split()[0] for n in nombres(ops[1:], "vos", "ja", prefiere_pack=True)] == ["Quiza", "Seguro"]
+    assert [n.split()[0] for n in nombres(ops[1:], "vos", "ja", prefiere_pack=True)] == ["Seguro", "Quiza"]
 
 
 # --- por la API ---------------------------------------------------------------------------------------------------
@@ -204,42 +214,66 @@ def opciones(c, **kw):
     return c.get("/api/medios/opciones", params={"tipo": "series", "id": "tt1748166", "temporada": 1, "episodio": 1, **kw})
 
 
-def test_options_follow_the_profile(con_clave, panel):  # noqa: F811
-    con_torrentio(panel, MEZCLA)
+def test_options_follow_the_languages(con_clave, panel):  # noqa: F811
+    con_torrentio(panel, [*MEZCLA, stream("4" * 40, "Pioneer.One.S01E01.FRENCH.1080p", 500),
+                          stream("5" * 40, "Pioneer.One.S01.Castellano.1080p", 70)])
     responde_tmdb(panel, resultado("ja", [16], "tv_results"))
     d = opciones(panel).json()
-    assert d["perfil"] == {"id": "vos", "manual": False, "motivo": "anime", "idioma_original": "ja"}
-    assert [(o["grupo"], o["necesita_subs"]) for o in d["opciones"]] == [("subs", False), ("vo", True), ("doblaje", False)]
-    d = opciones(panel, perfil="doblaje").json()
-    assert d["perfil"]["id"] == "doblaje" and d["perfil"]["manual"] is True
-    assert [o["grupo"] for o in d["opciones"]] == ["castellano", "vo", "vo"]
-    assert len(panel.addons.pedidos("torrentio")) == 1  # cambiar de perfil no vuelve a molestar a los proveedores
-    assert opciones(panel, perfil="x").status_code == 400
-    assert panel.get("/api/medios/titulo/series/tt1748166").json()["perfil"]["id"] == "vos"
+    assert d["perfil"] == {"id": "vos", "motivo": "idioma original: japonés", "idioma_original": "ja", "anime": True}
+    assert [(o["grupo"], o["subs_es"]) for o in d["opciones"]] == [("subs", "si"), ("vo", "no_dice"), ("doblaje", None), ("doblaje", None)]
+    assert (d["total"], d["otros_idiomas"], d["packs"], d["idiomas"]) == (4, 1, 1, ["es", "lat", "ja"])
+    d = opciones(panel, idioma="es").json()
+    assert [o["grupo"] for o in d["opciones"]] == ["castellano", "castellano"] and d["perfil"]["id"] == "doblaje"
+    assert [o["audio"] for o in opciones(panel, idioma="ja").json()["opciones"]] == [["ja"], ["ja"]]
+    assert ["fr"] in [o["audio"] for o in opciones(panel, todos=True).json()["opciones"]]
+    sin = opciones(panel, packs=False).json()
+    assert sin["total"] == 3 and sin["packs"] == 1 and not any(o["pack"] for o in sin["opciones"])
+    assert len(panel.addons.pedidos("torrentio")) == 1  # cambiar de idioma no vuelve a molestar a los proveedores
+    assert opciones(panel, idioma="fr").status_code == 400
 
 
-def test_without_key_it_still_works(panel):  # noqa: F811
+def test_without_key_the_country_tells(panel):  # noqa: F811
+    from tests.test_medios_api import SERIE
     con_torrentio(panel, MEZCLA)
     d = opciones(panel).json()
-    assert d["perfil"]["id"] == "doblaje" and "sin clave de TMDB" in d["perfil"]["motivo"] and len(d["opciones"]) == 3
+    assert d["perfil"]["motivo"] == "no se sabe el idioma original" and len(d["opciones"]) == 3
+    panel.addons.respuestas["v3-cinemeta"] = lambda r: httpx.Response(200, json={"meta": {
+        **SERIE["meta"], "name": "Otra", "country": "Japan", "genres": ["Animation"]}})
+    d = panel.get("/api/medios/opciones", params={"tipo": "series", "id": "tt1748167", "temporada": 1, "episodio": 1}).json()
+    assert d["perfil"]["id"] == "vos" and d["opciones"][0]["grupo"] == "subs"
     assert not any("themoviedb" in v for v in panel.addons.vistas)
-    assert opciones(panel, perfil="vos").json()["opciones"][0]["grupo"] == "subs"
 
 
 def test_bad_key_does_not_stop_the_search(con_clave, panel):  # noqa: F811
     con_torrentio(panel, MEZCLA)
     responde_tmdb(panel, httpx.Response(401, json={}))
     r = opciones(panel)
-    assert r.json()["perfil"]["id"] == "doblaje" and len(r.json()["opciones"]) == 3
-    assert r.json()["perfil"]["motivo"] == "TMDB no acepta la clave" and CLAVE not in r.text
+    assert r.json()["perfil"]["id"] == "doblaje" and len(r.json()["opciones"]) == 3 and CLAVE not in r.text
 
 
-def test_season_by_episodes_uses_the_profile(panel):  # noqa: F811
-    con_torrentio(panel, MEZCLA)
-    b = {"id": "tt1748166", "temporada": 1, "perfil": "vos"}
-    assert panel.post("/api/medios/temporada", json={**b, "perfil": ["x"]}).status_code == 400
+def test_season_by_episodes_uses_the_language(panel):  # noqa: F811
+    con_torrentio(panel, [stream("4" * 40, "Pioneer.One.S01E01.FRENCH.1080p", 500), *MEZCLA])
+    b = {"id": "tt1748166", "temporada": 1, "idioma": "ja"}
+    assert panel.post("/api/medios/temporada", json={**b, "idioma": ["x"]}).status_code == 400
     espera_tarea(panel, panel.post("/api/medios/temporada", json=b).json()["tarea"])
     assert "2" * 40 in panel.qbit.puestos[0][0]
+
+
+# --- en qué se oye -------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("o, vo, esperado", [
+    (op("X S01E01 1080p"), "ja", {"ja"}), (op("X S01E01 1080p"), None, set()),
+    (op("X S01 [Dual Audio]", ["en"]), "ja", {"en", "ja"}), (op("X 2020 Dual Castellano"), "en", {"es", "en"}),
+    (op("X S01 VOSTFR", ["fr"]), "ja", {"ja"}),
+    (op("[G] X - 03 [Multiple Subtitle] [ENG][SPA]", ["en", "es", "pt", "fr", "de"]), "ja", {"ja"}),  # son los subtítulos
+    (op("X 1950", ["pt", "es", "fr", "de", "cs", "da"]), "en", {"en"})])
+def test_audio(o, vo, esperado):
+    assert audio_de(o, vo) == esperado
+
+
+def test_unknown_audio_is_never_hidden():
+    r = marcar([op("A 2020"), op("B 2020", ["fr"]), op("C 2020 Castellano")], "doblaje", None)
+    assert [o["nombre"][0] for o in en_idiomas(r, {"es"})] == ["A", "C"]
 
 
 # --- ajustes ------------------------------------------------------------------------------------------------------
@@ -250,7 +284,7 @@ def cargar(tmp_path, extra):
     return load_config(str(p), {"PANEL_DATA": str(tmp_path)})
 
 
-@pytest.mark.parametrize("extra", ["idiomas_vo: [japonés]", "idiomas_vo: [1]", "grupos_solo_ingles: ['']"])
+@pytest.mark.parametrize("extra", ["idiomas: [japonés]", "idiomas: [1]", "idiomas: [[es]]", "idiomas: []"])
 def test_settings_are_validated(tmp_path, extra):
     with pytest.raises(ConfigError):
         cargar(tmp_path, extra)

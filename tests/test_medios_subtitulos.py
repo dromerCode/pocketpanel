@@ -358,7 +358,7 @@ async def test_without_key_it_only_says_so(tmp_path):
     b = Banco(tmp_path, clave=False)
     b.descarga({"Peli.mkv": JA})
     assert await b.tick() == ["Título (1968): sin subtítulos en español"]
-    assert b.estado() == "faltan" and "sin API key" in b.post.vista(H1)["detalle"] and not b.os.vistas
+    assert b.estado() == "faltan" and "enciende OpenSubtitles" in b.post.vista(H1)["detalle"] and not b.os.vistas
 
 
 async def test_pack_stops_at_the_quota_and_goes_on_the_next_day(tmp_path):
@@ -424,7 +424,7 @@ async def test_notices_can_be_off(tmp_path):
 def test_what_is_added_is_followed(panel):  # noqa: F811
     con_torrentio(panel, [stream(H1, "Pioneer.One.S01E01.1080p")])
     assert panel.post("/api/medios/subtitulos", json={"hash": H1}).status_code == 404
-    o = opciones(panel, perfil="vos").json()["opciones"][0]
+    o = opciones(panel, idioma="ja").json()["opciones"][0]
     assert panel.post("/api/medios/anadir", json={"opcion": o["opcion"]}).status_code == 200
     d = panel.get("/api/medios/descargas").json()["descargas"][0]
     assert d["subs"] == {"estado": "bajando", "detalle": ""}
@@ -451,4 +451,4 @@ def test_accounts_are_connections(tmp_path):
     c, p, _ = make(tmp_path, "modules: {medios: {enabled: true}}\n")
     v = {x["name"]: x["connected"] for x in c.get("/api/connections").json()}
     assert v["opensubtitles"] and not v["tmdb"] and "CLAVE-OS" not in c.get("/api/connections").text
-    assert next(h for h in c.app.state.ctx.hooks if hasattr(h, "post")).post.oss.clave == "CLAVE-OS"
+    assert next(h for h in c.app.state.ctx.hooks if hasattr(h, "post")).post.oss.oss.clave == "CLAVE-OS"

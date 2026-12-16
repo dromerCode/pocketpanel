@@ -327,6 +327,16 @@ export async function show(args = []) {
   if (m) openModule(m);
 }
 
+/** Los ajustes de un módulo encima de la pantalla en la que se esté. */
+export async function openModuleSettings(name) {
+  try {
+    data = await api("/api/modules");
+    openModule(data.modules.find((x) => x.name === name));
+  } catch (e) {
+    if (e.message !== "no autenticado") toast(e.message, true);
+  }
+}
+
 export function hide() {
   clearTimeout(pollTimer);
 }
