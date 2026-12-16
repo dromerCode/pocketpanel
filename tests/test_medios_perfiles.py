@@ -5,8 +5,8 @@ import logging
 import httpx
 import pytest
 
+from app.connections import CONNECTIONS, ConnectionFailed
 from app.config import ConfigError, load_config
-from app.modules.medios.checks import http_checks
 from app.modules.medios.parsers import idiomas_del_nombre, parsear
 from app.modules.medios.perfiles import clasificar, decidir, marcar
 from app.modules.medios.pool import ordenar
@@ -189,7 +189,7 @@ def test_a_pack_only_goes_first_if_it_is_surely_better():
 @pytest.fixture
 def con_clave(tmp_path):
     """Antes que `panel`: la clave se guarda donde la deja el formulario y se lee al arrancar."""
-    save_secrets(str(tmp_path / "data"), "medios", {"tmdb_key": CLAVE})
+    save_secrets(str(tmp_path / "data"), "tmdb", {"key": CLAVE})
 
 
 def responde_tmdb(c, resp):
@@ -259,18 +259,14 @@ def test_settings_are_validated(tmp_path, extra):
 def test_key_is_never_shown(con_clave, panel):  # noqa: F811
     con_torrentio(panel, MEZCLA)
     responde_tmdb(panel, resultado("ja"))
-    for u in ("/api/modules", "/api/medios/estado", "/api/medios/proveedores", "/api/medios/titulo/series/tt1748166"):
+    for u in ("/api/modules", "/api/connections", "/api/medios/estado", "/api/medios/proveedores", "/api/medios/titulo/series/tt1748166"):
         r = panel.get(u)
         assert r.status_code == 200 and CLAVE not in r.text
 
 
-async def test_check_reports_a_bad_key(caplog):
+async def test_connection_check_reports_a_bad_key(caplog):
     caplog.set_level(logging.DEBUG, logger="pocketpanel")
-
-    def h(r):
-        return httpx.Response(401) if "themoviedb" in r.url.host else httpx.Response(200, json={"metas": [{"id": "tt0013442", "name": "x"}]})
-    async with httpx.AsyncClient(transport=httpx.MockTransport(h)) as http:
-        r = await http_checks({"carpeta_base": "/d", "tmdb_key": CLAVE}, http)
-        assert [(x["ok"], x["level"]) for x in r] == [(True, "error"), (True, "error"), (False, "warn")]
-        assert len(await http_checks({"carpeta_base": "/d"}, http)) == 2
-    assert CLAVE not in json.dumps(r) + caplog.text
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(401))) as http:
+        with pytest.raises(ConnectionFailed, match="no acepta la clave") as e:
+            await CONNECTIONS["tmdb"].check({"key": CLAVE}, http)
+    assert CLAVE not in str(e.value) + caplog.text

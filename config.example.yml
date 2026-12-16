@@ -5,6 +5,10 @@ name: mi-servidor              # título en la app y en los avisos
 timezone: Europe/Madrid        # para las tareas programadas
 disks: []                      # puntos de montaje a mostrar (admite *): ["/", "/mnt/*"]; vacío = discos reales
 disk_alert_percent: 90         # avisar cuando un disco pase de este %
+updates_at: "05:30"            # cada día, buscar imágenes nuevas de los contenedores (null: no buscarlas)
+notify_downloads: true         # aviso push cuando termina una descarga
+notify_arr: true               # aviso push si Sonarr o Radarr tienen un problema
+notify_ntfy: false             # aviso push de cada mensaje nuevo de ntfy (mira cada 30 s en vez de cada 10 min)
 push_contact: mailto:admin@example.com   # contacto para las notificaciones push (lo pide el estándar)
 host_env: {}                   # variables extra para los comandos que se ejecutan en el host
 
@@ -14,18 +18,17 @@ services: {}
 #  nextcloud-db: {hidden: true}
 #  homeassistant: {name: Home Assistant, url: "https://ha.example.com", icon: "https://…/ha.png"}
 
+# Los programas que usa el panel. Usuarios, contraseñas y API keys se ponen desde la app (⚙ → Ajustes generales →
+# Conexiones) y se guardan aparte, en data/. Sin dirección, esa parte no hace nada.
+connections:
+  qbittorrent: {url: ""}       # http://127.0.0.1:8080
+  sonarr: {url: ""}            # http://127.0.0.1:8989
+  radarr: {url: ""}            # http://127.0.0.1:7878
+  ntfy: {server: https://ntfy.sh}   # o el tuyo; los temas se añaden desde su widget
+
 modules:
   terminal:                    # terminal en el host por SSH (bash y tmux)
     enabled: true
-  actions:                     # botones con comandos de actions.yml
-    enabled: true
-  updates:                     # buscar imágenes nuevas cada día y actualizar contenedores (con vuelta atrás)
-    enabled: true
-    check_at: "05:30"
-
-  packages:                    # paquetes del sistema (apt) por actualizar y actualizarlos desde Estado
-    enabled: false             # en sudoers, sin contraseña: /usr/bin/apt update, /usr/bin/apt upgrade -y
-
   asistente:                   # chat con la IA del servidor (Claude Code, agy…) + diagnóstico + resumen diario
     enabled: false             # necesita al menos un motor instalado en el servidor; la sesión se inicia desde ⚙
     default_engine: claude
@@ -72,18 +75,6 @@ modules:
     interval: 5                # minutos entre comprobaciones
     cert_warn_days: 14
 
-  ntfy:                        # mensajes de temas de ntfy en Estado (los temas se añaden desde el widget)
-    enabled: false
-    server: https://ntfy.sh    # o el tuyo; el token, si hace falta, desde la app (se guarda en data/)
-    notify: false              # aviso push de cada mensaje nuevo (mira cada 30 s en vez de cada 10 min)
-
-  downloads:                   # qBittorrent, Sonarr y Radarr (claves/contraseñas desde la app: se guardan en data/)
-    enabled: false
-    qbittorrent_url: ""        # http://127.0.0.1:8080
-    sonarr_url: ""             # http://127.0.0.1:8989
-    radarr_url: ""             # http://127.0.0.1:7878
-    notify_finished: true      # aviso push cuando termina una descarga
-
   cobros:                      # lo que te deben tus clientes: suscripciones, encargos a plazos y facturas con tu plantilla
     enabled: false
     iva: "21"
@@ -116,7 +107,7 @@ modules:
     script: ~/bin/clientes/panel.sh
     test_domain: ""            # dominio de las pruebas (tienda-test.<este>); vacío: se escribe a mano
 
-  medios:                      # busca películas y series en proveedores de Stremio y las manda a qBittorrent (módulo downloads)
+  medios:                      # busca películas y series en proveedores de Stremio y las manda a qBittorrent
     enabled: false             # los proveedores se añaden desde la app y vienen todos apagados
     carpeta_base: /downloads   # como la ve qBittorrent
     carpeta_host: ""           # esa misma carpeta vista desde el servidor (vacío: la misma ruta)

@@ -8,11 +8,13 @@ import httpx
 import pytest
 
 from app.modules.medios import subtitulos as S
-from app.modules.medios.checks import http_checks, script
+from app.connections import CONNECTIONS, ConnectionFailed
+from app.modules.medios.checks import script
 from app.modules.medios.opensubtitles import OpenSubtitles, SubsError, a_texto, elegir, hash_video
 from tests.medios_fakes import H1, H2, MB, Reloj, opts
 from tests.test_medios_api import panel  # noqa: F401 — fixture
 from tests.test_medios_perfiles import opciones
+from tests.test_module_api import make
 from tests.test_medios_api import con_torrentio
 from tests.medios_fakes import stream
 
@@ -438,6 +440,15 @@ async def test_checks(tmp_path):
     assert "no existe" in await SSH(tmp_path).run(script({"carpeta_base": "/no/existe"})[0])
     assert script({"subtitulos": False}) == ("", {})
     s = Servidor(subtitles=httpx.Response(403))
-    s.resp["search=nosferatu.json"] = httpx.Response(200, json={"metas": [{"id": "tt0013442", "name": "x"}]})
-    r = await http_checks({"carpeta_base": "/d", "opensubtitles_key": "CLAVE-OS"}, s.http)
-    assert r[-1]["ok"] is False and "CLAVE-OS" not in json.dumps(r)
+    with pytest.raises(ConnectionFailed, match="API key") as e:
+        await CONNECTIONS["opensubtitles"].check({"key": "CLAVE-OS"}, s.http)
+    assert "CLAVE-OS" not in str(e.value)
+
+
+def test_accounts_are_connections(tmp_path):
+    c, _, _ = make(tmp_path, "modules: {medios: {enabled: true}}\n")
+    assert c.put("/api/connections/opensubtitles", json={"values": {"key": "CLAVE-OS", "user": "", "pass": ""}}).status_code == 200
+    c, p, _ = make(tmp_path, "modules: {medios: {enabled: true}}\n")
+    v = {x["name"]: x["connected"] for x in c.get("/api/connections").json()}
+    assert v["opensubtitles"] and not v["tmdb"] and "CLAVE-OS" not in c.get("/api/connections").text
+    assert next(h for h in c.app.state.ctx.hooks if hasattr(h, "post")).post.oss.clave == "CLAVE-OS"

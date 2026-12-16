@@ -10,15 +10,15 @@ from app.config import ConfigError, load_config
 from app.modules.medios import descargas
 from app.modules.medios.cinemeta import Cinemeta, CinemetaError
 from app.modules.medios.descargas import Opciones, carpeta, limpio
-from app.modules.downloads.downloads import DownloadsError
+from app.base.downloads.downloads import DownloadsError
 from tests.medios_fakes import H1, H2, Addons, Docker, Reloj, opts, stream
 from tests.test_modules import client
 
 YML = """
+connections:
+  qbittorrent: {url: 'http://127.0.0.1:1'}
 modules:
   medios: {enabled: true, carpeta_peliculas: Pelis%s}
-  downloads: {enabled: true, qbittorrent_url: 'http://127.0.0.1:1'}
-  ntfy: {enabled: true}
   terminal: {enabled: true}
 """
 SERIE = {"meta": {"name": "Pioneer One", "year": "2010–2011", "videos": [
@@ -186,10 +186,10 @@ def test_without_qbittorrent_it_says_so(panel):
     panel.ctx.downloads_qbit = None
     for r in (panel.post("/api/medios/anadir", json={"opcion": o["opcion"]}), panel.get("/api/medios/descargas"),
               panel.post("/api/medios/temporada", json={"id": "tt1748166", "temporada": 1})):
-        assert r.status_code == 409 and "activa el módulo Descargas" in r.json()["detail"]
+        assert r.status_code == 409 and "Conexiones" in r.json()["detail"]
 
 
-def test_works_with_downloads_off(tmp_path):
+def test_starts_without_qbittorrent(tmp_path):
     c = client(tmp_path, "modules: {medios: {enabled: true}}")
     assert c.get("/api/medios/estado").json()["qbit"] is False
     assert c.get("/api/medios/descargas").status_code == 409

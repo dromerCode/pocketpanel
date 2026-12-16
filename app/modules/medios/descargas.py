@@ -1,12 +1,12 @@
-"""Mandar una opción a qBittorrent, con las carpetas como las espera Jellyfin. La conexión es la del módulo Descargas."""
+"""Mandar una opción a qBittorrent, con las carpetas como las espera Jellyfin. La conexión es la del panel (Descargas)."""
 import posixpath
 import re
 import secrets
 import time
 
-from ..downloads.downloads import DownloadsError, make_magnet
+from ...base.downloads.downloads import DownloadsError, make_magnet
 
-SIN_QBIT = "qBittorrent no está configurado: activa el módulo Descargas y pon ahí su URL"
+SIN_QBIT = "qBittorrent está sin conectar: hazlo en ⚙ → Ajustes generales → Conexiones"
 TTL = 2 * 3600     # lo que vale una opción enseñada (el bot puede tardar en pulsar el botón)
 MAX_OPCIONES = 3000
 

@@ -49,5 +49,5 @@ async function loadRaid() {
 
 export default {
   styles: ["style.css"],
-  cards: [{ slot: "left", html: "card.html", order: 2, slow: loadRaid }],
+  cards: [{ slot: "left", html: "card.html", icon: "▣", desc: "El estado del RAID y de sus discos", order: 2, slow: loadRaid }],
 };

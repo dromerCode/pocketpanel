@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from ...ssh import SSHError
-from ..downloads.downloads import DownloadsError
+from ...base.downloads.downloads import DownloadsError
 from .opensubtitles import SubsError, hash_video
 from .parsers import ANIME, EPISODIO
 
@@ -216,7 +216,7 @@ class Post:
         try:
             ts = {t["hash"].lower(): t for t in await self.qbit().torrents()}
         except DownloadsError:
-            return  # ya lo cuenta el módulo Descargas
+            return  # ya lo cuenta Descargas
         for h in hashes:
             t, x = ts.get(h), self.d.get(h)
             if not x:

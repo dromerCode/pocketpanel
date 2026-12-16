@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from app.modules.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit, make_magnet
+from app.base.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit, make_magnet
 
 H1 = "a" * 40
 

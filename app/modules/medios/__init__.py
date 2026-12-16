@@ -42,7 +42,7 @@ def validate(m: dict) -> dict:
 MODULE = Module(
     icon="▷", title="Medios",
     desc="Busca películas y series en tus proveedores de streams y las manda a qBittorrent. Proveedores por URL o "
-         "autoalojados, con su consumo medido.",
+         "autoalojados, con su consumo medido. Usa qBittorrent, TMDB y OpenSubtitles (Ajustes generales → Conexiones).",
     order=85,
     after=("downloads",),  # usa su conexión con qBittorrent (ctx.downloads_qbit)
     validate=validate,
@@ -54,19 +54,12 @@ MODULE = Module(
         field("carpeta_peliculas", "Subcarpeta de películas", default="Películas"),
         field("carpeta_series", "Subcarpeta de series", default="Series"),
         field("categoria", "Categoría en qBittorrent", default="medios", required=True),
-        field("tmdb_key", "API key de TMDB", "secret",
-              help="Para saber el idioma original y elegir solo entre doblaje y VO + subs. Gratis en "
-                   "themoviedb.org → Ajustes → API; vale la clave o el token de lectura"),
         field("idiomas_vo", "Idiomas que prefieres en VO + subs", "list", default=["ja", "ko", "zh", "th"],
               help="Códigos de dos letras, uno por línea. El anime va siempre en VO + subs; el resto, en doblaje"),
         field("grupos_solo_ingles", "Grupos que solo traen subtítulos en inglés", "list",
               default=["SubsPlease", "HorribleSubs", "Yameii"], help="Uno por línea. En VO + subs salen más abajo"),
         field("subtitulos", "Al terminar, comprobar si hay subtítulos en español", "bool", default=True,
               help="Y buscarlos en OpenSubtitles si hacen falta. Necesita ffprobe (paquete ffmpeg) en el servidor"),
-        field("opensubtitles_key", "API key de OpenSubtitles", "secret", help="Gratis en opensubtitles.com/consumers"),
-        field("opensubtitles_user", "Usuario de OpenSubtitles", "secret",
-              help="Opcional: con tu cuenta se pueden bajar más al día"),
-        field("opensubtitles_pass", "Contraseña de OpenSubtitles", "secret"),
         field("avisar_subs", "Avisar de los subtítulos de cada descarga", "bool", default=True),
         field("timeout", "Espera máxima por proveedor (segundos)", "int", default=8,
               help="Cada proveedor puede tener la suya"),

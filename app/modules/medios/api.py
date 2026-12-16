@@ -9,7 +9,6 @@ from ...apikeys import panel_only
 from ...core import json_body
 from ...docker_api import DockerError
 from ...jobs import Job
-from ...secrets import load_secrets
 from . import PRUEBA_RE
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
 from .consumo import PANEL, Consumo
@@ -68,9 +67,9 @@ def setup(ctx) -> APIRouter:
     locales.pool = pool
     consumo = Consumo(ctx.docker, locales, pool, opts, ctx.cfg.data_dir)
     cine = Cinemeta(http)
-    claves = load_secrets(ctx.cfg.data_dir).get("medios", {})
-    tmdb = Tmdb(http, claves.get("tmdb_key") or "")
-    oss = OpenSubtitles(http, *(claves.get(f"opensubtitles_{k}") or "" for k in ("key", "user", "pass")))
+    tmdb = Tmdb(http, ctx.cfg.conn("tmdb").get("key") or "")
+    claves = ctx.cfg.conn("opensubtitles")
+    oss = OpenSubtitles(http, *(claves.get(k) or "" for k in ("key", "user", "pass")))
     post = Post(opts, ctx.cfg.data_dir, lambda: ctx.downloads_qbit, ctx.ssh, oss)
     opciones = Opciones()
     tareas: dict[str, Job] = {}
@@ -110,7 +109,7 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, "perfil tiene que ser auto, doblaje o vos")
         info = None
         if not tmdb.clave:
-            auto, motivo = "doblaje", "sin clave de TMDB no se sabe el idioma original"
+            auto, motivo = "doblaje", "sin clave de TMDB (va en Conexiones) no se sabe el idioma original"
         else:
             try:
                 info = await tmdb.original(tipo, iid)
