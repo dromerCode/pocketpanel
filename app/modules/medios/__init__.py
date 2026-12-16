@@ -1,0 +1,64 @@
+import re
+
+from ...module import Module, field
+
+PRUEBA_RE = re.compile(r"^tt\d{7,10}(:\d{1,3}:\d{1,4})?\Z")
+# Títulos de prueba: cine en dominio público y una serie con licencia Creative Commons
+PRUEBAS = ["tt0063350", "tt0017136", "tt0013442", "tt0032599", "tt1748166:1:1", "tt1748166:1:2"]
+RANGOS = {  # (mínimo, máximo): los enteros fuera de aquí no tienen sentido o maltratan a las instancias públicas
+    "timeout": (2, 60), "cache_min": (1, 120), "fallos_max": (1, 20), "pausa_min": (1, 1440), "por_minuto": (1, 60),
+    "comprobar_min": (0, 1440), "local_mem_mb": (128, 8192), "apagar_min": (1, 1440),
+    "ram_reposo_mb": (1, 65536), "ram_uso_mb": (1, 65536),
+}
+
+
+def validate(m: dict) -> dict:
+    for k, (lo, hi) in RANGOS.items():
+        if not lo <= m[k] <= hi:
+            raise ValueError(f"{k}: tiene que estar entre {lo} y {hi}")
+    if not m["carpeta_base"].startswith("/") or ".." in m["carpeta_base"].split("/"):
+        raise ValueError("carpeta_base: tiene que ser una ruta absoluta (la que ve qBittorrent)")
+    for k in ("carpeta_peliculas", "carpeta_series"):
+        if not m[k].strip() or "/" in m[k] or m[k].strip() in (".", ".."):
+            raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras")
+    if any(c in m["categoria"] for c in "\\\n") or m["categoria"].startswith("/"):
+        raise ValueError("categoria: nombre no válido")
+    if not m["titulos_prueba"] or len(m["titulos_prueba"]) > 20:
+        raise ValueError("titulos_prueba: entre 1 y 20")
+    for t in m["titulos_prueba"]:
+        if not isinstance(t, str) or not PRUEBA_RE.match(t):
+            raise ValueError(f"titulos_prueba: «{t}» no es tt0000000 (película) ni tt0000000:1:1 (episodio)")
+    return m
+
+
+MODULE = Module(
+    icon="▷", title="Medios",
+    desc="Busca películas y series en tus proveedores de streams y las manda a qBittorrent. Proveedores por URL o "
+         "autoalojados, con su consumo medido.",
+    order=85,
+    after=("downloads",),  # usa su conexión con qBittorrent (ctx.downloads_qbit)
+    validate=validate,
+    fields=[
+        field("carpeta_base", "Carpeta de descargas", default="/downloads", required=True,
+              help="Tal como la ve qBittorrent: si va en Docker, la de dentro del contenedor"),
+        field("carpeta_peliculas", "Subcarpeta de películas", default="Películas"),
+        field("carpeta_series", "Subcarpeta de series", default="Series"),
+        field("categoria", "Categoría en qBittorrent", default="medios", required=True),
+        field("timeout", "Espera máxima por proveedor (segundos)", "int", default=8,
+              help="Cada proveedor puede tener la suya"),
+        field("cache_min", "Recordar los resultados (minutos)", "int", default=12),
+        field("por_minuto", "Peticiones por minuto a cada proveedor", "int", default=10,
+              help="Las instancias públicas no admiten uso masivo"),
+        field("fallos_max", "Fallos seguidos antes de apartar un proveedor", "int", default=3),
+        field("pausa_min", "Tiempo apartado (minutos)", "int", default=10),
+        field("comprobar_min", "Comprobar los proveedores cada (minutos)", "int", default=15,
+              help="Solo pide su manifest.json. 0 = nunca"),
+        field("avisar", "Avisar cuando un proveedor cae o vuelve", "bool", default=True),
+        field("local_mem_mb", "Memoria máxima de cada contenedor (MB)", "int", default=512),
+        field("apagar_min", "Bajo demanda: apagar tras (minutos sin uso)", "int", default=10),
+        field("ram_reposo_mb", "Presupuesto de RAM en reposo (MB)", "int", default=50),
+        field("ram_uso_mb", "Presupuesto de RAM en uso (MB)", "int", default=300),
+        field("titulos_prueba", "Títulos para probar y medir", "list", default=PRUEBAS,
+              help="Identificadores de IMDb, uno por línea: tt0063350 (película) o tt1748166:1:1 (episodio)"),
+    ],
+)

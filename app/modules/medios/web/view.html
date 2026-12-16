@@ -1,0 +1,17 @@
+<section id="view-medios" class="view" data-view="medios" hidden>
+  <header class="topbar"><h1>Medios</h1></header>
+  <div class="scroll pad">
+    <form id="med-form" class="med-form" role="search">
+      <input id="med-q" type="search" placeholder="Título de la película o la serie" aria-label="Qué buscas" autocomplete="off" spellcheck="false" maxlength="100" required>
+      <button class="btn btn-primary">Buscar</button>
+    </form>
+    <div id="med-tipo" class="seg" role="group" aria-label="Qué buscar">
+      <button class="seg-btn active" data-tipo="todo">Todo</button>
+      <button class="seg-btn" data-tipo="movie">Películas</button>
+      <button class="seg-btn" data-tipo="series">Series</button>
+    </div>
+    <div id="med-body" class="med-body" aria-live="polite"></div>
+    <h2 class="section-title">Descargas</h2>
+    <div id="med-descargas"><p class="muted small">Cargando…</p></div>
+  </div>
+</section>

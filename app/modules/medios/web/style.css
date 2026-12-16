@@ -1,0 +1,51 @@
+/* Medios */
+.med-form { display: flex; gap: 8px; margin-bottom: 10px; }
+.med-form input { flex: 1; min-width: 0; height: 42px; padding: 0 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; outline: none; }
+.med-form input:focus { border-color: var(--accent); }
+.med-body { display: grid; gap: 12px; margin-top: 14px; }
+.med-titulos, .med-ops, .med-bajando, .med-card, .med-plantillas, .med-quien ul { list-style: none; margin: 0; padding: 0; }
+.med-titulos { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.med-titulo { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; text-align: left; cursor: pointer; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.med-titulo:hover, .med-ep:not(:disabled):hover { border-color: var(--accent); }
+.med-titulo > span:last-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.med-poster { width: 46px; height: 68px; flex: none; display: grid; place-items: center; object-fit: cover; border-radius: 7px; background: var(--surface-2); color: var(--muted); }
+.med-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.med-cab b { min-width: 0; overflow-wrap: anywhere; }
+.med-cab select { height: 36px; padding: 0 10px; margin-left: auto; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px; }
+.med-eps { display: grid; gap: 6px; }
+.med-ep { display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; cursor: pointer; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.med-ep:disabled { opacity: .5; cursor: default; }
+.med-ep b { width: 2ch; flex: none; text-align: right; color: var(--muted); }
+.med-ep span:nth-child(2) { flex: 1; min-width: 0; }
+.med-ops, .med-bajando { display: grid; gap: 8px; }
+.med-ops li, .med-bajando li { display: grid; gap: 8px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.med-nombre { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.med-marcas { display: flex; flex-wrap: wrap; gap: 5px; }
+.med-pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.med-pie .btn { flex: none; }
+.med-quien summary { cursor: pointer; }
+.med-card li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 5px 0; font-size: 14px; }
+.med-card li:not(:has(.light)) { display: block; }
+
+/* Sus ajustes (⚙) */
+.med-ajustes { display: grid; gap: 8px; }
+.med-prov { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.med-prov > summary { display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; list-style: none; }
+.med-prov > summary::-webkit-details-marker { display: none; }
+.med-prov > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 12px; }
+.med-prov-n { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.med-prov-b { display: grid; gap: 12px; justify-items: start; padding: 0 14px 14px; }
+.med-prov-b > .form, .med-prov-b > ul, .med-sub { width: 100%; }
+.med-prov-b p, .med-total p { margin: 0; overflow-wrap: anywhere; }
+.med-sub { display: grid; gap: 8px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--line); }
+.med-fila { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
+.med-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; width: 100%; }
+.med-check { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.med-prueba { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; width: 100%; margin: 0; font-size: 13px; }
+.med-prueba dt { color: var(--muted); }
+.med-prueba dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
+.med-ojo { color: var(--warn); }
+.med-plantillas { display: grid; gap: 10px; }
+.med-plantillas li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.med-plantillas .btn { flex: none; }
+.med-total { display: grid; gap: 8px; justify-items: start; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }

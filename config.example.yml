@@ -115,3 +115,13 @@ modules:
     enabled: false
     script: ~/bin/clientes/panel.sh
     test_domain: ""            # dominio de las pruebas (tienda-test.<este>); vacío: se escribe a mano
+
+  medios:                      # busca películas y series en proveedores de Stremio y las manda a qBittorrent (módulo downloads)
+    enabled: false             # los proveedores se añaden desde la app y vienen todos apagados
+    carpeta_base: /downloads   # como la ve qBittorrent
+    carpeta_peliculas: Películas
+    carpeta_series: Series
+    categoria: medios
+    apagar_min: 10             # proveedores locales bajo demanda: se apagan tras estos minutos sin uso
+    ram_reposo_mb: 50          # presupuesto de RAM: si lo medido pasa de aquí, sale en rojo
+    ram_uso_mb: 300

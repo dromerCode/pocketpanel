@@ -1,7 +1,7 @@
 import httpx
 import pytest
 
-from app.modules.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit
+from app.modules.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit, make_magnet
 
 H1 = "a" * 40
 
@@ -186,3 +186,63 @@ async def test_bad_login_401_of_new_qbittorrent():
     q, _ = qb(new_login=True, user_ok=False)
     with pytest.raises(DownloadsError, match="usuario"):
         await q.torrents()
+
+
+# --- añadir un magnet ---------------------------------------------------------------------------------------------
+
+def test_make_magnet():
+    m = make_magnet("A" * 40, "Título & cía", ["udp://t.example:80/announce"])
+    assert m == ("magnet:?xt=urn:btih:" + "a" * 40 + "&dn=T%C3%ADtulo%20%26%20c%C3%ADa"
+                 "&tr=udp%3A%2F%2Ft.example%3A80%2Fannounce")
+    assert make_magnet("b" * 64) == "magnet:?xt=urn:btmh:1220" + "b" * 64
+    for bad in ("", "a" * 39, "z" * 40, "a" * 40 + "\n"):
+        with pytest.raises(ValueError):
+            make_magnet(bad)
+
+
+def adder(response, seen):
+    def h(r):
+        if r.url.path == "/api/v2/auth/login":
+            return httpx.Response(204)
+        seen.append((r.url.path, dict(httpx.QueryParams(r.content.decode()))))
+        return response
+    return QBit("http://qb", "admin", "pw", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(200, text="Ok."),                                                # hasta 5.1
+    httpx.Response(200, json={"success_count": 1, "failure_count": 0, "pending_count": 0}),  # desde 5.2
+    httpx.Response(202, json={"success_count": 0, "failure_count": 0, "pending_count": 1}),  # 5.2: aún sin metadatos
+])
+async def test_add_magnet(response):
+    seen = []
+    await adder(response, seen).add_magnet(make_magnet(H1), "medios", "/downloads/Series/X/Season 01")
+    assert seen == [("/api/v2/torrents/add", {"urls": f"magnet:?xt=urn:btih:{H1}", "category": "medios",
+                                              "savepath": "/downloads/Series/X/Season 01", "autoTMM": "false",
+                                              "contentLayout": "NoSubfolder"})]
+
+
+@pytest.mark.parametrize("response", [httpx.Response(200, text="Fails."), httpx.Response(409)])
+async def test_add_magnet_already_there(response):
+    with pytest.raises(DownloadsError, match="ya lo tiene"):
+        await adder(response, []).add_magnet(make_magnet(H1))
+
+
+async def test_add_magnet_takes_only_one_magnet():
+    seen = []
+    for bad in ("http://x/a.torrent", make_magnet(H1) + "\nhttp://x/a.torrent"):
+        with pytest.raises(DownloadsError, match="no válido"):
+            await adder(httpx.Response(200, text="Ok."), seen).add_magnet(bad)
+    assert not seen
+
+
+async def test_torrents_by_category():
+    seen = []
+
+    def h(r):
+        seen.append(r.url.params.get("category"))
+        return httpx.Response(200, json=[])
+    q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    await q.torrents()
+    await q.torrents(category="medios")
+    assert seen == [None, "medios"]

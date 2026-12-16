@@ -1,14 +1,28 @@
 """qBittorrent (WebUI API v2) y Sonarr/Radarr (API v3): lo justo para verlo y pausarlo desde el móvil."""
+import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import httpx
 
 PAUSED = {"pausedDL", "pausedUP", "stoppedDL", "stoppedUP"}  # qBittorrent 5 renombró paused → stopped
 NO_ETA = 8640000  # lo que devuelve qBittorrent cuando no hay tiempo estimado
 
+HASH_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})\Z")
+
 
 class DownloadsError(Exception):
     pass
+
+
+def make_magnet(info_hash: str, name: str = "", trackers=()) -> str:
+    """El magnet de un infoHash (v1, 40 hex, o v2, 64). ValueError si no lo es."""
+    h = (info_hash or "").lower()
+    if not HASH_RE.match(h):
+        raise ValueError("infoHash no válido")
+    xt = f"urn:btih:{h}" if len(h) == 40 else f"urn:btmh:1220{h}"
+    return "".join([f"magnet:?xt={xt}", f"&dn={quote(name, safe='')}" if name else "",
+                    *(f"&tr={quote(t, safe='')}" for t in trackers)])
 
 
 class QBit:
@@ -45,8 +59,9 @@ class QBit:
             return r
         return r
 
-    async def torrents(self) -> list:
-        r = await self._req("GET", "torrents/info", params={"sort": "added_on", "reverse": "true"})
+    async def torrents(self, category: str | None = None) -> list:
+        params = {"sort": "added_on", "reverse": "true", **({"category": category} if category else {})}
+        r = await self._req("GET", "torrents/info", params=params)
         if r.status_code != 200:
             raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
         return [{"hash": t["hash"], "name": t["name"], "progress": round(t.get("progress", 0), 4),
@@ -71,6 +86,22 @@ class QBit:
                     raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
                 return
         raise DownloadsError("qBittorrent no sabe pausar (¿versión muy antigua?)")
+
+    async def add_magnet(self, magnet: str, category: str = "", savepath: str = "") -> None:
+        """Añade un magnet. `savepath` es la carpeta tal como la ve qBittorrent; los archivos van directos a ella."""
+        if not magnet.startswith("magnet:?xt=urn:bt") or "\n" in magnet:  # `urls` admite varias, una por línea
+            raise DownloadsError("magnet no válido")
+        data = {"urls": magnet, "contentLayout": "NoSubfolder"}
+        if category:
+            data["category"] = category
+        if savepath:
+            data |= {"savepath": savepath, "autoTMM": "false"}  # con la gestión automática ignoraría la carpeta
+        r = await self._req("POST", "torrents/add", data=data)
+        # Hasta 5.1: 200 «Ok.» o «Fails.». Desde 5.2: JSON con 200 o 202 (pendiente de metadatos), y 409 si no añade nada
+        if r.status_code == 409 or (r.status_code == 200 and r.text.strip() == "Fails."):
+            raise DownloadsError("qBittorrent no lo ha añadido: seguramente ya lo tiene")
+        if r.status_code not in (200, 202):
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
 
 
 def _ep(ep: dict) -> str:
