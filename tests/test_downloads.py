@@ -1,6 +1,7 @@
 import httpx
 import pytest
 
+from app.base.downloads.api import web_de
 from app.base.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit
 
 H1 = "a" * 40
@@ -186,3 +187,15 @@ async def test_bad_login_401_of_new_qbittorrent():
     q, _ = qb(new_login=True, user_ok=False)
     with pytest.raises(DownloadsError, match="usuario"):
         await q.torrents()
+
+
+@pytest.mark.parametrize("q, esperado", [
+    ({"url": ""}, None),
+    ({"url": "http://127.0.0.1:8080"}, "http://{host}:8080/"),       # el servidor: con el nombre del panel
+    ({"url": "http://u:secreta@nas.lan:8080/qb/"}, "http://nas.lan:8080/qb/"),  # sin la cuenta
+    ({"url": "http://127.0.0.1:8080", "web": "https://qb.example.com"}, "https://qb.example.com/"),
+    ({"url": "http://127.0.0.1:8080", "web": "javascript:alert(1)"}, None),
+    ({"url": "http://127.0.0.1:nada"}, None),
+])
+def test_web_address(q, esperado):
+    assert web_de(q) == esperado

@@ -1,5 +1,6 @@
 import asyncio
 import re
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -16,6 +17,25 @@ async def _safe(coro):
         return None, str(e)
 
 
+def web_de(q: dict) -> str | None:
+    """Su página, para abrirla desde el navegador. «127.0.0.1» es el servidor: ahí va el nombre con el que se entra al panel
+    ({host}, lo pone la interfaz)."""
+    if not q["url"]:
+        return None
+    try:
+        u = urlsplit(q.get("web") or q["url"])
+        host, port = u.hostname, u.port
+    except ValueError:
+        return None
+    if u.scheme not in ("http", "https") or not host:
+        return None
+    if host in ("127.0.0.1", "localhost", "::1", "host.docker.internal"):
+        host = "{host}"
+    elif ":" in host:
+        host = f"[{host}]"
+    return f"{u.scheme}://{host}{f':{port}' if port else ''}{u.path or '/'}"
+
+
 def setup(ctx) -> APIRouter:
     cfg, q = ctx.cfg, ctx.cfg.conn("qbittorrent")
     qbit = QBit(q["url"], q.get("user", ""), q.get("pass", "")) if q["url"] else None
@@ -24,7 +44,7 @@ def setup(ctx) -> APIRouter:
     watch = (qbit if cfg.notify_downloads else None, arrs if cfg.notify_arr else [])
     if any(watch):  # sin nada que vigilar no se pregunta a nadie
         ctx.hooks.append(DownloadsWatcher(*watch))
-    ctx.info["downloads"] = {"qbit": bool(qbit), "arr": [a.kind for a in arrs]}
+    ctx.info["downloads"] = {"qbit": bool(qbit), "arr": [a.kind for a in arrs], "web": web_de(q)}
     r = APIRouter(dependencies=[Depends(auth.require_auth)])
 
     @r.get("/api/downloads")

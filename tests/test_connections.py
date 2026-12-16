@@ -49,7 +49,7 @@ def test_old_config_is_moved_once(tmp_path):
     save_secrets(data, "downloads", {"qbittorrent_user": "u", "qbittorrent_pass": "p", "radarr_key": "k"})
     save_secrets(data, "ntfy", {"token": "tk"})
     c = load(tmp_path, OLD)
-    assert c.conn("qbittorrent") == {"url": "http://127.0.0.1:8080", "user": "u", "pass": "p"}
+    assert c.conn("qbittorrent") == {"url": "http://127.0.0.1:8080", "user": "u", "pass": "p", "web": ""}
     assert c.conn("radarr") == {"url": "http://127.0.0.1:7878", "key": "k"} and c.conn("sonarr") == {"url": ""}
     assert c.conn("ntfy") == {"server": "https://ntfy.example", "token": "tk"}
     assert (c.updates_at, c.notify_downloads, c.notify_arr, c.notify_ntfy) == ("21:30", False, True, True)
@@ -134,7 +134,7 @@ def test_save_keeps_secrets_out_of_config_and_api(tmp_path):
     c, p, _ = make(tmp_path, text)
     r = c.get("/api/connections")
     q = {x["name"]: x for x in r.json()}["qbittorrent"]
-    assert q["connected"] and q["values"] == {"url": "http://127.0.0.1:8080", "user": {"set": True}, "pass": {"set": True}}
+    assert q["connected"] and q["values"] == {"url": "http://127.0.0.1:8080", "user": {"set": True}, "pass": {"set": True}, "web": ""}
     assert "CLAVE" not in r.text and "USU" not in r.text and "CLAVE" not in c.get("/api/me").text
     c.put("/api/connections/qbittorrent", json={"values": {"url": "http://otro", "user": "", "pass": ""}})  # vacío: la que había
     assert load_secrets(str(tmp_path / "data"))["qbittorrent"]["user"] == "USU"

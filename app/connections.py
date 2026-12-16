@@ -101,7 +101,9 @@ CONNECTIONS = {
     "qbittorrent": Connection(
         "↓", "qBittorrent", "Ver las descargas, pausarlas y añadir otras.", "Descargas",
         [field("url", "Dirección", help="p. ej. http://127.0.0.1:8080"),
-         field("user", "Usuario", "secret"), field("pass", "Contraseña", "secret")],
+         field("user", "Usuario", "secret"), field("pass", "Contraseña", "secret"),
+         field("web", "Dirección para abrirlo en el navegador",
+               help="Vacío: la misma, con el nombre por el que entras al panel si está en este servidor")],
         _qbittorrent, _find_qbittorrent),
     "sonarr": Connection(
         "S", "Sonarr", "La cola de series y los próximos estrenos.", "Descargas",
@@ -150,6 +152,9 @@ def parse(raw) -> dict:
     return out
 
 
+URLS = ("url", "server", "api", "web")
+
+
 def _clean(name: str, given) -> dict:
     """Lo que llega del formulario: solo sus campos, en texto; a una dirección sin http:// se le pone."""
     if not isinstance(given, dict):
@@ -160,9 +165,9 @@ def _clean(name: str, given) -> dict:
         if k not in keys or not isinstance(v, str | None) or len(v or "") > 1000:
             raise HTTPException(400, f"{k}: no válido")
         out[k] = (v or "") if k == "pass" else (v or "").strip()
-        if k in ("url", "server", "api") and out[k] and "://" not in out[k]:
+        if k in URLS and out[k] and "://" not in out[k]:
             out[k] = f"http://{out[k]}"
-        if k in ("url", "server", "api") and out[k] and not re.match(r"https?://[^/\s]+\S*\Z", out[k]):
+        if k in URLS and out[k] and not re.match(r"https?://[^/\s]+\S*\Z", out[k]):
             raise HTTPException(400, "la dirección tiene que ser como http://127.0.0.1:8080")
     return out
 
