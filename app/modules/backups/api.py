@@ -39,6 +39,7 @@ def setup(ctx) -> APIRouter:
         return backup.state()
 
     @r.post("/api/backup")
+    @panel_only  # copia toda la carpeta a otra máquina: solo a mano o a su hora
     async def backup_now():
         if not backup.running:
             asyncio.create_task(backup.run(label="manual"))

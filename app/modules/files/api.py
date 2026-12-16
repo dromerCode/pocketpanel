@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ... import auth
-from ...apikeys import panel_only
+from ...apikeys import panel_only, read_only
 from ...core import json_body
 from ...guard import parse_hosts
 from ...npm import NPMError, domain_of, npm_hint
@@ -151,6 +151,8 @@ def setup(ctx) -> APIRouter:
     async def share_state(with_guide: bool = True, request: Request | None = None) -> dict:
         mine = await own_links(request)
         links = [x for x in shares.list() if mine is None or mine(x["path"])]
+        if request is not None and read_only(request):  # ve qué hay compartido, pero no con qué abrirlo
+            links = [{**x, "token": None, "url": None} for x in links]
         out = {"settings": shares.settings, "status": server.status(), "links": links, "check": shares.check}
         return {**out, "guide": await guide()} if with_guide and mine is None else out
 

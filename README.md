@@ -198,7 +198,11 @@ How it works and why (`app/apikeys.py`):
   `api_keys=False` and can't be given to a key at all. Inside modules, routes marked `@panel_only` never work
   with a key: storing credentials or keys (the NPM account, `servidores` link keys and remotes), changing how
   something is published (share-link listener settings, NPM hosts), acting on other panels or deleting and
-  reordering connections (`servidores`), restoring backups and upgrading system packages.
+  reordering connections (`servidores`), updating containers (one or all: it recreates them), launching or
+  restoring backups and upgrading system packages.
+- **Read-only means no usable secrets.** A key without *Puede cambiar cosas* sees which Jellyfin invites and share
+  links exist, but their `code`, `token` and link come as `null`: with them anyone could create an account or open
+  the file.
 - **Files: only the agents' folder.** With a key, *Archivos* sees a single folder, `agent_root` in its settings
   (`~/agentes` by default, created on first use; never `/`, `~`, a folder holding your home or the panel's
   folder), instead of the roots you see with the PIN. On top of that, a key never reaches anything hidden (`.ssh`,
@@ -214,7 +218,8 @@ How it works and why (`app/apikeys.py`):
   key screen warns when you grant either.
 - **Secrets.** 256 random bits (`ppk_<id>_<secret>`). Only the SHA-256 is stored, in `data/api_keys.json` (0600):
   a slow hash like the PIN's adds nothing for a random key, and every request checks it. Comparison is
-  constant-time over all keys.
+  constant-time over all keys. A key is created or revoked only once it's saved: if the disk fails, the panel says
+  so and nothing changes (a key that couldn't be revoked stays in the list, still valid, for you to retry).
 - **Private network by default.** A key only works from localhost, the LAN, Docker networks or Tailscale
   (`100.64.0.0/10`, `fc00::/7`), so a leaked key is useless from the internet. The connection's IP (or the one a
   trusted proxy reports, `PANEL_TRUSTED_PROXIES`) must be private, and so must every IP a proxy adds
@@ -325,10 +330,12 @@ Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para 
   solo lee o también cambia cosas. Se ve una vez, para copiarla, y se usa con la cabecera
   `Authorization: Bearer <clave>`. Por defecto solo vale desde la red privada o Tailscale (para «También desde
   internet», el dominio tiene que estar en `PANEL_ALLOWED_HOSTS`). Nunca sirve para los ajustes, las claves, la
-  terminal, las acciones ni el asistente. En Archivos, una clave solo ve la **carpeta para agentes** (`~/agentes`
-  por defecto, se cambia en Módulos → Archivos): deja ahí lo que el agente tenga que compartir. Con Clientes y
-  «Puede cambiar cosas» puede lanzar despliegues, y con Jellyfin crear, desactivar y borrar usuarios e
-  invitaciones: la pantalla te avisa. Detalles en *API keys for agents*.
+  terminal, las acciones ni el asistente, ni para actualizar contenedores o lanzar y restaurar backups. Si solo lee,
+  no ve los códigos de invitación de Jellyfin ni la URL de los enlaces para compartir. En Archivos, una clave solo
+  ve la **carpeta para agentes** (`~/agentes` por defecto, se cambia en Módulos → Archivos): deja ahí lo que el
+  agente tenga que compartir. Con Clientes y «Puede cambiar cosas» puede lanzar despliegues, y con
+  Jellyfin crear, desactivar y borrar usuarios e invitaciones: la pantalla te avisa. Detalles en *API keys for
+  agents*.
 - Ojo: con el PIN se puede usar la terminal y Docker de tu servidor. No lo compartas y no lo expongas a
   internet.
 

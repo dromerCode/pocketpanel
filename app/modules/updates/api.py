@@ -5,6 +5,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException
 
 from ... import auth
+from ...apikeys import panel_only
 from ...monitor import due_daily
 from .updater import Updater
 
@@ -39,6 +40,7 @@ def setup(ctx) -> APIRouter:
                 "jobs": {n: j.status for n, j in updater.jobs.items()}}
 
     @r.post("/api/updates-all")
+    @panel_only  # recrea contenedores
     async def update_all():
         try:
             return updater.start_all().view()
@@ -52,6 +54,7 @@ def setup(ctx) -> APIRouter:
         return {"started": True}
 
     @r.post("/api/updates/{name}")
+    @panel_only  # recrea el contenedor
     async def update_container(name: str, force: bool = False):
         try:
             return updater.start(name, force=force).view()
