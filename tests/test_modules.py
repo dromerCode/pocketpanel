@@ -62,7 +62,7 @@ def test_core_only(tmp_path):
     c = client(tmp_path, NONE)
     me = c.get("/api/me").json()
     assert me == {"name": "casa-ramon", "modules": [], "ui": list(BASE), "deps_pending": [],
-                  "downloads": {"qbit": False, "arr": []}}
+                  "downloads": {"qbit": False, "arr": [], "web": None}}
 
 
 @pytest.mark.parametrize("path", ["/api/raid", "/api/backup", "/api/report",

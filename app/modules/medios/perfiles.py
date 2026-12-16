@@ -8,15 +8,12 @@ Se elige solo según el idioma original (TMDB) o a mano. Cada opción sale con s
 None (puede que los traiga: el nombre dice «Multi-Sub» o «Spanish», que no aclara de qué idiomas o si es el audio)."""
 import re
 
+from . import NOMBRES
 from .parsers import idiomas_del_nombre
 
 PERFILES = ("doblaje", "vos")
 ORDEN = {"doblaje": ("castellano", "latino", "vo", "otro"),
          "vos": ("subs", "vo", "solo_ingles", "doblaje", "otro")}
-NOMBRES = {"ja": "japonés", "ko": "coreano", "zh": "chino", "th": "tailandés", "en": "inglés", "es": "español",
-           "fr": "francés", "de": "alemán", "it": "italiano", "pt": "portugués", "ru": "ruso", "hi": "hindi",
-           "sv": "sueco", "da": "danés", "no": "noruego", "fi": "finés", "nl": "neerlandés", "pl": "polaco",
-           "tr": "turco", "vi": "vietnamita", "id": "indonesio", "ar": "árabe", "he": "hebreo"}
 
 MULTISUB = re.compile(r"\b(multi(ple)?[ -]*sub(s|titles?|t[ií]tulos?)?|m-?subs)\b", re.I)
 SPANISH = re.compile(r"\b(spanish|spa)\b", re.I)

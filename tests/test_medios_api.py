@@ -102,6 +102,13 @@ def test_search(panel):
     assert panel.get("/api/medios/titulo/movie/..%2Fx").status_code in (400, 404)
 
 
+def test_popular_titles(panel):
+    r = panel.get("/api/medios/populares").json()["resultados"]
+    assert [x["titulo"] for x in r[:3]] == ["movie 0", "series 0", "movie 1"] and len(r) == 14
+    assert {x["tipo"] for x in panel.get("/api/medios/populares", params={"tipo": "series"}).json()["resultados"]} == {"series"}
+    assert panel.get("/api/medios/populares", params={"tipo": "x"}).status_code == 400
+
+
 def test_seasons_and_episodes(panel):
     t = panel.get("/api/medios/titulo/series/tt1748166").json()
     assert [x["temporada"] for x in t["temporadas"]] == [1, 0]  # los especiales, al final
@@ -244,6 +251,27 @@ def test_local_provider_lifecycle(panel):
     assert panel.post(f"{u}/desactivar").json()["activo"] is False
     assert panel.delete(u).json() == {"ok": True}
     assert panel.get("/api/medios/proveedores").json()["proveedores"] == []
+
+
+def test_a_service_runs_in_one_place(panel):
+    """De cada servicio conocido, o la instancia pública o la de aquí: encender una apaga la otra."""
+    def comet():
+        v = panel.get("/api/medios/proveedores").json()
+        s = next(x for x in v["servicios"] if x["id"] == "comet")
+        on = {p["id"]: p["activo"] for p in v["proveedores"]}
+        return on.get(s["publico"]), on.get(s["local"])
+    u = "/api/medios/proveedores"
+    v = panel.get(u).json()["servicios"]
+    assert [x["id"] for x in v if x["alojable"]] == ["comet"] and not any(x["publico"] or x["local"] for x in v)
+    pub = panel.post(u, json={"plantilla": "comet"}).json()
+    panel.put(f"{u}/{pub['id']}", json={"activo": True})
+    loc = panel.post(u, json={"local": "comet"}).json()
+    assert comet() == (True, False)
+    panel.addons.respuestas["127"] = []
+    assert espera_tarea(panel, panel.post(f"{u}/{loc['id']}/activar").json()["tarea"])["status"] == "ok"
+    assert comet() == (False, True)
+    assert panel.put(f"{u}/{pub['id']}", json={"activo": True}).status_code == 200
+    assert comet() == (True, False)
 
 
 def test_turning_the_module_off_stops_its_containers(panel, tmp_path):

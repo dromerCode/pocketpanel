@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from app.base.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit, make_magnet
+from app.base.downloads.api import web_de
 
 H1 = "a" * 40
 

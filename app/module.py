@@ -19,7 +19,10 @@ def field(key, label, type="str", help="", default=None, **kw) -> dict:
     """Una opción del módulo: sale en su formulario y, salvo las `secret` (van a data/secrets.json), en config.yml.
 
     `default` es el valor por defecto (y su tipo, el que se exige en config.yml). Extras: `choices` (choice),
-    `nullable` (time: admite null) y `required` (no puede quedar vacía si el módulo está activo)."""
+    `nullable` (time: admite null) y `required` (no puede quedar vacía si el módulo está activo). Para no teclear:
+    `options` ([[valor, texto], …]; en `int` es un desplegable y en `list` se marcan) y `other` (list: deja añadir más, con
+    ese texto). Son ayudas del formulario: en config.yml vale cualquier valor del tipo. `group`: en qué apartado sale (el
+    que se llame «Avanzado», plegado)."""
     if type not in TYPES:
         raise ValueError(f"{key}: tipo desconocido {type!r}")
     if type == "secret":

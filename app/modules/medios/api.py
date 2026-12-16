@@ -77,7 +77,7 @@ def setup(ctx) -> APIRouter:
     ctx.medios = pool
     ctx.hooks.append(MediosHook(pool, locales, post, opts["avisar"]))
     ctx.lifecycle.append(Apagado(ctx.cfg, provs, locales))
-    ctx.busy_checks.append(lambda: "Medios está con una tarea" if any(j.status == "running" for j in tareas.values())
+    ctx.busy_checks.append(lambda: "el Indexador está con una tarea" if any(j.status == "running" for j in tareas.values())
                            else None)
     ctx.key_notes["medios"] = {
         "note": "Buscar títulos, ver sus opciones, añadirlas a qBittorrent y ver esas descargas.",
@@ -143,13 +143,22 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, "escribe qué buscas (hasta 100 caracteres)")
         if tipo not in (*TIPOS, "todo"):
             raise HTTPException(400, "tipo tiene que ser movie, series o todo")
-        res = await asyncio.gather(*(cine.buscar(t, q) for t in (TIPOS if tipo == "todo" else (tipo,))),
-                                   return_exceptions=True)
+        return await alternar(cine.buscar(t, q) for t in (TIPOS if tipo == "todo" else (tipo,)))
+
+    async def alternar(pedidos) -> dict:
+        res = await asyncio.gather(*pedidos, return_exceptions=True)
         bien = [x for x in res if not isinstance(x, BaseException)]
         if not bien:
             raise HTTPException(502, str(res[0]) if isinstance(res[0], CinemetaError) else "Cinemeta no responde")
         # Las dos listas, alternadas: lo mejor de cada una queda arriba
         return {"resultados": [x[i] for i in range(max(map(len, bien))) for x in bien if i < len(x)]}
+
+    @r.get("/populares")
+    async def populares(tipo: str = "todo"):
+        """Lo más visto ahora mismo según Cinemeta, para no empezar con la pantalla vacía."""
+        if tipo not in (*TIPOS, "todo"):
+            raise HTTPException(400, "tipo tiene que ser movie, series o todo")
+        return await alternar(cine.populares(t) for t in (TIPOS if tipo == "todo" else (tipo,)))
 
     @r.get("/titulo/{tipo}/{iid}")
     async def titulo(tipo: str, iid: str):
@@ -177,7 +186,7 @@ def setup(ctx) -> APIRouter:
         else:
             temporada = episodio = None
         if not provs.activos():
-            raise HTTPException(409, "no hay ningún proveedor activo: añade uno en ⚙ → Medios")
+            raise HTTPException(409, "no hay ningún proveedor activo: elige de dónde buscar en Indexador → Proveedores")
         (todas, quien), idioma = await asyncio.gather(pool.buscar(tipo, vid), perfil_de(tipo, id, perfil))
         if entera:
             todas = [o for o in todas if o["pack"]]
@@ -244,7 +253,7 @@ def setup(ctx) -> APIRouter:
         if not eps:
             raise HTTPException(404, "esa temporada no existe o no se ha emitido")
         if not provs.activos():
-            raise HTTPException(409, "no hay ningún proveedor activo: añade uno en ⚙ → Medios")
+            raise HTTPException(409, "no hay ningún proveedor activo: elige de dónde buscar en Indexador → Proveedores")
         perfil = await perfil_de("series", t["id"], b.get("perfil") or "auto")
         nombre = f"{t['titulo']} T{temp['temporada']}"
         if any(j.status == "running" and j.name == nombre for j in tareas.values()):
@@ -301,9 +310,15 @@ def setup(ctx) -> APIRouter:
                 v |= {"contenedor": await locales.estado(p), "consumo": consumo.de(p), "bloqueo": locales.ocupado(p),
                       "fuentes": plantilla(p["local"]["plantilla"])["fuentes"]}
             out.append(v)
+        # Cada servicio conocido, con lo que haya de él: la instancia pública y/o la que corre aquí
+        servicios = []
+        for t in PLANTILLAS:
+            pub, loc, casa = provs.publico(t["id"]), provs.local(t["id"]), plantilla(t["id"])
+            servicios.append({**t, "publico": pub and pub["id"], "local": loc and loc["id"],
+                              "alojable": casa and {"notas": casa["notas"]}})
         usadas = {p["local"]["plantilla"] for p in provs.lista if p["tipo"] == "local"}
         return {"proveedores": sorted(out, key=lambda p: (p["prioridad"], p["nombre"].lower())),
-                "plantillas": PLANTILLAS, "formatos": list(FORMATOS), "consumo": consumo.resumen(),
+                "servicios": servicios, "formatos": list(FORMATOS), "consumo": consumo.resumen(),
                 "locales": [{k: t[k] for k in ("id", "nombre", "notas")} for t in LOCALES if t["id"] not in usadas],
                 "midiendo": consumo.midiendo}
 
@@ -351,6 +366,11 @@ def setup(ctx) -> APIRouter:
         except ProveedorError as e:
             raise HTTPException(400, str(e))
         pool.olvidar(pid)
+        if b.get("activo") is True and (otro := provs.local(p.get("plantilla") or "")) and otro["activo"]:
+            try:  # de cada servicio, o la instancia pública o la de aquí
+                await locales.desactivar(otro)
+            except (Fallo, DockerError) as e:
+                raise HTTPException(409, f"activado, pero {otro['nombre']} no se ha podido apagar: {e}")
         if any(p["local"][k] != v for k, v in nuevo.items()):
             p["local"] |= nuevo
             provs.guardar()
@@ -396,7 +416,14 @@ def setup(ctx) -> APIRouter:
         p = prov(pid, local=True)
         if why := locales.ocupado(p):
             raise HTTPException(409, why)
-        return lanzar(f"Activar {p['nombre']}", lambda j: locales.activar(p, j))
+
+        async def tarea(j: Job):
+            await locales.activar(p, j)
+            otro = provs.publico(p["local"]["plantilla"])
+            if j.status == "ok" and otro and otro["activo"]:
+                provs.editar(otro["id"], {"activo": False}, FORMATOS)
+                pool.olvidar(otro["id"])
+        return lanzar(f"Activar {p['nombre']}", tarea)
 
     @r.post("/proveedores/{pid}/desactivar")
     @panel_only

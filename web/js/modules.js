@@ -87,7 +87,14 @@ export function field(f, value) {
     set = (v) => { s.input.checked = !!v; };
     return api_(el("label", { class: "inline" }, el("span", {}, f.label, f.help ? el("div", { class: "help" }, f.help) : null, hint), s.node));
   }
-  if (f.type === "list") {
+  if (f.type === "list" && f.options) return marcar(f, value, hint);
+  if (f.type === "int" && f.options) {
+    const known = f.options.some(([v]) => v === value) || value == null;
+    input = el("select", {}, [...f.options, ...(known ? [] : [[value, String(value)]])].sort((a, b) => a[0] - b[0])
+      .map(([v, text]) => el("option", { value: v }, text)));
+    input.value = value ?? f.default;
+    get = () => Number(input.value);
+  } else if (f.type === "list") {
     input = el("textarea", { rows: 3, placeholder: "uno por línea" });
     input.value = (value || []).join("\n");
     get = () => input.value.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -115,6 +122,45 @@ export function field(f, value) {
   }
   set ??= (v) => { input.value = v ?? ""; };
   return api_(el("label", {}, f.label, input, f.help ? el("span", { class: "help" }, f.help) : null, hint));
+}
+
+/** Una lista que se marca en vez de teclearla. Lo que ya estaba y no es de las conocidas también sale. */
+function marcar(f, value, hint) {
+  const chosen = new Set(value || []);
+  const names = new Map([...f.options, ...[...chosen].map((v) => [v, f.options.find(([o]) => o === v)?.[1] ?? v])]);
+  const chips = el("div", { class: "chips", role: "group", "aria-label": f.label });
+  const paint = () => chips.replaceChildren(...[...names].map(([v, text]) => el("button", { type: "button",
+    class: chosen.has(v) ? "on" : "", "aria-pressed": String(chosen.has(v)), onclick: (e) => {
+      if (!chosen.delete(v)) chosen.add(v);
+      e.currentTarget.classList.toggle("on", chosen.has(v));
+      e.currentTarget.setAttribute("aria-pressed", String(chosen.has(v)));
+    } }, text)));
+  const set = (vs) => {
+    chosen.clear();
+    for (const v of vs) { chosen.add(v); if (!names.has(v)) names.set(v, v); }
+    paint();
+  };
+  paint();
+  let more = null;
+  if (f.other) {
+    const input = el("input", { type: "text", placeholder: f.other, "aria-label": f.other, autocapitalize: "off", spellcheck: "false" });
+    const add = () => {
+      if (input.value.trim()) set([...chosen, input.value.trim()]);
+      input.value = "";
+    };
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+    more = el("div", { class: "chips-more" }, input, el("button", { type: "button", class: "btn btn-sm", onclick: add }, "Añadir"));
+  }
+  return { node: el("div", { class: "field-list" }, f.label, chips, more, f.help ? el("span", { class: "help" }, f.help) : null, hint),
+    get: () => [...names.keys()].filter((v) => chosen.has(v)), set, hint, secret: false, saved: false };
+}
+
+/** Los campos por apartados (`group`), en el orden en que salen; sin apartados, seguidos. */
+function grouped(defs, fields) {
+  const groups = new Map();
+  defs.forEach((f, i) => groups.set(f.group || "", [...(groups.get(f.group || "") || []), fields[i][1].node]));
+  return [...groups].map(([name, nodes]) => (!name ? el("div", { class: "form" }, nodes)
+    : el("details", { class: "form-group", open: name !== "Avanzado" }, el("summary", {}, name), el("div", { class: "form" }, nodes))));
 }
 
 /* ---------- Sugerencias: lo que se averigua mirando el servidor (app/suggest.py) ---------- */
@@ -244,7 +290,7 @@ function openModule(m) {
   sheet(m.icon, m.title, m.desc,
     el("div", { class: "switch-row" }, el("b", {}, "Activado"), enabled.node),
     found,
-    fields.length ? el("div", { class: "form" }, fields.map(([, f]) => f.node)) : null,
+    ...grouped(m.fields, fields),
     custom,
     depsSection(m),
     el("div", {}, el("h2", { class: "section-title" }, "Requisitos"), checks,
@@ -277,6 +323,8 @@ export function init() {
 export async function show(args = []) {
   await load();
   if (data && isTab(args[0])) openSettings(data.general, args[0], args[1]);
+  const m = data?.modules.find((x) => x.name === args[0]);  // #modules/<módulo>: directo a sus ajustes
+  if (m) openModule(m);
 }
 
 export function hide() {

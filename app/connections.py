@@ -115,9 +115,11 @@ async def _opensubtitles(v: dict, http) -> None:
 
 CONNECTIONS = {
     "qbittorrent": Connection(
-        "↓", "qBittorrent", "Ver las descargas, pausarlas y añadir otras.", "Descargas",
+        "↓", "qBittorrent", "Ver las descargas, pausarlas y añadir otras.", "Descargas e Indexador",
         [field("url", "Dirección", help="p. ej. http://127.0.0.1:8080"),
-         field("user", "Usuario", "secret"), field("pass", "Contraseña", "secret")],
+         field("user", "Usuario", "secret"), field("pass", "Contraseña", "secret"),
+         field("web", "Dirección para abrirlo en el navegador",
+               help="Vacío: la misma, con el nombre por el que entras al panel si está en este servidor")],
         _qbittorrent, _find_qbittorrent),
     "sonarr": Connection(
         "S", "Sonarr", "La cola de series y los próximos estrenos.", "Descargas",
@@ -135,11 +137,11 @@ CONNECTIONS = {
          field("email", "Correo"), field("pass", "Contraseña", "secret")],
         None, _find_npm, ("email", "pass")),  # su cuenta la lleva app/npm.py
     "tmdb": Connection(
-        "T", "TMDB", "El idioma original de cada título, para elegir entre doblaje y VO + subs.", "Medios",
+        "T", "TMDB", "El idioma original de cada título, para elegir entre doblaje y VO + subs.", "Indexador",
         [field("key", "API key", "secret", "Gratis en themoviedb.org → Ajustes → API. Vale la clave o el token de lectura")],
         _tmdb, None, ("key",)),
     "opensubtitles": Connection(
-        "CC", "OpenSubtitles", "Subtítulos en español para lo que no los traiga.", "Medios",
+        "CC", "OpenSubtitles", "Subtítulos en español para lo que no los traiga.", "Indexador",
         [field("key", "API key", "secret", "Gratis en opensubtitles.com/consumers"),
          field("user", "Usuario", "secret", "Opcional: con tu cuenta se pueden bajar más al día"),
          field("pass", "Contraseña", "secret")],
@@ -176,6 +178,9 @@ def parse(raw) -> dict:
     return out
 
 
+URLS = ("url", "server", "api", "web")
+
+
 def _clean(name: str, given) -> dict:
     """Lo que llega del formulario: solo sus campos, en texto; a una dirección sin http:// se le pone."""
     if not isinstance(given, dict):
@@ -186,9 +191,9 @@ def _clean(name: str, given) -> dict:
         if k not in keys or not isinstance(v, str | None) or len(v or "") > 1000:
             raise HTTPException(400, f"{k}: no válido")
         out[k] = (v or "") if k == "pass" else (v or "").strip()
-        if k in ("url", "server", "api") and out[k] and "://" not in out[k]:
+        if k in URLS and out[k] and "://" not in out[k]:
             out[k] = f"http://{out[k]}"
-        if k in ("url", "server", "api") and out[k] and not re.match(r"https?://[^/\s]+\S*\Z", out[k]):
+        if k in URLS and out[k] and not re.match(r"https?://[^/\s]+\S*\Z", out[k]):
             raise HTTPException(400, "la dirección tiene que ser como http://127.0.0.1:8080")
     return out
 

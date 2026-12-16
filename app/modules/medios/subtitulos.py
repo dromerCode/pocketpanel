@@ -304,7 +304,7 @@ class Post:
         ruta = en_host(self.opts, posixpath.join(carpeta, v["nombre"]))
         d = leer_mirar(await self.ssh.run(guion_mirar(ruta), timeout=60))
         if "falta" in d:
-            raise PostError("no se encuentra el archivo en el servidor: revisa «Esa carpeta, vista desde el servidor» en ⚙ → Medios")
+            raise PostError("no se encuentra el archivo en el servidor: revisa «Esa carpeta, vista desde el servidor» en los ajustes del Indexador")
         if "sin-ffprobe" in d:
             raise PostError("falta ffprobe en el servidor (paquete ffmpeg)")
         if "ya" in d:

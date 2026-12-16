@@ -47,7 +47,9 @@ MODULE = Module(
 ```
 
 Field types: `str`, `int`, `bool`, `time` (`HH:MM`, `nullable=True` allows null), `list`, `choice` (`choices=[…]`)
-and `secret`. The defaults, the validation of `config.yml` and the form in the store all come from this list.
+and `secret`. To spare typing, give `options=[[value, "text"], …]`: an `int` becomes a dropdown and a `list` a set of
+buttons to tick (`other="Another one"` lets the user add more). With `group="…"` the fields are shown in sections; the one
+called `Avanzado` starts closed. `#modules/<name>` opens the form. The defaults, the validation of `config.yml` and the form in the store all come from this list.
 
 Options that don't fit a form field (nested dictionaries, lists of objects…) go in `options={"key": default}`, and
 `validate=fn` checks them: `fn(values) -> values` gets the module's values already merged with the defaults (only

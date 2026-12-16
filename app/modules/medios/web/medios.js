@@ -2,6 +2,7 @@
 import { api, el, fmtBytes, toast } from "/js/api.js";
 import { watchJob } from "/js/ui.js";
 import { idioma, luz, resumen } from "./comun.js";
+import { cargar as cargarProveedores, montar, tmdb } from "./proveedores.js";
 
 const $ = (id) => document.getElementById(id);
 let tipo = "todo";
@@ -10,6 +11,7 @@ let repetir = null;    // vuelve a pedir las opciones que se están viendo (al c
 let turno = 0;      // la última búsqueda manda: lo que llegue tarde de otra se ignora
 let timer = null;
 let resultados = [];
+let populares = false;   // lo que hay en `resultados`: lo más visto, o lo que se ha buscado
 
 const pinta = (...n) => $("med-body").replaceChildren(...n.flat().filter(Boolean));
 const aviso = (t, bad = false) => el("p", { class: bad ? "form-error" : "muted small" }, t);
@@ -46,16 +48,26 @@ function cartel(t) {
 
 function lista() {
   if (!resultados.length) return aviso("No hay nada con ese nombre. Prueba con el título original.");
-  return el("ul", { class: "med-titulos" }, resultados.map((t) => el("li", {},
-    el("button", { class: "med-titulo", onclick: () => abrir(t) }, cartel(t),
-      el("span", {}, el("b", {}, t.titulo),
-        el("span", { class: "muted small" }, [t.anio, t.tipo === "movie" ? "película" : "serie"].filter(Boolean).join(" · ")))))));
+  return [populares ? el("h2", { class: "section-title" }, "Populares ahora") : null,
+    el("ul", { class: "med-titulos" }, resultados.map((t) => el("li", {},
+      el("button", { class: "med-titulo", title: t.titulo, onclick: () => abrir(t) }, cartel(t), el("b", {}, t.titulo),
+        el("span", { class: "muted small" }, [t.anio, t.tipo === "movie" ? "película" : "serie"].filter(Boolean).join(" · "))))))];
 }
 
-const volver = () => el("button", { class: "btn btn-sm", onclick: () => ir(lista()) }, "← Resultados");
+const volver = () => el("button", { class: "btn btn-sm", onclick: () => ir(lista()) }, populares ? "← Populares" : "← Resultados");
+
+function verPopulares() {
+  resultados = [];
+  populares = true;
+  return paso("Cargando lo más visto…", async () => {
+    resultados = (await api(`/api/medios/populares?tipo=${tipo}`)).resultados;
+    return lista();
+  });
+}
 
 function buscar(q) {
   resultados = [];
+  populares = false;
   return paso("Buscando…", async () => {
     resultados = (await api(`/api/medios/buscar?q=${encodeURIComponent(q)}&tipo=${tipo}`)).resultados;
     return lista();
@@ -162,6 +174,7 @@ function verOpciones(t, temporada, episodio, limite = 5) {
   if (episodio != null) q.set("episodio", episodio);
   const p = paso("Preguntando a los proveedores… Si hay uno parado, tarda lo que tarde en arrancar.", async () => {
     const r = await api(`/api/medios/opciones?${q}`);
+    cargarProveedores(false);  // cada búsqueda dice cómo contesta cada uno
     const entera = t.tipo === "series" && episodio == null;
     const que = temporada == null ? "" : entera ? ` · temporada ${temporada}` : ` · ${temporada}x${String(episodio).padStart(2, "0")}`;
     const atras = t.tipo === "movie" ? volver()
@@ -208,7 +221,7 @@ async function descargas() {
   let nodo;
   try {
     const ts = (await api("/api/medios/descargas")).descargas;
-    nodo = !ts.length ? aviso("Aquí sale lo que añadas desde Medios.")
+    nodo = !ts.length ? aviso("Aquí sale lo que añadas desde el indexador.")
       : el("ul", { class: "med-bajando" }, ts.slice(0, 20).map((d) => {
         const pct = Math.round(d.progress * 100);
         return el("li", {}, el("span", { class: "med-nombre" }, d.name),
@@ -230,7 +243,7 @@ export async function loadCard() {
     $("med-card").replaceChildren(...(d.proveedores.length ? d.proveedores.map((p) => el("li", {}, luz(p),
       el("span", { class: "ellipsis" }, p.nombre),
       el("span", { class: "muted small mono" }, p.contenedor === "parado" ? "en reposo" : p.ms != null ? `${p.ms} ms` : "")))
-      : [el("li", { class: "muted small" }, "Añade proveedores en ⚙ → Medios")]));
+      : [el("li", { class: "muted small" }, "Elige dónde buscar →")]));
     $("med-card-sub").textContent = d.proveedores.length ? resumen(d.consumo) : "";
   } catch (e) {
     if (e.message !== "no autenticado") $("med-card").replaceChildren(el("li", { class: "muted small" }, e.message));
@@ -239,7 +252,29 @@ export async function loadCard() {
 
 /* ---------- Vista ---------- */
 
+/** En el móvil va una cosa cada vez; en una pantalla ancha se ve todo y esto no hace nada. */
+function ver(que) {
+  $("med-cols").dataset.ver = que;
+  for (const x of $("med-ver").children) x.classList.toggle("active", x.dataset.ver === que);
+}
+
+function pedir(q) {
+  $("med-q").value = q;
+  ver("buscar");
+  buscar(q);
+}
+
 export function init() {
+  montar($("med-provs"));
+  $("med-cols").after(tmdb());
+  $("med-ver").onclick = (e) => { const b = e.target.closest("[data-ver]"); if (b) ver(b.dataset.ver); };
+  $("med-q").oninput = (e) => { if (!e.target.value && !populares) verPopulares(); };  // al vaciarlo, vuelta al principio
+  $("med-card-form").onsubmit = (e) => {
+    e.preventDefault();
+    const i = e.target.querySelector("input");
+    if (i.value.trim()) location.hash = `#medios/buscar/${encodeURIComponent(i.value.trim())}`;
+    i.value = "";
+  };
   $("med-form").onsubmit = (e) => {
     e.preventDefault();
     const q = $("med-q").value.trim();
@@ -251,6 +286,7 @@ export function init() {
     tipo = b.dataset.tipo;
     for (const x of $("med-tipo").children) x.classList.toggle("active", x === b);
     if ($("med-q").value.trim()) $("med-form").requestSubmit();
+    else verPopulares();
   };
   $("med-perfil").onclick = (e) => {
     const b = e.target.closest("[data-perfil]");
@@ -261,7 +297,15 @@ export function init() {
   };
 }
 
-export function show() {
+export function show(args = []) {
+  if (args[0]) history.replaceState(null, "", "#medios");  // que «atrás» no repita la búsqueda
+  if (args[0] === "buscar" && args[1]) pedir(decodeURIComponent(args[1]));
+  else if (!turno) verPopulares();
+  if (args[0] === "proveedores") {
+    ver("proveedores");
+    $("med-provs").scrollIntoView({ block: "nearest" });
+  }
+  cargarProveedores();
   descargas();
   clearInterval(timer);
   timer = setInterval(() => { if (!document.hidden) descargas(); }, 5000);

@@ -25,7 +25,7 @@ PLANTILLAS = [
     {"id": "torrentclaw", "nombre": "TorrentClaw", "formato": "torrentclaw",
      "base": "https://torrentclaw.com/api/stremio", "config": False,
      "notas": "Instancia pública. Gratis da hasta 15 resultados por título."},
-    {"id": "comet", "nombre": "Comet (público)", "formato": "comet", "base": "https://comet.feels.legal",
+    {"id": "comet", "nombre": "Comet", "formato": "comet", "base": "https://comet.feels.legal",
      "config": False, "notas": "Instancia pública que da torrents sin debrid. Otras, como la de ElfHosted, no."},
     {"id": "mediafusion", "nombre": "MediaFusion", "formato": "mediafusion",
      "base": "https://mediafusion.elfhosted.com", "config": True,
@@ -151,7 +151,7 @@ class Proveedores:
                               formatos)
         p = {"id": secrets.token_hex(4), "nombre": t["nombre"] if t else urlsplit(base).hostname[:40], "tipo": "publico",
              "formato": t["formato"] if t else "generico", "base": base, "timeout": None, "prioridad": 50,
-             "activo": False, **campos}
+             "activo": False, "plantilla": t["id"] if t else None, **campos}
         self.lista.append(p)
         self._config_de(p["id"], cfg)
         self.guardar()
@@ -164,6 +164,13 @@ class Proveedores:
         self.lista.append(p)
         self.guardar()
         return p
+
+    def publico(self, plantilla: str) -> dict | None:
+        """El que se dio de alta con esa plantilla."""
+        return next((p for p in self.lista if p["tipo"] == "publico" and p.get("plantilla") == plantilla), None)
+
+    def local(self, plantilla: str) -> dict | None:
+        return next((p for p in self.lista if p["tipo"] == "local" and p["local"]["plantilla"] == plantilla), None)
 
     def editar(self, pid: str, b: dict, formatos) -> dict:
         p = self.get(pid)

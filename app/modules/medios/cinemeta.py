@@ -10,6 +10,7 @@ BASE = "https://v3-cinemeta.strem.io"
 IMDB_RE = re.compile(r"^tt\d{7,10}\Z")
 TIPOS = ("movie", "series")
 MAX = 5
+MAX_POPULARES = 18
 TTL = 3600
 
 
@@ -55,13 +56,20 @@ class Cinemeta:
 
     async def buscar(self, tipo: str, q: str) -> list[dict]:
         d = await self._get(f"/catalog/{tipo}/top/search={quote(q, safe='')}.json")
+        return self._titulos(d, tipo)[:MAX]
+
+    async def populares(self, tipo: str) -> list[dict]:
+        return self._titulos(await self._get(f"/catalog/{tipo}/top.json"), tipo)[:MAX_POPULARES]
+
+    @staticmethod
+    def _titulos(d: dict, tipo: str) -> list[dict]:
         out = []
         for m in d.get("metas") or []:
             iid = m.get("imdb_id") or m.get("id") or ""
             if IMDB_RE.match(iid) and m.get("name"):
                 out.append({"id": iid, "tipo": tipo, "titulo": m["name"], "anio": anio(m.get("releaseInfo")),
                             "poster": m.get("poster")})
-        return out[:MAX]
+        return out
 
     async def titulo(self, tipo: str, iid: str) -> dict:
         m = (await self._get(f"/meta/{tipo}/{iid}.json")).get("meta")

@@ -1,11 +1,14 @@
 // La ventana de Descargas (#downloads, encima de Estado): qBittorrent y la cola y los estrenos de Sonarr/Radarr.
-import { api, el, fmtBytes, toast } from "/js/api.js";
+import { api, el, fmtBytes, panel, toast } from "/js/api.js";
 
 const $ = (id) => document.getElementById(id);
 let timer = null;
 let changed = () => {};  // tras pausar o reanudar, que la tarjeta también se entere
 
 export const speed = (b) => `${fmtBytes(b || 0)}/s`;
+
+/** La página de qBittorrent, o null. Si está en este servidor, con el nombre por el que se ha entrado al panel. */
+export const web = () => panel.downloads.web?.replace("{host}", location.hostname) || null;
 
 export function eta(s) {
   if (s == null) return "";
@@ -51,7 +54,8 @@ function render(d) {
     $("dlv-speeds").textContent = d.qbit.transfer ? `↓ ${speed(d.qbit.transfer.dl)} ↑ ${speed(d.qbit.transfer.up)}` : "";
     $("dlv-actions").replaceChildren(
       el("button", { class: "btn", onclick: () => toggle("/api/downloads/pause", "Todo en pausa") }, "⏸ Pausar todo"),
-      el("button", { class: "btn", onclick: () => toggle("/api/downloads/resume", "Todo reanudado") }, "▶ Reanudar todo"));
+      el("button", { class: "btn", onclick: () => toggle("/api/downloads/resume", "Todo reanudado") }, "▶ Reanudar todo"),
+      web() ? el("a", { class: "btn", href: web(), target: "_blank", rel: "noopener" }, "Abrir qBittorrent ↗") : "");
     parts.push(el("h2", { class: "section-title" }, `Descargando (${active.length})`));
     if (d.qbit.error) parts.push(el("p", { class: "form-error" }, d.qbit.error));
     parts.push(active.length ? el("ul", { class: "tor" }, active.map(torrentItem))

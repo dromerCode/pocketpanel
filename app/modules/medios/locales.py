@@ -156,7 +156,7 @@ class Locales:
         """Lo deja contestando. Devuelve los ms del arranque en frío, o None si ya estaba en marcha."""
         c = await self.inspeccionar(p)
         if not c:
-            raise Fallo("su contenedor no existe: actívalo otra vez en los ajustes del módulo")
+            raise Fallo("su contenedor no existe: apágalo y enciéndelo en Indexador → Proveedores")
         if c["State"].get("Running"):
             return None
         nota("Arrancando…")

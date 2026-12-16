@@ -1,6 +1,6 @@
 // Descargas: tarjeta en Estado (velocidad, lo que se está bajando, pausar y reanudar) y su ventana con la lista entera.
 import { api, panel } from "/js/api.js";
-import { eta, init as initDialog, speed, toggle } from "./downloads.js";
+import { eta, init as initDialog, speed, toggle, web } from "./downloads.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -43,8 +43,12 @@ async function load() {
 
 export default {
   styles: ["style.css"],
-  cards: [{ slot: "left", html: "card.html", icon: "↓", desc: "Lo que se está bajando en qBittorrent, con pausar y reanudar", order: 1, show: load, fast: load }],
+  cards: [{ slot: "left", html: "card.html", icon: "↓", desc: "Lo que se está bajando en qBittorrent, con pausar, reanudar y abrirlo", order: 1, show: load, fast: load }],
   async init() {
+    if (web()) {
+      $("dl-web").href = web();
+      $("dl-web").hidden = false;
+    }
     $("dl-pause").onclick = () => toggle("/api/downloads/pause", "Todo en pausa");
     $("dl-resume").onclick = () => toggle("/api/downloads/resume", "Todo reanudado");
     const html = await (await fetch(new URL("dialog.html", import.meta.url))).text();
