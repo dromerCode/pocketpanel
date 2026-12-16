@@ -29,7 +29,7 @@ function apply(items) {
     const it = byId.get(w.dataset.w);
     setSize(w, it?.size ?? defaults[w.dataset.w].size);
     const was = w.hidden;
-    w.hidden = !!it?.hidden;
+    w.hidden = it ? !!it.hidden : "off" in w.dataset;  // off: está para quien lo quiera, pero no sale de primeras
     if (was && !w.hidden) w.dispatchEvent(new Event("wshow"));  // que se ponga al día (p. ej. al restablecer)
   }
   // Los guardados en su orden; cada uno de los nuevos, justo antes del primer guardado que iba detrás de él
@@ -61,10 +61,18 @@ function save() {
 function renderTray() {
   const off = widgets().filter((w) => w.hidden);
   const tray = $("st-hidden");
-  tray.hidden = !grid().classList.contains("editing") || !off.length;
-  tray.replaceChildren(el("span", { class: "muted small" }, "Ocultos:"), ...off.map((w) =>
-    el("button", { class: "btn btn-sm", type: "button", onclick: () => { w.hidden = false; renderTray(); save(); w.dispatchEvent(new Event("wshow")); } },
-      `+ ${w.dataset.title}`)));
+  tray.hidden = !grid().classList.contains("editing");
+  tray.replaceChildren(el("span", { class: "muted small" }, off.length ? "Añadir:" : "No hay más widgets. Algunos módulos traen el suyo (⚙)."),
+    ...off.map((w) => el("button", { class: "wadd", type: "button", "aria-label": `Añadir ${w.dataset.title}: ${w.dataset.desc || ""}`, onclick: () => {
+      w.hidden = false;
+      renderTray();
+      save();
+      w.dispatchEvent(new Event("wshow"));
+      w.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    } },
+    el("span", { class: "wadd-ico", "aria-hidden": "true" }, w.dataset.icon || "▫"),
+    el("span", { class: "wadd-name" }, w.dataset.title),
+    w.dataset.desc ? el("span", { class: "wadd-desc" }, w.dataset.desc) : null)));
 }
 
 function resize(w, size) {
@@ -123,7 +131,8 @@ function tools(w) {
   const handle = el("button", { type: "button", class: "wtool whandle", title: "Mover", "aria-label": `Mover ${w.dataset.title}` }, "⠿");
   handle.addEventListener("pointerdown", (e) => drag(w, e));
   return el("div", { class: "wtools" }, handle,
-    el("span", { class: "wname" }, w.dataset.title),
+    el("span", { class: "wname", title: w.dataset.desc || null },
+      el("span", { class: "wname-ico", "aria-hidden": "true" }, w.dataset.icon || ""), w.dataset.title),
     widthPicker(w),
     b("✕", "Ocultar", () => { w.hidden = true; renderTray(); save(); }));
 }

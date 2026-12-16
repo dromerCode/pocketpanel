@@ -110,8 +110,8 @@ def test_sites_api(tmp_path):
 
 
 def test_downloads_api_reports_each_service(tmp_path):
-    c, _, _ = make(tmp_path, "modules:\n  downloads: {enabled: true, qbittorrent_url: 'http://127.0.0.1:1',"
-                             " sonarr_url: 'http://127.0.0.1:1'}\n")
+    c, _, _ = make(tmp_path, "connections:\n  qbittorrent: {url: 'http://127.0.0.1:1'}\n"
+                             "  sonarr: {url: 'http://127.0.0.1:1'}\n")
     r = c.get("/api/downloads").json()
     assert r["qbit"]["ok"] is False and "no responde" in r["qbit"]["error"]
     assert [a["kind"] for a in r["arr"]] == ["sonarr"] and r["arr"][0]["ok"] is False
@@ -119,17 +119,8 @@ def test_downloads_api_reports_each_service(tmp_path):
     assert c.post(f"/api/downloads/torrents/{'a' * 40}/explode").status_code == 404
 
 
-def test_downloads_secrets_are_masked(tmp_path):
-    c, _, _ = make(tmp_path)
-    assert c.put("/api/modules/downloads", json={"enabled": True, "values": {
-        "qbittorrent_url": "http://qb", "qbittorrent_pass": "pw", "sonarr_key": "k"}}).status_code == 200
-    mods = {m["name"]: m for m in c.get("/api/modules").json()["modules"]}
-    v = mods["downloads"]["values"]
-    assert v["qbittorrent_pass"] == {"set": True} and v["sonarr_key"] == {"set": True} and v["radarr_key"] == {"set": False}
-
-
 def test_downloads_summary(tmp_path):
-    c, _, _ = make(tmp_path, "modules:\n  downloads: {enabled: true, qbittorrent_url: 'http://qb'}\n")
+    c, _, _ = make(tmp_path, "connections:\n  qbittorrent: {url: 'http://qb'}\n")
 
     class Q:
         async def torrents(self):
@@ -145,7 +136,7 @@ def test_downloads_summary(tmp_path):
 
 
 def test_ntfy_api(tmp_path):
-    c, _, _ = make(tmp_path, "modules:\n  ntfy: {enabled: true, server: 'http://127.0.0.1:9'}\n")
+    c, _, _ = make(tmp_path, "connections:\n  ntfy: {server: 'http://127.0.0.1:9'}\n")
     assert c.get("/api/ntfy").json() == {"server": "http://127.0.0.1:9", "topics": [], "messages": [], "error": None,
                                          "checked": None}
     assert c.post("/api/ntfy/topics", json={"topic": "con espacio"}).status_code == 400

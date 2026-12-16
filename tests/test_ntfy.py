@@ -4,7 +4,7 @@ import stat
 import httpx
 import pytest
 
-from app.modules.ntfy.ntfy import Ntfy, NtfyError, parse, topic_of
+from app.base.ntfy.ntfy import Ntfy, NtfyError, parse, topic_of
 
 
 def line(id, t, topic="a", **kw):
@@ -130,7 +130,7 @@ async def test_errors_are_shown_not_raised(tmp_path):
 
 
 async def test_keeps_the_latest_per_topic(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.modules.ntfy.ntfy.KEEP", 3)
+    monkeypatch.setattr("app.base.ntfy.ntfy.KEEP", 3)
     fake, clock = Fake([line(str(i), i, "a") for i in range(10)] + [line("b1", 1, "b")]), [1000]
     nt = make(tmp_path, fake, clock)
     await nt.add("a")
@@ -148,7 +148,7 @@ def test_parse_survives_odd_fields():
 
 async def test_new_topic_doesnt_report_old_messages_already_trimmed(tmp_path, monkeypatch):
     """Al suscribirse a otro tema se pide «all»: lo viejo que ya se recortó de los demás no es nuevo."""
-    monkeypatch.setattr("app.modules.ntfy.ntfy.KEEP", 3)
+    monkeypatch.setattr("app.base.ntfy.ntfy.KEEP", 3)
     fake, clock = Fake([line(str(i), i, "a") for i in range(10)]), [1000]
     nt = make(tmp_path, fake, clock)
     await nt.add("a")

@@ -9,10 +9,10 @@ function steps() {
     { sel: '#st-grid > .w[data-w="cpu"]', title: "Tu servidor de un vistazo",
       text: "CPU, RAM, temperatura y contenedores en marcha. Toca «Contenedores» para ir a ellos." },
     { sel: "#charts", title: "Historial", text: "Cómo ha ido la última hora, el último día o la última semana." },
-    { sel: "#st-edit", title: "Organizar", text: "Mueve, ensancha u oculta cada recuadro de esta pantalla. Se guarda en el servidor: el móvil y el PC lo ven igual." },
+    { sel: "#st-edit", title: "Organizar", text: "Añade, quita, mueve o ensancha cada recuadro de esta pantalla. Se guarda en el servidor: el móvil y el PC lo ven igual." },
     { sel: "#push-btn", title: "Avisos", text: "Actívalos aquí y te llegará una notificación si algo se para, se llena un disco o falla un backup.",
       action: ["Activar avisos", () => $("push-btn").click()] },
-    { sel: 'a[href="#modules"]', title: "Módulos", text: "Aquí activas o configuras lo que quieras (backups, el asistente IA, descargas…) y cambias el nombre del servidor. También puedes repetir este tutorial." },
+    { sel: 'a[href="#modules"]', title: "Módulos", text: "Aquí activas o configuras lo que quieras (backups, el asistente IA, archivos…). En «Ajustes generales» conectas qBittorrent y otros programas. También puedes repetir este tutorial." },
     { sel: tab("services"), title: "Servicios", text: "Todos tus contenedores: arrancar, parar, reiniciar, ver logs y actualizarlos." },
     ...tourSteps(),  // los de los módulos activos, en el orden de sus pestañas
     { sel: null, title: "¡Ya está!", text: "Eso es todo. Si algún día te pierdes, lo tienes en ⚙ Módulos → «Ver el tutorial»." },

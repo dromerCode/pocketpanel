@@ -18,8 +18,10 @@ def _yaml() -> YAML:
 
 
 def apply_changes(path: str, env, *, general: dict | None = None, module: str | None = None,
-                  enabled: bool | None = None, values: dict | None = None, modules: dict | None = None) -> None:
-    """Un módulo (module/enabled/values) o varios de golpe (modules={nombre: {enabled, values}})."""
+                  enabled: bool | None = None, values: dict | None = None, modules: dict | None = None,
+                  connections: dict | None = None) -> None:
+    """Un módulo (module/enabled/values) o varios de golpe (modules={nombre: {enabled, values}}) y las
+    conexiones (connections={nombre: valores sin secretos})."""
     y = _yaml()
     p = Path(path)
     data = y.load(p.read_text()) if p.exists() and p.read_text().strip() else None
@@ -31,6 +33,18 @@ def apply_changes(path: str, env, *, general: dict | None = None, module: str | 
             if k not in allowed:
                 raise ConfigError(f"{k}: no se puede cambiar desde aquí")
             data[k] = yaml_safe(v)
+    for name, vals in (connections or {}).items():
+        cs = data.get("connections")
+        if cs is None:
+            cs = CommentedMap()
+            if "modules" in data:
+                data.insert(list(data).index("modules"), "connections", cs)
+            else:
+                data["connections"] = cs
+        if not isinstance(cs.get(name), dict):
+            cs[name] = CommentedMap()
+        for k, v in vals.items():
+            cs[name][k] = yaml_safe(v)
     changes = dict(modules or {})
     if module is not None:
         changes[module] = {"enabled": enabled, "values": values}
