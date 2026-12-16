@@ -48,6 +48,7 @@ a { color: inherit; }
 .btn-danger { background: var(--danger); color: #2a0806; border-color: transparent; }
 .btn-sm { min-height: 32px; padding: 0 12px; font-size: 13px; }
 .icon-btn {
+  text-decoration: none;
   width: 40px; height: 40px; flex: none;
   display: grid; place-items: center;
   background: none; border: 0; border-radius: 10px; font-size: 19px; cursor: pointer;

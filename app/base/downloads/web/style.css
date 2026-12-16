@@ -15,8 +15,8 @@
 .dl-open .bar.off > i { background: var(--muted); }
 .dl-open .card-sub.bad { color: var(--danger); font-weight: 600; }
 .dlv-scroll { padding-bottom: 16px; }
-.dl-speeds { flex: 1; min-width: 0; flex-wrap: wrap; display: flex; gap: 0 14px; align-items: baseline; font-size: 15px; }
-.dl-speeds b { font-size: 22px; font-weight: 650; }
+.dl-speeds { flex: 1; min-width: 0; flex-wrap: wrap; display: flex; gap: 0 10px; align-items: baseline; font-size: 13px; }
+.dl-speeds b { font-size: 20px; font-weight: 650; }
 .tor { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .tor li { padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 6px; }
 .tor .tor-head { display: flex; align-items: center; gap: 10px; }
