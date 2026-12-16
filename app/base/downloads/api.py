@@ -40,11 +40,16 @@ def setup(ctx) -> APIRouter:
     async def summary():
         q = ctx.downloads_qbit
         if not q:
-            return {"active": 0, "paused": 0, "dl": 0, "up": 0, "error": None}
+            return {"active": 0, "paused": 0, "dl": 0, "up": 0, "error": None, "now": None,
+                    "can_pause": False, "can_resume": False}
         (ts, e1), (tr, e2) = await asyncio.gather(_safe(q.torrents()), _safe(q.transfer()))
         ts, tr = ts or [], tr or {"dl": 0, "up": 0}
-        return {"active": sum(1 for t in ts if not t["done"] and not t["paused"]),
-                "paused": sum(1 for t in ts if not t["done"] and t["paused"]), **tr, "error": e1 or e2}
+        left = [t for t in ts if not t["done"]]
+        # La que se enseña: la que baja y está más cerca de acabar (por velocidad iría saltando de una a otra)
+        now = max(left, key=lambda t: (not t["paused"], t["dl"] > 0, t["progress"]), default=None)
+        return {"active": sum(1 for t in left if not t["paused"]), "paused": sum(1 for t in left if t["paused"]), **tr,
+                "error": e1 or e2, "now": now and {k: now[k] for k in ("name", "progress", "eta", "paused")},
+                "can_pause": any(not t["paused"] for t in ts), "can_resume": any(t["paused"] for t in ts)}
 
     async def _toggle(hashes: str, verb: str):
         if verb not in ("pause", "resume"):

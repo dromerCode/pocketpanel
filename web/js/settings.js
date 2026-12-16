@@ -23,6 +23,7 @@ export function openSettings(general, tab = "general", open = null) {
   bar.append(...TABS.map(([id, label]) => el("button", { class: "seg-btn", type: "button", role: "tab", "data-tab": id,
     onclick: () => pick(id) }, label)));
   sheet("⚙", "Ajustes generales", "", bar, body);
+  document.getElementById("msheet").classList.add("is-settings");  // más grande: que quepa todo a la vista
   pick(tab);
 }
 
