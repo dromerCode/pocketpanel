@@ -196,7 +196,7 @@ def test_works_with_downloads_off(tmp_path):
 
 
 def test_downloads_are_only_this_modules(panel):
-    assert panel.get("/api/medios/descargas").json() == {"descargas": [{"hash": H1, "name": "medios"}]}
+    assert panel.get("/api/medios/descargas").json() == {"descargas": [{"hash": H1, "name": "medios", "subs": None}]}
 
 
 @pytest.mark.parametrize("nombre, bien", [
@@ -283,7 +283,7 @@ def test_key_cannot_manage_providers(panel):
 # --- manifiesto ---------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("extra, err", [
-    ("carpeta_base: descargas", "ruta absoluta"), ("carpeta_base: /a/../b", "ruta absoluta"),
+    ("carpeta_base: descargas", "ruta absoluta"), ("carpeta_base: /a/../b", "ruta absoluta"), ("carpeta_host: ../b", "ruta absoluta"),
     ("carpeta_series: a/b", "sin barras"), ("por_minuto: 1000", "entre 1 y 60"), ("titulos_prueba: [x]", "titulos_prueba"),
     ("titulos_prueba: []", "entre 1 y 20")])
 def test_config_is_validated(tmp_path, extra, err):
@@ -305,5 +305,6 @@ async def test_suggest_folders():
             assert "/srv/descargas" in s
             return "Anime\nPeliculas\nSeries\n"
     s = await suggest(Env())
-    assert {k: v["value"] for k, v in s.items()} == {"carpeta_base": "/downloads", "carpeta_peliculas": "Peliculas",
+    assert {k: v["value"] for k, v in s.items()} == {"carpeta_base": "/downloads", "carpeta_host": "/srv/descargas",
+                                                     "carpeta_peliculas": "Peliculas",
                                                      "carpeta_series": "Series"}

@@ -182,6 +182,28 @@ function verOpciones(t, temporada, episodio, limite = 5) {
 
 /* ---------- Descargas ---------- */
 
+const SUBS = { pendiente: ["comprobando subs", ""], bajados: ["subs añadidos", "ok"], incluidos: ["con subs en español", "ok"],
+  faltan: ["sin subs en español", "warn"], error: ["subs sin comprobar", "bad"] };
+
+/** Cómo van los subtítulos de una descarga terminada y, si faltan, un botón para volver a mirar. */
+function subs(d) {
+  const [txt, cls] = SUBS[d.subs?.estado] || [];
+  if (!d.done || !txt) return null;
+  const otra = ["pendiente", "faltan", "error"].includes(d.subs.estado) && d.subs.detalle;
+  return el("div", { class: "med-marcas" }, el("span", { class: `badge ${cls}` }, txt),
+    d.subs.detalle ? el("span", { class: "muted small" }, d.subs.detalle) : null,
+    otra ? el("button", { class: "btn btn-sm", onclick: async (e) => {
+      e.target.disabled = true;
+      try {
+        await api("/api/medios/subtitulos", { method: "POST", body: { hash: d.hash } });
+        toast("Se vuelven a mirar en menos de un minuto");
+      } catch (err) {
+        toast(err.message, true);
+      }
+      descargas();
+    } }, "Volver a mirar") : null);
+}
+
 async function descargas() {
   let nodo;
   try {
@@ -191,7 +213,7 @@ async function descargas() {
         const pct = Math.round(d.progress * 100);
         return el("li", {}, el("span", { class: "med-nombre" }, d.name),
           d.done ? null : el("div", { class: "bar" }, el("i", { style: `width:${pct}%` })),
-          el("span", { class: "muted small mono" }, d.done ? "completado" : `${pct}%${d.paused ? " · en pausa" : ` · ↓ ${fmtBytes(d.dl)}/s`}`));
+          el("span", { class: "muted small mono" }, d.done ? "completado" : `${pct}%${d.paused ? " · en pausa" : ` · ↓ ${fmtBytes(d.dl)}/s`}`), subs(d));
       }));
   } catch (e) {
     if (e.message === "no autenticado") return;

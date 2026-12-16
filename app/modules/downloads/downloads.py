@@ -70,6 +70,16 @@ class QBit:
                  "eta": None if t.get("eta", NO_ETA) >= NO_ETA else t.get("eta"), "size": t.get("size")}
                 for t in r.json()]
 
+    async def archivos(self, h: str) -> tuple[str, list[dict]]:
+        """(carpeta donde está, sus archivos con la ruta dentro de ella) de un torrent."""
+        info, files = await self._req("GET", "torrents/info", params={"hashes": h}), \
+            await self._req("GET", "torrents/files", params={"hash": h})
+        if info.status_code != 200 or files.status_code != 200 or not info.json():
+            raise DownloadsError("qBittorrent no encuentra ese torrent")
+        return info.json()[0].get("save_path") or "", [
+            {"nombre": f["name"], "tamano": f.get("size", 0), "bajado": f.get("progress", 0) >= 1 and f.get("priority", 1) != 0}
+            for f in files.json()]
+
     async def transfer(self) -> dict:
         r = await self._req("GET", "transfer/info")
         if r.status_code != 200:

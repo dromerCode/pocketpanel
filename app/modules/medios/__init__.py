@@ -18,6 +18,9 @@ def validate(m: dict) -> dict:
             raise ValueError(f"{k}: tiene que estar entre {lo} y {hi}")
     if not m["carpeta_base"].startswith("/") or ".." in m["carpeta_base"].split("/"):
         raise ValueError("carpeta_base: tiene que ser una ruta absoluta (la que ve qBittorrent)")
+    h = m["carpeta_host"].strip()
+    if h and (not h.startswith("/") or ".." in h.split("/")):
+        raise ValueError("carpeta_host: tiene que ser una ruta absoluta del servidor, o vacía")
     for k in ("carpeta_peliculas", "carpeta_series"):
         if not m[k].strip() or "/" in m[k] or m[k].strip() in (".", ".."):
             raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras")
@@ -46,6 +49,8 @@ MODULE = Module(
     fields=[
         field("carpeta_base", "Carpeta de descargas", default="/downloads", required=True,
               help="Tal como la ve qBittorrent: si va en Docker, la de dentro del contenedor"),
+        field("carpeta_host", "Esa carpeta, vista desde el servidor", default="",
+              help="Para mirar los vídeos al terminar. Vacío: la misma ruta (qBittorrent sin Docker)"),
         field("carpeta_peliculas", "Subcarpeta de películas", default="Películas"),
         field("carpeta_series", "Subcarpeta de series", default="Series"),
         field("categoria", "Categoría en qBittorrent", default="medios", required=True),
@@ -56,6 +61,13 @@ MODULE = Module(
               help="Códigos de dos letras, uno por línea. El anime va siempre en VO + subs; el resto, en doblaje"),
         field("grupos_solo_ingles", "Grupos que solo traen subtítulos en inglés", "list",
               default=["SubsPlease", "HorribleSubs", "Yameii"], help="Uno por línea. En VO + subs salen más abajo"),
+        field("subtitulos", "Al terminar, comprobar si hay subtítulos en español", "bool", default=True,
+              help="Y buscarlos en OpenSubtitles si hacen falta. Necesita ffprobe (paquete ffmpeg) en el servidor"),
+        field("opensubtitles_key", "API key de OpenSubtitles", "secret", help="Gratis en opensubtitles.com/consumers"),
+        field("opensubtitles_user", "Usuario de OpenSubtitles", "secret",
+              help="Opcional: con tu cuenta se pueden bajar más al día"),
+        field("opensubtitles_pass", "Contraseña de OpenSubtitles", "secret"),
+        field("avisar_subs", "Avisar de los subtítulos de cada descarga", "bool", default=True),
         field("timeout", "Espera máxima por proveedor (segundos)", "int", default=8,
               help="Cada proveedor puede tener la suya"),
         field("cache_min", "Recordar los resultados (minutos)", "int", default=12),

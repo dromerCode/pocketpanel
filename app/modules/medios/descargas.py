@@ -37,12 +37,14 @@ class Opciones:
         self.clock = clock
         self._d: dict[str, tuple[float, dict]] = {}
 
-    def guardar(self, opcion: dict, titulo: dict, temporada: int | None, episodio: int | None) -> str:
+    def guardar(self, opcion: dict, titulo: dict, temporada: int | None, episodio: int | None,
+                perfil: dict | None = None) -> str:
         cod = secrets.token_hex(6)
         if len(self._d) >= MAX_OPCIONES:
             for k in list(self._d)[:MAX_OPCIONES // 3]:  # las más antiguas
                 del self._d[k]
-        self._d[cod] = (self.clock(), {"opcion": opcion, "titulo": titulo, "temporada": temporada, "episodio": episodio})
+        self._d[cod] = (self.clock(), {"opcion": opcion, "titulo": titulo, "temporada": temporada, "episodio": episodio,
+                                         "perfil": perfil})
         return cod
 
     def get(self, cod) -> dict | None:

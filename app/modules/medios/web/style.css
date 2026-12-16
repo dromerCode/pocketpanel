@@ -21,7 +21,7 @@
 .med-ops, .med-bajando { display: grid; gap: 8px; }
 .med-ops li, .med-bajando li { display: grid; gap: 8px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
 .med-nombre { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-.med-marcas { display: flex; flex-wrap: wrap; gap: 5px; }
+.med-marcas { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .med-pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .med-pie .btn { flex: none; }
 .med-quien summary { cursor: pointer; }

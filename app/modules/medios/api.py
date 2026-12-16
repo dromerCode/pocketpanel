@@ -15,23 +15,25 @@ from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
 from .consumo import PANEL, Consumo
 from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir
 from .locales import LOCALES, MODOS, Locales, plantilla, puerto_libre
+from .opensubtitles import OpenSubtitles
 from .parsers import FORMATOS
 from .perfiles import PERFILES, decidir, marcar
 from .pool import Fallo, Pool, ordenar
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
+from .subtitulos import Post
 from .tmdb import Tmdb, TmdbError
 
 MAX_TAREAS = 20
 
 
 class MediosHook:
-    def __init__(self, pool, locales, avisar: bool):
-        self.pool, self.locales, self.avisar = pool, locales, avisar
+    def __init__(self, pool, locales, post, avisar: bool):
+        self.pool, self.locales, self.post, self.avisar = pool, locales, post, avisar
 
     async def tick(self, n, now):
         await self.locales.apagar_ociosos()
         avisos = await self.pool.vigilar(now)
-        return [(a, "/#medios") for a in avisos] if self.avisar else []
+        return [(a, "/#medios") for a in (avisos if self.avisar else []) + await self.post.tick(now)]
 
 
 class Apagado:
@@ -66,12 +68,15 @@ def setup(ctx) -> APIRouter:
     locales.pool = pool
     consumo = Consumo(ctx.docker, locales, pool, opts, ctx.cfg.data_dir)
     cine = Cinemeta(http)
-    tmdb = Tmdb(http, load_secrets(ctx.cfg.data_dir).get("medios", {}).get("tmdb_key") or "")
+    claves = load_secrets(ctx.cfg.data_dir).get("medios", {})
+    tmdb = Tmdb(http, claves.get("tmdb_key") or "")
+    oss = OpenSubtitles(http, *(claves.get(f"opensubtitles_{k}") or "" for k in ("key", "user", "pass")))
+    post = Post(opts, ctx.cfg.data_dir, lambda: ctx.downloads_qbit, ctx.ssh, oss)
     opciones = Opciones()
     tareas: dict[str, Job] = {}
     vivas: set[asyncio.Task] = set()  # asyncio solo guarda referencias débiles a las tareas
     ctx.medios = pool
-    ctx.hooks.append(MediosHook(pool, locales, opts["avisar"]))
+    ctx.hooks.append(MediosHook(pool, locales, post, opts["avisar"]))
     ctx.lifecycle.append(Apagado(ctx.cfg, provs, locales))
     ctx.busy_checks.append(lambda: "Medios está con una tarea" if any(j.status == "running" for j in tareas.values())
                            else None)
@@ -124,9 +129,9 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(409, SIN_QBIT)
         return ctx.downloads_qbit
 
-    def publica(o: dict, t: dict, temporada, episodio) -> dict:
+    def publica(o: dict, t: dict, temporada, episodio, perfil: dict) -> dict:
         """Una opción como la ven la app y el bot: con su código, sin los trackers."""
-        return {"opcion": opciones.guardar(o, t, temporada, episodio),
+        return {"opcion": opciones.guardar(o, t, temporada, episodio, perfil),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
                                      "proveedores", "fuente", "grupo", "necesita_subs")}}
 
@@ -180,7 +185,7 @@ def setup(ctx) -> APIRouter:
         mejores = ordenar(por_idioma(todas, idioma), prefiere_pack=entera)[:max(1, min(limite, 50))]
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
                 "episodio": episodio, "perfil": idioma, "total": len(todas), "proveedores": quien,
-                "opciones": [publica(o, t, temporada, episodio) for o in mejores]}
+                "opciones": [publica(o, t, temporada, episodio, idioma) for o in mejores]}
 
     @r.post("/anadir")
     async def anadir_opcion(request: Request):
@@ -194,9 +199,11 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(409, f"es un pack: se descargaría entero, no solo {'esa película' if peli else 'ese episodio'}. "
                                      "Confírmalo con pack=true")
         try:
-            return await anadir(qbit(), opts, x)
+            r = await anadir(qbit(), opts, x)
         except DownloadsError as e:
             raise HTTPException(502, str(e))
+        post.apuntar(x)
+        return r
 
     async def por_episodios(j: Job, t: dict, temporada: int, eps: list[dict], perfil: dict):
         bien, mal = 0, []
@@ -211,12 +218,14 @@ def setup(ctx) -> APIRouter:
                     mal.append(etiqueta)
                     j.log(f"{etiqueta}: no hay ninguna opción con seeds")
                     continue
+                x = {"opcion": o, "titulo": t, "temporada": temporada, "episodio": n, "perfil": perfil}
                 try:
-                    await anadir(ctx.downloads_qbit, opts, {"opcion": o, "titulo": t, "temporada": temporada, "episodio": n})
+                    await anadir(ctx.downloads_qbit, opts, x)
                 except DownloadsError as err:
                     mal.append(etiqueta)
                     j.log(f"{etiqueta}: {err}")
                     continue
+                post.apuntar(x)
                 bien += 1
                 j.log(f"{etiqueta}: {o['nombre']}" + (" (necesita subs)" if o["necesita_subs"] else ""))
             j.log(f"{bien} de {len(eps)} añadidos" + (f". Faltan: {', '.join(mal)}" if mal else ""))
@@ -249,7 +258,15 @@ def setup(ctx) -> APIRouter:
             ts = await qbit().torrents(category=opts["categoria"])
         except DownloadsError as e:
             raise HTTPException(502, str(e))
-        return {"descargas": ts}
+        return {"descargas": [{**t, "subs": post.vista(t["hash"].lower())} for t in ts]}
+
+    @r.post("/subtitulos")
+    async def subtitulos(request: Request):
+        """Volver a mirar los subtítulos de una descarga terminada. {"hash"}."""
+        b = await json_body(request)
+        if not post.repetir(str(b.get("hash") or "").lower()):
+            raise HTTPException(404, "esa descarga no se ha hecho desde aquí o no ha terminado")
+        return {"ok": True}
 
     @r.get("/tareas/{tid}")
     async def tarea(tid: str):

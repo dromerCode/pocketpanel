@@ -246,3 +246,16 @@ async def test_torrents_by_category():
     await q.torrents()
     await q.torrents(category="medios")
     assert seen == [None, "medios"]
+
+
+async def test_files_of_a_torrent():
+    def h(r):
+        if r.url.path.endswith("/info"):
+            return httpx.Response(200, json=[{"save_path": "/downloads/X"}] if r.url.params["hashes"] == H1 else [])
+        return httpx.Response(200, json=[{"name": "a.mkv", "size": 9, "progress": 1, "priority": 1},
+                                         {"name": "b.nfo", "size": 1, "progress": 1, "priority": 0}])
+    q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    assert await q.archivos(H1) == ("/downloads/X", [{"nombre": "a.mkv", "tamano": 9, "bajado": True},
+                                                     {"nombre": "b.nfo", "tamano": 1, "bajado": False}])
+    with pytest.raises(DownloadsError, match="no encuentra"):
+        await q.archivos("0" * 40)
