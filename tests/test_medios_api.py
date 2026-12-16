@@ -60,8 +60,11 @@ def panel(tmp_path, monkeypatch):
     addons = Addons(**{"v3-cinemeta": cinemeta, "torrentio": []})
     original = httpx.AsyncClient
     from app.modules.medios import api
-    monkeypatch.setattr(api.httpx, "AsyncClient",
-                        lambda *a, **k: addons.http if "limits" in k else original(*a, **k))
+
+    class Cliente(original):  # una clase, no una función: Python < 3.14 evalúa `httpx.AsyncClient | None` al importar
+        def __new__(cls, *a, **k):
+            return addons.http if "limits" in k else super().__new__(cls)
+    monkeypatch.setattr(api.httpx, "AsyncClient", Cliente)
     c = client(tmp_path, YML % "")
     ctx = c.app.state.ctx
     ctx.downloads_qbit = QBit()
