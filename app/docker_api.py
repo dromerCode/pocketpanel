@@ -70,12 +70,8 @@ class DockerClient:
         self._prev[cid] = {"cpu_stats": cur.get("cpu_stats")}  # solo lo que hace falta para la siguiente
         return cid, res
 
-    async def stats(self, ids: list[str], prune: bool = True) -> dict:
-        """CPU y RAM de cada uno. `prune=False` si se miden solo unos pocos: si no, se olvidaría la muestra anterior
-        de los demás y Estado se quedaría un rato sin su CPU."""
+    async def stats(self, ids: list[str]) -> dict:
         out = dict(await asyncio.gather(*(self._stats_one(i) for i in ids)))
-        if not prune:
-            return out
         for gone in self._prev.keys() - set(ids):  # contenedores borrados o recreados (cada actualización da otro id)
             del self._prev[gone]
         return out

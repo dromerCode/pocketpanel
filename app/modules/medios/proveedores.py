@@ -19,25 +19,19 @@ MAX = 30
 # Para añadir con un toque. Ninguno viene dado de alta. `config` dice si sin ella no sirve
 PLANTILLAS = [
     {"id": "torrentio", "nombre": "Torrentio", "formato": "torrentio", "base": "https://torrentio.strem.fun",
-     "config": False, "notas": "Instancia pública. Incluye webs en castellano y latino.",
-     "alojar": "Solo en su instancia pública: el addon es abierto, pero ni su rastreador ni su base de datos (millones de "
-               "torrents) se publican, y sin ella no encuentra nada."},
+     "config": False, "notas": "Instancia pública. Incluye webs en castellano y latino."},
     {"id": "peerflix", "nombre": "Peerflix", "formato": "peerflix", "base": "https://addon.peerflix.mov",
-     "config": False, "notas": "Instancia pública, especializada en castellano.",
-     "alojar": "Solo en su instancia pública: no publica su código."},
+     "config": False, "notas": "Instancia pública, especializada en castellano."},
     {"id": "torrentclaw", "nombre": "TorrentClaw", "formato": "torrentclaw",
      "base": "https://torrentclaw.com/api/stremio", "config": False,
-     "notas": "Instancia pública. Gratis da hasta 15 resultados por título.",
-     "alojar": "Solo en su instancia pública: no publica su código."},
+     "notas": "Instancia pública. Gratis da hasta 15 resultados por título."},
     {"id": "comet", "nombre": "Comet", "formato": "comet", "base": "https://comet.feels.legal",
      "config": False, "notas": "Instancia pública que da torrents sin debrid. Otras, como la de ElfHosted, no."},
     {"id": "mediafusion", "nombre": "MediaFusion", "formato": "mediafusion",
      "base": "https://mediafusion.elfhosted.com", "config": True,
-     "notas": "Sin configurar no da resultados: configúralo en su web y pega aquí la URL de su manifest.",
-     "alojar": "El panel no lo aloja: necesita tres contenedores (el suyo, PostgreSQL y Redis). Si lo montas tú, pega su dirección."},
+     "notas": "Sin configurar no da resultados: configúralo en su web y pega aquí la URL de su manifest."},
     {"id": "magnetio", "nombre": "Magnetio", "formato": "magnetio", "base": "https://magnetio.peterdsp.dev",
-     "config": True, "notas": "Necesita la URL que te da su página de configuración, también si lo alojas tú.",
-     "alojar": "El panel no lo aloja: no publica imágenes, hay que construirlas. Si lo montas tú, pega su dirección."},
+     "config": True, "notas": "Necesita la URL que te da su página de configuración."},
 ]
 CONFIG_RE = re.compile(r"^[A-Za-z0-9._~%!$&'()*+,;=:@|{}\"\[\]/-]{1,8000}\Z")
 
@@ -155,7 +149,7 @@ class Proveedores:
         base, cfg = separar_url(url) if url.strip() else (t["base"], "")
         campos = self._campos({k: b[k] for k in ("nombre", "timeout", "prioridad", "formato") if b.get(k) is not None},
                               formatos)
-        p = {"id": secrets.token_hex(4), "nombre": t["nombre"] if t else urlsplit(base).hostname[:40], "tipo": "publico",
+        p = {"id": secrets.token_hex(4), "nombre": t["nombre"] if t else urlsplit(base).hostname[:40],
              "formato": t["formato"] if t else "generico", "base": base, "timeout": None, "prioridad": 50,
              "activo": False, "plantilla": t["id"] if t else None, **campos}
         self.lista.append(p)
@@ -163,20 +157,9 @@ class Proveedores:
         self.guardar()
         return p
 
-    def crear_local(self, plantilla: dict, puerto: int, opciones: dict) -> dict:
-        p = {"id": secrets.token_hex(4), "nombre": plantilla["nombre"], "tipo": "local",
-             "formato": plantilla["formato"], "base": f"http://127.0.0.1:{puerto}", "timeout": plantilla["timeout"],
-             "prioridad": 50, "activo": False, "local": {"plantilla": plantilla["id"], "puerto": puerto, **opciones}}
-        self.lista.append(p)
-        self.guardar()
-        return p
-
     def publico(self, plantilla: str) -> dict | None:
         """El que se dio de alta con esa plantilla."""
-        return next((p for p in self.lista if p["tipo"] == "publico" and p.get("plantilla") == plantilla), None)
-
-    def local(self, plantilla: str) -> dict | None:
-        return next((p for p in self.lista if p["tipo"] == "local" and p["local"]["plantilla"] == plantilla), None)
+        return next((p for p in self.lista if p.get("plantilla") == plantilla), None)
 
     def editar(self, pid: str, b: dict, formatos) -> dict:
         p = self.get(pid)
@@ -185,8 +168,6 @@ class Proveedores:
         campos = self._campos(b, formatos)
         url = b.get("url")
         if isinstance(url, str) and url.strip():
-            if p["tipo"] == "local":
-                raise ProveedorError("la dirección de un proveedor local la pone el panel")
             campos["base"], cfg = separar_url(url)
             self._config_de(pid, cfg)
         p.update(campos)

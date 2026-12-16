@@ -12,7 +12,7 @@ from app.modules.medios import descargas
 from app.modules.medios.cinemeta import Cinemeta, CinemetaError
 from app.modules.medios.descargas import Opciones, carpeta, limpio
 from app.base.downloads.downloads import DownloadsError
-from tests.medios_fakes import H1, H2, Addons, Docker, Reloj, opts, stream
+from tests.medios_fakes import H1, H2, Addons, Reloj, opts, stream
 from tests.test_modules import client
 
 YML = """
@@ -69,8 +69,6 @@ def panel(tmp_path, monkeypatch):
     c = client(tmp_path, YML % "")
     ctx = c.app.state.ctx
     ctx.downloads_qbit = QBit()
-    ctx.docker.__dict__.update({k: getattr(d, k) for d in [Docker()] for k in (
-        "containers", "inspect_container", "inspect_image", "pull", "create", "remove", "action", "stats")})
     c.addons, c.qbit, c.ctx = addons, ctx.downloads_qbit, ctx
     # Un solo bucle para todas las peticiones, como en el panel: si no, al acabar cada una se cancelan las tareas largas
     with anyio.from_thread.start_blocking_portal(**c.async_backend) as c.portal:
@@ -234,57 +232,13 @@ def test_options_expire():
 
 # --- proveedores --------------------------------------------------------------------------------------------------
 
-def test_local_provider_lifecycle(panel):
-    p = panel.post("/api/medios/proveedores", json={"local": "comet"}).json()
-    assert p["activo"] is False and p["local"]["fuentes"] == ["torrentio"] and p["base"].startswith("http://127.0.0.1:17")
-    assert panel.post("/api/medios/proveedores", json={"local": "comet"}).status_code == 400
-    u = f"/api/medios/proveedores/{p['id']}"
-    assert panel.put(u, json={"activo": True}).status_code == 400  # se enciende con su interruptor
-    assert panel.put(u, json={"fuentes": []}).status_code == 400 and panel.put(u, json={"modo": "x"}).status_code == 400
-    assert panel.put(u, json={"url": "https://x.example"}).status_code == 400
-    assert panel.post(f"{u}/medir").status_code == 409  # no existe aún
-    panel.addons.respuestas["127"] = []
-    j = espera_tarea(panel, panel.post(f"{u}/activar").json()["tarea"])
-    assert j["status"] == "ok", j["lines"]
-    v = panel.get("/api/medios/proveedores").json()
-    assert v["proveedores"][0]["contenedor"] == "en marcha" and v["proveedores"][0]["consumo"]["medido"] is False
-    assert v["locales"] == [] and v["consumo"]["faltan"] == ["Comet (local)"]
-    r = panel.put(u, json={"fuentes": ["zilean", "torrentio"]}).json()  # va en el contenedor: se vuelve a crear
-    assert espera_tarea(panel, r["tarea"])["status"] == "ok"
-    assert panel.post(f"{u}/desactivar").json()["activo"] is False
-    assert panel.delete(u).json() == {"ok": True}
-    assert panel.get("/api/medios/proveedores").json()["proveedores"] == []
-
-
-def test_a_service_runs_in_one_place(panel):
-    """De cada servicio conocido, o la instancia pública o la de aquí: encender una apaga la otra."""
-    def comet():
-        v = panel.get("/api/medios/proveedores").json()
-        s = next(x for x in v["servicios"] if x["id"] == "comet")
-        on = {p["id"]: p["activo"] for p in v["proveedores"]}
-        return on.get(s["publico"]), on.get(s["local"])
+def test_each_service_has_its_switch(panel):
     u = "/api/medios/proveedores"
-    v = panel.get(u).json()["servicios"]
-    assert [x["id"] for x in v if x["alojable"]] == ["comet"] and not any(x["publico"] or x["local"] for x in v)
-    pub = panel.post(u, json={"plantilla": "comet"}).json()
-    panel.put(f"{u}/{pub['id']}", json={"activo": True})
-    loc = panel.post(u, json={"local": "comet"}).json()
-    assert comet() == (True, False)
-    panel.addons.respuestas["127"] = []
-    assert espera_tarea(panel, panel.post(f"{u}/{loc['id']}/activar").json()["tarea"])["status"] == "ok"
-    assert comet() == (False, True)
-    assert panel.put(f"{u}/{pub['id']}", json={"activo": True}).status_code == 200
-    assert comet() == (True, False)
-
-
-def test_turning_the_module_off_stops_its_containers(panel, tmp_path):
-    from app.modules.medios.api import Apagado
-    a = next(x for x in panel.ctx.lifecycle if isinstance(x, Apagado))
-    assert a.desactivado() is False
-    (tmp_path / "config.yml").write_text("modules: {medios: {enabled: false}}")
-    assert a.desactivado() is True
-    (tmp_path / "config.yml").unlink()
-    assert a.desactivado() is False  # no se sabe: no se toca
+    assert not any(s["publico"] for s in panel.get(u).json()["servicios"])
+    p = panel.post(u, json={"plantilla": "comet"}).json()
+    assert p["activo"] is False and next(s for s in panel.get(u).json()["servicios"] if s["id"] == "comet")["publico"] == p["id"]
+    assert panel.put(f"{u}/{p['id']}", json={"activo": True}).json()["activo"] is True
+    assert panel.delete(f"{u}/{p['id']}").json() == {"ok": True} and panel.get(u).json()["proveedores"] == []
 
 
 # --- claves de API ------------------------------------------------------------------------------------------------
@@ -306,8 +260,8 @@ def test_key_can_search_and_add(panel):
 def test_key_cannot_manage_providers(panel):
     pid = con_torrentio(panel, [])["id"]
     b, u = bot(panel), "/api/medios/proveedores"
-    for m, p in (("GET", u), ("POST", u), ("PUT", f"{u}/{pid}"), ("DELETE", f"{u}/{pid}"), ("POST", "/api/medios/medir-panel"),
-                 *(("POST", f"{u}/{pid}/{x}") for x in ("probar", "activar", "desactivar", "medir")), ("GET", f"{u}/{pid}/pruebas")):
+    for m, p in (("GET", u), ("POST", u), ("PUT", f"{u}/{pid}"), ("DELETE", f"{u}/{pid}"),
+                 ("POST", f"{u}/{pid}/probar")):
         assert b.request(m, p, json={} if m != "GET" else None).status_code == 403, (m, p)
 
 
@@ -315,8 +269,7 @@ def test_key_cannot_manage_providers(panel):
 
 @pytest.mark.parametrize("extra, err", [
     ("carpeta_base: descargas", "ruta absoluta"), ("carpeta_base: /a/../b", "ruta absoluta"), ("carpeta_host: ../b", "ruta absoluta"),
-    ("carpeta_series: a/b", "sin barras"), ("por_minuto: 1000", "entre 1 y 60"), ("titulos_prueba: [x]", "titulos_prueba"),
-    ("titulos_prueba: []", "entre 1 y 20")])
+    ("carpeta_series: a/b", "sin barras"), ("por_minuto: 1000", "entre 1 y 60"), ("idiomas: []", "al menos uno")])
 def test_config_is_validated(tmp_path, extra, err):
     p = tmp_path / "c.yml"
     p.write_text(f"modules: {{medios: {{enabled: true, {extra}}}}}")

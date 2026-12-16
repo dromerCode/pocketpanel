@@ -3,10 +3,7 @@ import re
 from ...module import Module, field
 
 PRUEBA_RE = re.compile(r"^tt\d{7,10}(:\d{1,3}:\d{1,4})?\Z")
-# Títulos de prueba: cine en dominio público y una serie con licencia Creative Commons
-PRUEBAS = {"tt0063350": "La noche de los muertos vivientes (1968)", "tt0017136": "Metrópolis (1927)",
-           "tt0013442": "Nosferatu (1922)", "tt0032599": "Luna nueva (1940)",
-           "tt1748166:1:1": "Pioneer One 1x01", "tt1748166:1:2": "Pioneer One 1x02"}
+PRUEBA = "tt0063350"  # con qué se prueba un proveedor: «La noche de los muertos vivientes», de dominio público
 NOMBRES = {"es": "español", "lat": "español latino", "ja": "japonés", "ko": "coreano", "zh": "chino", "th": "tailandés",
            "en": "inglés",
            "fr": "francés", "de": "alemán", "it": "italiano", "pt": "portugués", "ru": "ruso", "hi": "hindi",
@@ -14,8 +11,7 @@ NOMBRES = {"es": "español", "lat": "español latino", "ja": "japonés", "ko": "
            "tr": "turco", "vi": "vietnamita", "id": "indonesio", "ar": "árabe", "he": "hebreo"}
 RANGOS = {  # (mínimo, máximo): los enteros fuera de aquí no tienen sentido o maltratan a las instancias públicas
     "timeout": (2, 60), "cache_min": (1, 120), "fallos_max": (1, 20), "pausa_min": (1, 1440), "por_minuto": (1, 60),
-    "comprobar_min": (0, 1440), "local_mem_mb": (128, 8192), "apagar_min": (1, 1440),
-    "ram_reposo_mb": (1, 65536), "ram_uso_mb": (1, 65536),
+    "comprobar_min": (0, 1440),
 }
 
 
@@ -38,11 +34,6 @@ def validate(m: dict) -> dict:
             raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras")
     if any(c in m["categoria"] for c in "\\\n") or m["categoria"].startswith("/"):
         raise ValueError("categoria: nombre no válido")
-    if not m["titulos_prueba"] or len(m["titulos_prueba"]) > 20:
-        raise ValueError("titulos_prueba: entre 1 y 20")
-    for t in m["titulos_prueba"]:
-        if not isinstance(t, str) or not PRUEBA_RE.match(t):
-            raise ValueError(f"titulos_prueba: «{t}» no es tt0000000 (película) ni tt0000000:1:1 (episodio)")
     if not m["idiomas"]:
         raise ValueError("idiomas: marca al menos uno")
     for k in m["idiomas"]:
@@ -85,15 +76,5 @@ MODULE = Module(
         field("pausa_min", "Tiempo apartado", "int", default=10, group="Avanzado", options=lista(5, 10, 30, 60, u="min")),
         field("comprobar_min", "Comprobar los proveedores cada", "int", default=15, group="Avanzado",
               options=[[0, "nunca"], *lista(5, 15, 30, 60, u="min")], help="Solo pide su manifest.json"),
-        field("local_mem_mb", "Memoria máxima de cada contenedor", "int", default=512, group="Avanzado",
-              options=lista(256, 512, 1024, 2048, u="MB")),
-        field("apagar_min", "Bajo demanda: apagar sin uso tras", "int", default=10, group="Avanzado",
-              options=lista(5, 10, 30, 60, u="min")),
-        field("ram_reposo_mb", "Presupuesto de RAM en reposo", "int", default=50, group="Avanzado",
-              options=lista(50, 100, 200, 500, u="MB")),
-        field("ram_uso_mb", "Presupuesto de RAM en uso", "int", default=300, group="Avanzado",
-              options=lista(300, 500, 1000, 2000, u="MB")),
-        field("titulos_prueba", "Títulos para probar y medir", "list", default=list(PRUEBAS), group="Avanzado",
-              options=[[k, v] for k, v in PRUEBAS.items()]),
     ],
 )

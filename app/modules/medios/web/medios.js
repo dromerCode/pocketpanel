@@ -2,7 +2,7 @@
 import { api, el, fmtBytes, toast } from "/js/api.js";
 import { openModuleSettings } from "/js/modules.js";
 import { watchJob } from "/js/ui.js";
-import { idioma, luz, resumen } from "./comun.js";
+import { idioma, luz } from "./comun.js";
 import { cargar as cargarProveedores, montar, tmdb } from "./proveedores.js";
 
 const $ = (id) => document.getElementById(id);
@@ -220,7 +220,7 @@ function verOpciones(t, temporada, episodio, { limite = 5, todos = false } = {})
   const q = new URLSearchParams({ tipo: t.tipo, id: t.id, idioma: lengua, todos, packs, limite });
   if (temporada != null) q.set("temporada", temporada);
   if (episodio != null) q.set("episodio", episodio);
-  return paso("Preguntando a los proveedores… Si hay uno parado, tarda lo que tarde en arrancar.", async () => {
+  return paso("Preguntando a los proveedores…", async () => {
     const r = await api(`/api/medios/opciones?${q}`);
     cargarProveedores(false);  // cada búsqueda dice cómo contesta cada uno
     const entera = t.tipo === "series" && episodio == null;
@@ -293,9 +293,8 @@ export async function loadCard() {
     const d = await api("/api/medios/estado");
     $("med-card").replaceChildren(...(d.proveedores.length ? d.proveedores.map((p) => el("li", {}, luz(p),
       el("span", { class: "ellipsis" }, p.nombre),
-      el("span", { class: "muted small mono" }, p.contenedor === "parado" ? "en reposo" : p.ms != null ? `${p.ms} ms` : "")))
+      el("span", { class: "muted small mono" }, p.ms != null ? `${p.ms} ms` : "")))
       : [el("li", { class: "muted small" }, "Elige dónde buscar →")]));
-    $("med-card-sub").textContent = d.proveedores.length ? resumen(d.consumo) : "";
   } catch (e) {
     if (e.message !== "no autenticado") $("med-card").replaceChildren(el("li", { class: "muted small" }, e.message));
   }

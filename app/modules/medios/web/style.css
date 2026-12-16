@@ -66,16 +66,9 @@
 .med-ayuda { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
 .med-prov-n { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
 .med-prov-b { display: grid; gap: 12px; justify-items: start; padding: 0 14px 14px; }
-.med-prov-b > .form, .med-prov-b > ul, .med-sub { width: 100%; }
+.med-prov-b > .form, .med-prov-b > ul { width: 100%; }
 .med-provs p { margin: 0; overflow-wrap: anywhere; }
-.med-sub { display: grid; gap: 8px; justify-items: start; padding-top: 12px; border-top: 1px solid var(--line); }
-.med-fila { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; }
-.med-sitio { display: flex; width: 100%; }
-.med-sitio .seg-btn { flex: 1; }
 .med-prov-b > .med-prov { width: 100%; background: none; }
-.med-prueba { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; width: 100%; margin: 0; font-size: 13px; }
-.med-prueba dt { color: var(--muted); }
-.med-prueba dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 .med-ojo { color: var(--warn); }
 .med-tmdb { display: flex; align-items: center; gap: 14px; margin-top: 24px; }
 .med-tmdb img { display: block; width: 130px; height: auto; }

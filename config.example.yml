@@ -115,6 +115,3 @@ modules:
     carpeta_series: Series
     categoria: medios
     idiomas: [es, lat, ja]     # solo salen las descargas que se oyen en uno de estos (castellano, latino, japonés…)
-    apagar_min: 10             # proveedores locales bajo demanda: se apagan tras estos minutos sin uso
-    ram_reposo_mb: 50          # presupuesto de RAM: si lo medido pasa de aquí, sale en rojo
-    ram_uso_mb: 300

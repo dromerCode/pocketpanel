@@ -7,18 +7,15 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ... import auth
 from ...apikeys import panel_only
 from ...core import json_body
-from ...docker_api import DockerError
 from ...jobs import Job
-from . import PRUEBA_RE
+from . import PRUEBA, PRUEBA_RE
 from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
-from .consumo import PANEL, Consumo
 from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir
-from .locales import LOCALES, MODOS, Locales, plantilla, puerto_libre
 from .opensubtitles import OpenSubtitles, SubsError
 from .parsers import FORMATOS
 from .perfiles import ESPANOL, decidir, en_idiomas, marcar, por_pais
-from .pool import Fallo, Pool, ordenar
+from .pool import Pool, ordenar
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
 from .subtitulos import Post
 from .tmdb import Tmdb, TmdbError
@@ -28,46 +25,19 @@ MAX_EPISODIOS = 40  # de una temporada, al mirar cuántos tienen subtítulos
 
 
 class MediosHook:
-    def __init__(self, pool, locales, post, avisar: bool):
-        self.pool, self.locales, self.post, self.avisar = pool, locales, post, avisar
+    def __init__(self, pool, post, avisar: bool):
+        self.pool, self.post, self.avisar = pool, post, avisar
 
     async def tick(self, n, now):
-        await self.locales.apagar_ociosos()
         avisos = await self.pool.vigilar(now)
         return [(a, "/#medios") for a in (avisos if self.avisar else []) + await self.post.tick(now)]
-
-
-class Apagado:
-    """Al cerrarse el panel: si es porque se ha desactivado el módulo, sus contenedores no se quedan encendidos."""
-    def __init__(self, cfg, provs, locales):
-        self.cfg, self.provs, self.locales = cfg, provs, locales
-
-    async def start(self):
-        pass
-
-    def desactivado(self) -> bool:
-        import yaml
-        try:
-            with open(self.cfg.config_path) as fh:
-                m = ((yaml.safe_load(fh) or {}).get("modules") or {}).get("medios") or {}
-        except (OSError, yaml.YAMLError, AttributeError):
-            return False  # si no se sabe, no se toca nada
-        return m.get("enabled") is not True
-
-    async def stop(self):
-        if self.desactivado():
-            await asyncio.gather(*(self.locales.parar(p) for p in self.provs.lista if p["tipo"] == "local"),
-                                 return_exceptions=True)
 
 
 def setup(ctx) -> APIRouter:
     opts = ctx.cfg.mod("medios")
     http = httpx.AsyncClient(limits=httpx.Limits(max_connections=40, max_keepalive_connections=10))
     provs = Proveedores(ctx.cfg.data_dir)
-    locales = Locales(ctx, provs, opts)
-    pool = Pool(provs, opts, http, locales)
-    locales.pool = pool
-    consumo = Consumo(ctx.docker, locales, pool, opts, ctx.cfg.data_dir)
+    pool = Pool(provs, opts, http)
     cine = Cinemeta(http)
     tmdb = Tmdb(http, ctx.cfg.conn("tmdb").get("key") or "")
     claves = ctx.cfg.conn("opensubtitles")
@@ -80,14 +50,13 @@ def setup(ctx) -> APIRouter:
     tareas: dict[str, Job] = {}
     vivas: set[asyncio.Task] = set()  # asyncio solo guarda referencias débiles a las tareas
     ctx.medios = pool
-    ctx.hooks.append(MediosHook(pool, locales, post, opts["avisar"]))
-    ctx.lifecycle.append(Apagado(ctx.cfg, provs, locales))
+    ctx.hooks.append(MediosHook(pool, post, opts["avisar"]))
     ctx.busy_checks.append(lambda: "el Indexador está con una tarea" if any(j.status == "running" for j in tareas.values())
                            else None)
     ctx.key_notes["medios"] = {
         "note": "Buscar títulos, ver sus opciones, añadirlas a qBittorrent y ver esas descargas.",
         "write_warning": "Con cambios, una clave puede añadir descargas a qBittorrent (solo lo que salga de una "
-                         "búsqueda). Los proveedores y sus contenedores se manejan solo desde el panel."}
+                         "búsqueda). Los proveedores se manejan solo desde el panel."}
     r = APIRouter(prefix="/api/medios", dependencies=[Depends(auth.require_auth)])
 
     def lanzar(nombre: str, coro_de) -> dict:
@@ -327,43 +296,26 @@ def setup(ctx) -> APIRouter:
 
     @r.get("/estado")
     async def estado():
-        """Para la tarjeta de Estado: cómo está cada proveedor activo y lo que consume el módulo."""
-        out = []
-        for p in provs.activos():
-            local = p["tipo"] == "local"
-            out.append({"nombre": p["nombre"], "tipo": p["tipo"], **pool.vista(p),
-                        "contenedor": await locales.estado(p) if local else None})
-        return {"proveedores": out, "consumo": consumo.resumen(), "qbit": bool(ctx.downloads_qbit)}
+        """Para la tarjeta de Estado: cómo está cada proveedor activo."""
+        return {"proveedores": [{"nombre": p["nombre"], **pool.vista(p)} for p in provs.activos()],
+                "qbit": bool(ctx.downloads_qbit)}
 
     # ---------- proveedores: solo desde el panel ----------
 
-    def prov(pid: str, local: bool = False) -> dict:
+    def prov(pid: str) -> dict:
         p = provs.get(pid)
-        if not p or (local and p["tipo"] != "local"):
+        if not p:
             raise HTTPException(404, "ese proveedor no existe")
         return p
 
     @r.get("/proveedores")
     @panel_only
     async def listar():
-        out = []
-        for p in provs.lista:
-            v = {**provs.vista(p), "estado": pool.vista(p)}
-            if p["tipo"] == "local":
-                v |= {"contenedor": await locales.estado(p), "consumo": consumo.de(p), "bloqueo": locales.ocupado(p),
-                      "fuentes": plantilla(p["local"]["plantilla"])["fuentes"]}
-            out.append(v)
-        # Cada servicio conocido, con lo que haya de él: la instancia pública y/o la que corre aquí
-        servicios = []
-        for t in PLANTILLAS:
-            pub, loc, casa = provs.publico(t["id"]), provs.local(t["id"]), plantilla(t["id"])
-            servicios.append({**t, "publico": pub and pub["id"], "local": loc and loc["id"],
-                              "alojable": casa and {"notas": casa["notas"]}})
-        usadas = {p["local"]["plantilla"] for p in provs.lista if p["tipo"] == "local"}
-        return {"proveedores": sorted(out, key=lambda p: (p["prioridad"], p["nombre"].lower())),
-                "servicios": servicios, "formatos": list(FORMATOS), "consumo": consumo.resumen(),
-                "locales": [{k: t[k] for k in ("id", "nombre", "notas")} for t in LOCALES if t["id"] not in usadas],
-                "midiendo": consumo.midiendo, "ayudas": [{**a, "activo": a["id"] in ayudas.on} for a in AYUDAS]}
+        servicios = [{**t, "publico": (p := provs.publico(t["id"])) and p["id"]} for t in PLANTILLAS]
+        return {"proveedores": sorted(({**provs.vista(p), "estado": pool.vista(p)} for p in provs.lista),
+                                      key=lambda p: (p["prioridad"], p["nombre"].lower())),
+                "servicios": servicios, "formatos": list(FORMATOS),
+                "ayudas": [{**a, "activo": a["id"] in ayudas.on} for a in AYUDAS]}
 
     @r.put("/ayudas/{aid}")
     @panel_only
@@ -380,17 +332,8 @@ def setup(ctx) -> APIRouter:
     async def crear(request: Request):
         b = await json_body(request)
         try:
-            if b.get("local"):
-                t = plantilla(str(b["local"]))
-                if not t:
-                    raise ProveedorError("esa plantilla no existe")
-                if any(p["tipo"] == "local" and p["local"]["plantilla"] == t["id"] for p in provs.lista):
-                    raise ProveedorError("ya lo tienes")
-                p = provs.crear_local(t, puerto_libre({p["local"]["puerto"] for p in provs.lista if p["tipo"] == "local"}),
-                                      {"modo": "demanda", "fuentes": list(t["por_defecto"]), "arranque_ms": None})
-            else:
-                p = provs.crear(b, FORMATOS)
-        except (ProveedorError, Fallo) as e:
+            p = provs.crear(b, FORMATOS)
+        except ProveedorError as e:
             raise HTTPException(400, str(e))
         return provs.vista(p)
 
@@ -398,121 +341,29 @@ def setup(ctx) -> APIRouter:
     @panel_only
     async def editar(pid: str, request: Request):
         p, b = prov(pid), await json_body(request)
-        local = p["tipo"] == "local"
-        if local and "activo" in b:
-            raise HTTPException(400, "un proveedor local se enciende con activar y desactivar")
-        if local and (why := locales.ocupado(p)):
-            raise HTTPException(409, why)
-        nuevo = {}
-        if local:
-            if "modo" in b:
-                if b["modo"] not in MODOS:
-                    raise HTTPException(400, "modo no válido")
-                nuevo["modo"] = b["modo"]
-            if "fuentes" in b:
-                validas = [f["id"] for f in plantilla(p["local"]["plantilla"])["fuentes"]]
-                if not isinstance(b["fuentes"], list) or not b["fuentes"] or any(f not in validas for f in b["fuentes"]):
-                    raise HTTPException(400, "elige al menos una fuente")
-                nuevo["fuentes"] = [f for f in validas if f in b["fuentes"]]
         try:
             provs.editar(pid, b, FORMATOS)
         except ProveedorError as e:
             raise HTTPException(400, str(e))
         pool.olvidar(pid)
-        if b.get("activo") is True and (otro := provs.local(p.get("plantilla") or "")) and otro["activo"]:
-            try:  # de cada servicio, o la instancia pública o la de aquí
-                await locales.desactivar(otro)
-            except (Fallo, DockerError) as e:
-                raise HTTPException(409, f"activado, pero {otro['nombre']} no se ha podido apagar: {e}")
-        if any(p["local"][k] != v for k, v in nuevo.items()):
-            p["local"] |= nuevo
-            provs.guardar()
-            if p["activo"]:  # van en el contenedor: hay que volver a crearlo
-                return {**provs.vista(p), **lanzar(f"Aplicar cambios a {p['nombre']}", lambda j: locales.activar(p, j))}
         return provs.vista(p)
 
     @r.delete("/proveedores/{pid}")
     @panel_only
     async def quitar(pid: str):
-        p = prov(pid)
-        try:
-            if p["tipo"] == "local":
-                await locales.quitar(p)
-        except (Fallo, DockerError) as e:
-            raise HTTPException(409, str(e))
+        prov(pid)
         provs.quitar(pid)
         pool.olvidar(pid)
-        consumo.olvidar(pid)
         return {"ok": True}
 
     @r.post("/proveedores/{pid}/probar")
     @panel_only
     async def probar(pid: str, request: Request):
         p, b = prov(pid), await json_body(request)
-        vid = b.get("titulo") or opts["titulos_prueba"][0]
+        vid = b.get("titulo") or PRUEBA
         if not isinstance(vid, str) or not PRUEBA_RE.match(vid):
             raise HTTPException(400, "título de prueba no válido")
         tipo = "series" if ":" in vid else "movie"
-        if p["tipo"] != "local":
-            return await pool.probar(p, tipo, vid)
-        if why := locales.ocupado(p):
-            raise HTTPException(409, why)
-        try:
-            async with locales.usando(p):
-                return await pool.probar(p, tipo, vid)
-        except Fallo as e:
-            raise HTTPException(409, str(e))
-
-    @r.post("/proveedores/{pid}/activar")
-    @panel_only
-    async def activar(pid: str):
-        p = prov(pid, local=True)
-        if why := locales.ocupado(p):
-            raise HTTPException(409, why)
-
-        async def tarea(j: Job):
-            await locales.activar(p, j)
-            otro = provs.publico(p["local"]["plantilla"])
-            if j.status == "ok" and otro and otro["activo"]:
-                provs.editar(otro["id"], {"activo": False}, FORMATOS)
-                pool.olvidar(otro["id"])
-        return lanzar(f"Activar {p['nombre']}", tarea)
-
-    @r.post("/proveedores/{pid}/desactivar")
-    @panel_only
-    async def desactivar(pid: str):
-        p = prov(pid, local=True)
-        try:
-            await locales.desactivar(p)
-        except (Fallo, DockerError) as e:
-            raise HTTPException(409, str(e))
-        return provs.vista(p)
-
-    @r.post("/proveedores/{pid}/medir")
-    @panel_only
-    async def medir(pid: str):
-        p = prov(pid, local=True)
-        if consumo.midiendo:
-            raise HTTPException(409, "ya se está midiendo")
-        if why := locales.ocupado(p):
-            raise HTTPException(409, why)
-        if await locales.estado(p) in ("no existe", "desconocido"):
-            raise HTTPException(409, "actívalo primero")
-        consumo.midiendo = pid
-        return lanzar(f"Medir {p['nombre']}", lambda j: consumo.medir(p, j))
-
-    @r.get("/proveedores/{pid}/pruebas")
-    @panel_only
-    async def pruebas(pid: str):
-        prov(pid, local=True)
-        return {"pruebas": consumo.pruebas.get(pid, [])}
-
-    @r.post("/medir-panel")
-    @panel_only
-    async def medir_panel():
-        if consumo.midiendo:
-            raise HTTPException(409, "ya se está midiendo")
-        consumo.midiendo = PANEL
-        return lanzar("Medir el panel", consumo.medir_panel)
+        return await pool.probar(p, tipo, vid)
 
     return r

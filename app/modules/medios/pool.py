@@ -96,8 +96,8 @@ def ordenar(opciones: list[dict], prefiere_pack: bool = False) -> list[dict]:
 
 
 class Pool:
-    def __init__(self, provs, opts: dict, http: httpx.AsyncClient, locales=None, clock=time.time, sleep=asyncio.sleep):
-        self.provs, self.opts, self.http, self.locales = provs, opts, http, locales
+    def __init__(self, provs, opts: dict, http: httpx.AsyncClient, clock=time.time, sleep=asyncio.sleep):
+        self.provs, self.opts, self.http = provs, opts, http
         self.clock, self.sleep = clock, sleep
         self.estados: dict[str, Estado] = {}
         self._cache: dict[tuple, tuple[float, list, int]] = {}
@@ -200,8 +200,6 @@ class Pool:
         hit = self._cache.get(k)
         if hit and self.clock() < hit[0]:
             return hit[1], hit[2], None, True
-        if self.locales and (why := self.locales.ocupado(p)):
-            raise Saltado(why)
         e = self.estado(p["id"])
         if e.hasta > self.clock():
             raise Saltado(f"apartado {max(1, round((e.hasta - self.clock()) / 60))} min más: {e.error}")
@@ -211,13 +209,8 @@ class Pool:
             await self.sleep(s)
         e.peticiones.append(self.clock())
         try:
-            if p["tipo"] == "local" and self.locales:
-                async with self.locales.usando(p):  # lo arranca si está parado
-                    t0 = time.monotonic()
-                    ops, inutiles = await self.streams(p, tipo, vid)
-            else:
-                t0 = time.monotonic()
-                ops, inutiles = await self.streams(p, tipo, vid)
+            t0 = time.monotonic()
+            ops, inutiles = await self.streams(p, tipo, vid)
         except Fallo as f:
             self.fallo(p, f)
             raise
@@ -290,7 +283,7 @@ class Pool:
             toca = []
             for p in self.provs.activos():
                 e = self.estado(p["id"])
-                if e.hasta > ahora or (self.locales and not self.locales.vigilable(p)):
+                if e.hasta > ahora:
                     continue
                 if e.visto is None or ahora - e.visto >= cada or (e.fallos_manifest and not e.caido):
                     toca.append(p)
