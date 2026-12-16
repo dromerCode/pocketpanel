@@ -111,6 +111,14 @@ def test_packs(nombre, pack):
     assert es_pack(nombre) == pack
 
 
+@pytest.mark.parametrize("nombre, pack", [
+    ("Night.of.the.Living.Dead.1968.1080p", None), ("X [1950 BDRemux 1080p] [Criterion Collection]", None),
+    ("X.1950.Criterion.Collection.1080p", None), ("Horror Movies Collection (2026) [27 Movies]", "varias"),
+    ("X Trilogy 1080p", "varias"), ("Trilogía X", "varias"), ("Top 263 movies", "varias")])
+def test_film_collections(nombre, pack):
+    assert parsear("torrentio", {"streams": [{"infoHash": A, "title": nombre}]}, "movie")[0][0]["pack"] == pack
+
+
 def test_quality():
     assert calidad("X.2020.1080p.BluRay") == "1080p" and calidad("X 4K UHDremux") == "2160p"
     assert calidad("X.2020.HDCAM.1080p") == "cam" and calidad("", "", "Torrentio\n720p") == "720p"

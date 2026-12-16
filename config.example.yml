@@ -122,6 +122,7 @@ modules:
     carpeta_peliculas: Películas
     carpeta_series: Series
     categoria: medios
+    idiomas_vo: [ja, ko, zh, th]  # en versión original con subtítulos, y el anime siempre; el resto, en doblaje
     apagar_min: 10             # proveedores locales bajo demanda: se apagan tras estos minutos sin uso
     ram_reposo_mb: 50          # presupuesto de RAM: si lo medido pasa de aquí, sale en rojo
     ram_uso_mb: 300

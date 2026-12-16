@@ -73,11 +73,15 @@ POCOS = 5  # con menos seeds que estos, puede no terminar nunca
 
 
 def ordenar(opciones: list[dict], prefiere_pack: bool = False) -> list[dict]:
-    """Sin seeds, al final. Luego lo que se ha pedido (episodio suelto o pack), que tenga seeds de sobra, la calidad
-    (1080p primero) y los seeds: un 1080p con un seed no va delante de un 720p con veinte."""
+    """Sin seeds, al final. Luego el idioma (ver perfiles.marcar), lo que se ha pedido (episodio suelto o pack), que
+    tenga seeds de sobra, la calidad (1080p primero) y los seeds: un 1080p con un seed no va delante de un 720p con
+    veinte. El idioma manda sobre el pack: en castellano, muchas series solo están por temporadas."""
     def clave(o):
         pack = {None: 2, "temporada": 0, "varias": 1}[o["pack"]] if prefiere_pack else {None: 0}.get(o["pack"], 1)
-        return (o["seeds"] == 0, o["calidad"] == "cam", pack, (o["seeds"] or POCOS) < POCOS,
+        puesto = o.get("puesto", 0)
+        if o["pack"] and not prefiere_pack and o.get("necesita_subs") is None:
+            puesto += 1  # bajarse una temporada entera por unos subtítulos que a lo mejor no están, no
+        return (o["seeds"] == 0, o["calidad"] == "cam", puesto, pack, (o["seeds"] or POCOS) < POCOS,
                 ORDEN_CALIDAD.get(o["calidad"], 4), -(o["seeds"] or 0))
     return sorted(opciones, key=clave)
 

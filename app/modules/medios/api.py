@@ -9,14 +9,17 @@ from ...apikeys import panel_only
 from ...core import json_body
 from ...docker_api import DockerError
 from ...jobs import Job
+from ...secrets import load_secrets
 from . import PRUEBA_RE
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
 from .consumo import PANEL, Consumo
 from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir
 from .locales import LOCALES, MODOS, Locales, plantilla, puerto_libre
 from .parsers import FORMATOS
+from .perfiles import PERFILES, decidir, marcar
 from .pool import Fallo, Pool, ordenar
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
+from .tmdb import Tmdb, TmdbError
 
 MAX_TAREAS = 20
 
@@ -63,6 +66,7 @@ def setup(ctx) -> APIRouter:
     locales.pool = pool
     consumo = Consumo(ctx.docker, locales, pool, opts, ctx.cfg.data_dir)
     cine = Cinemeta(http)
+    tmdb = Tmdb(http, load_secrets(ctx.cfg.data_dir).get("medios", {}).get("tmdb_key") or "")
     opciones = Opciones()
     tareas: dict[str, Job] = {}
     vivas: set[asyncio.Task] = set()  # asyncio solo guarda referencias débiles a las tareas
@@ -95,6 +99,26 @@ def setup(ctx) -> APIRouter:
         except CinemetaError as e:
             raise HTTPException(502, str(e))
 
+    async def perfil_de(tipo: str, iid: str, pedido: str = "auto") -> dict:
+        """El perfil de idioma de un título: el que se pide o, en automático, el que toca por su idioma original."""
+        if pedido not in (*PERFILES, "auto"):
+            raise HTTPException(400, "perfil tiene que ser auto, doblaje o vos")
+        info = None
+        if not tmdb.clave:
+            auto, motivo = "doblaje", "sin clave de TMDB no se sabe el idioma original"
+        else:
+            try:
+                info = await tmdb.original(tipo, iid)
+                auto, motivo = decidir(info, opts["idiomas_vo"])
+            except TmdbError as e:
+                auto, motivo = "doblaje", str(e)
+        manual = pedido != "auto"
+        return {"id": pedido if manual else auto, "manual": manual, "motivo": motivo,
+                "idioma_original": info["idioma"] if info else None}
+
+    def por_idioma(todas: list[dict], perfil: dict) -> list[dict]:
+        return marcar(todas, perfil["id"], perfil["idioma_original"], opts["grupos_solo_ingles"])
+
     def qbit():
         if not ctx.downloads_qbit:
             raise HTTPException(409, SIN_QBIT)
@@ -104,7 +128,7 @@ def setup(ctx) -> APIRouter:
         """Una opción como la ven la app y el bot: con su código, sin los trackers."""
         return {"opcion": opciones.guardar(o, t, temporada, episodio),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
-                                     "proveedores", "fuente")}}
+                                     "proveedores", "fuente", "grupo", "necesita_subs")}}
 
     # ---------- buscar y descargar (también con una clave de API) ----------
 
@@ -125,12 +149,16 @@ def setup(ctx) -> APIRouter:
 
     @r.get("/titulo/{tipo}/{iid}")
     async def titulo(tipo: str, iid: str):
-        return await titulo_de(tipo, iid)
+        t = await titulo_de(tipo, iid)
+        return {**t, "perfil": await perfil_de(tipo, iid)}
 
     @r.get("/opciones")
     async def ver_opciones(tipo: str, id: str, temporada: int | None = None, episodio: int | None = None,
-                           limite: int = 5):
-        """Película: tipo e id. Episodio: además, temporada y episodio. Temporada entera: sin episodio."""
+                           limite: int = 5, perfil: str = "auto"):
+        """Película: tipo e id. Episodio: además, temporada y episodio. Temporada entera: sin episodio.
+        perfil: auto, doblaje o vos (versión original con subtítulos)."""
+        if perfil not in (*PERFILES, "auto"):
+            raise HTTPException(400, "perfil tiene que ser auto, doblaje o vos")
         t = await titulo_de(tipo, id)
         vid, entera = id, False
         if tipo == "series":
@@ -146,36 +174,39 @@ def setup(ctx) -> APIRouter:
             temporada = episodio = None
         if not provs.activos():
             raise HTTPException(409, "no hay ningún proveedor activo: añade uno en ⚙ → Medios")
-        todas, quien = await pool.buscar(tipo, vid)
+        (todas, quien), idioma = await asyncio.gather(pool.buscar(tipo, vid), perfil_de(tipo, id, perfil))
         if entera:
             todas = [o for o in todas if o["pack"]]
-        mejores = ordenar(todas, prefiere_pack=entera)[:max(1, min(limite, 50))]
+        mejores = ordenar(por_idioma(todas, idioma), prefiere_pack=entera)[:max(1, min(limite, 50))]
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
-                "episodio": episodio, "total": len(todas), "proveedores": quien,
+                "episodio": episodio, "perfil": idioma, "total": len(todas), "proveedores": quien,
                 "opciones": [publica(o, t, temporada, episodio) for o in mejores]}
 
     @r.post("/anadir")
     async def anadir_opcion(request: Request):
-        """{"opcion": código, "pack": true si ya se ha confirmado que baja la temporada entera}."""
+        """{"opcion": código, "pack": true si ya se ha confirmado que baja entero}."""
         b = await json_body(request)
         x = opciones.get(b.get("opcion"))
         if not x:
             raise HTTPException(410, "esa opción ha caducado: vuelve a buscar")
-        if x["opcion"]["pack"] and x["episodio"] is not None and b.get("pack") is not True:
-            raise HTTPException(409, "es un pack: se descargaría entero, no solo ese episodio. Confírmalo con pack=true")
+        peli = x["titulo"]["tipo"] == "movie"
+        if x["opcion"]["pack"] and (peli or x["episodio"] is not None) and b.get("pack") is not True:
+            raise HTTPException(409, f"es un pack: se descargaría entero, no solo {'esa película' if peli else 'ese episodio'}. "
+                                     "Confírmalo con pack=true")
         try:
             return await anadir(qbit(), opts, x)
         except DownloadsError as e:
             raise HTTPException(502, str(e))
 
-    async def por_episodios(j: Job, t: dict, temporada: int, eps: list[dict]):
+    async def por_episodios(j: Job, t: dict, temporada: int, eps: list[dict], perfil: dict):
         bien, mal = 0, []
         try:
             for e in eps:
                 n = e["episodio"]
                 etiqueta = f"{temporada}x{n:02d}"
                 todas, _ = await pool.buscar("series", f"{t['id']}:{temporada}:{n}", esperar=True)
-                o = next((o for o in ordenar(todas) if not o["pack"] and o["seeds"] != 0 and o["calidad"] != "cam"), None)
+                o = next((o for o in ordenar(por_idioma(todas, perfil))
+                          if not o["pack"] and o["seeds"] != 0 and o["calidad"] != "cam"), None)
                 if not o:
                     mal.append(etiqueta)
                     j.log(f"{etiqueta}: no hay ninguna opción con seeds")
@@ -187,7 +218,7 @@ def setup(ctx) -> APIRouter:
                     j.log(f"{etiqueta}: {err}")
                     continue
                 bien += 1
-                j.log(f"{etiqueta}: {o['nombre']}")
+                j.log(f"{etiqueta}: {o['nombre']}" + (" (necesita subs)" if o["necesita_subs"] else ""))
             j.log(f"{bien} de {len(eps)} añadidos" + (f". Faltan: {', '.join(mal)}" if mal else ""))
             j.status = "ok" if bien else "failed"
         except Exception as e:  # noqa: BLE001 — que la tarea no se quede «en marcha» para siempre
@@ -196,7 +227,7 @@ def setup(ctx) -> APIRouter:
 
     @r.post("/temporada")
     async def temporada_entera(request: Request):
-        """Episodio a episodio, cuando no hay pack: elige la mejor opción de cada uno. {"id", "temporada"}."""
+        """Episodio a episodio, cuando no hay pack: elige la mejor opción de cada uno. {"id", "temporada", "perfil"}."""
         b = await json_body(request)
         qbit()
         t = await titulo_de("series", str(b.get("id") or ""))
@@ -206,10 +237,11 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(404, "esa temporada no existe o no se ha emitido")
         if not provs.activos():
             raise HTTPException(409, "no hay ningún proveedor activo: añade uno en ⚙ → Medios")
+        perfil = await perfil_de("series", t["id"], b.get("perfil") or "auto")
         nombre = f"{t['titulo']} T{temp['temporada']}"
         if any(j.status == "running" and j.name == nombre for j in tareas.values()):
             raise HTTPException(409, "ya se está añadiendo esa temporada")
-        return lanzar(nombre, lambda j: por_episodios(j, t, temp["temporada"], eps))
+        return lanzar(nombre, lambda j: por_episodios(j, t, temp["temporada"], eps, perfil))
 
     @r.get("/descargas")
     async def descargas():

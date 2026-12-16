@@ -5,6 +5,8 @@ import { idioma, luz, resumen } from "./comun.js";
 
 const $ = (id) => document.getElementById(id);
 let tipo = "todo";
+let perfil = "auto";   // auto | doblaje | vos
+let repetir = null;    // vuelve a pedir las opciones que se están viendo (al cambiar de idioma)
 let turno = 0;      // la última búsqueda manda: lo que llegue tarde de otra se ignora
 let timer = null;
 let resultados = [];
@@ -13,9 +15,17 @@ const pinta = (...n) => $("med-body").replaceChildren(...n.flat().filter(Boolean
 const aviso = (t, bad = false) => el("p", { class: bad ? "form-error" : "muted small" }, t);
 const nombre = (t) => (t.anio ? `${t.titulo} (${t.anio})` : t.titulo);
 
+/** Vuelve a algo que ya se tenía, sin esperar a nada. */
+function ir(nodos) {
+  turno++;
+  repetir = null;
+  pinta(nodos);
+}
+
 /** Hace `fn` y pinta lo que devuelva, salvo que mientras tanto se haya pedido otra cosa. */
 async function paso(espera, fn) {
   const mio = ++turno;
+  repetir = null;
   pinta(aviso(espera));
   try {
     const nodos = await fn();
@@ -42,7 +52,7 @@ function lista() {
         el("span", { class: "muted small" }, [t.anio, t.tipo === "movie" ? "película" : "serie"].filter(Boolean).join(" · ")))))));
 }
 
-const volver = () => el("button", { class: "btn btn-sm", onclick: () => { turno++; pinta(lista()); } }, "← Resultados");
+const volver = () => el("button", { class: "btn btn-sm", onclick: () => ir(lista()) }, "← Resultados");
 
 function buscar(q) {
   resultados = [];
@@ -72,22 +82,37 @@ function serie(t) {
   };
   sel.onchange = pon;
   pon();
-  return [el("div", { class: "med-cab" }, volver(), el("b", {}, nombre(t)), sel), eps];
+  return [el("div", { class: "med-cab" }, volver(), el("b", {}, nombre(t)), sel),
+    t.perfil ? aviso(`En automático, ${porque(t.perfil)}`) : null, eps].filter(Boolean);
 }
 
 /* ---------- Opciones ---------- */
 
-function tamano(o) {
-  if (!o.tamano) return "tamaño desconocido";
-  // En un pack, casi todos dicen lo que ocupa el episodio, no lo que se va a bajar
-  return o.pack && o.tamano_de === "archivo" ? `${fmtBytes(o.tamano)} por episodio` : fmtBytes(o.tamano);
+const PERFIL = { doblaje: "Doblaje", vos: "VO + subs" };
+
+/** «VO + subs: anime», para que se sepa qué se ha elegido y por qué. */
+const porque = (p) => (p.manual ? `${PERFIL[p.id]}, elegido a mano (${p.motivo})` : `${PERFIL[p.id]}: ${p.motivo}`);
+
+const GRUPO = { solo_ingles: "solo inglés", doblaje: "doblada", otro: "otro idioma" };
+
+function marcas(o) {
+  return [
+    GRUPO[o.grupo] ? el("span", { class: "badge warn" }, GRUPO[o.grupo]) : null,
+    o.necesita_subs ? el("span", { class: "badge warn" }, "necesita subs") : null,
+    o.necesita_subs === null ? el("span", { class: "badge" }, "puede traer subs en español") : null];
 }
 
-function opcion(o, episodio) {
-  const datos = [tamano(o), o.seeds == null ? "seeds desconocidos" : `${o.seeds} ${o.seeds === 1 ? "seed" : "seeds"}`, o.proveedores.join(", ")];
+function tamano(o, peli) {
+  if (!o.tamano) return "tamaño desconocido";
+  // En un pack, casi todos dicen lo que ocupa el episodio, no lo que se va a bajar
+  return o.pack && o.tamano_de === "archivo" ? `${fmtBytes(o.tamano)} ${peli ? "esta película" : "por episodio"}` : fmtBytes(o.tamano);
+}
+
+function opcion(o, episodio, peli) {
+  const datos = [tamano(o, peli), o.seeds == null ? "seeds desconocidos" : `${o.seeds} ${o.seeds === 1 ? "seed" : "seeds"}`, o.proveedores.join(", ")];
   const btn = el("button", { class: "btn btn-sm btn-primary", onclick: async () => {
-    if (o.pack && episodio != null
-      && !confirm("Este torrent es un pack: se descargará entero, no solo el episodio que has elegido.\n\n¿Añadirlo?")) return;
+    if (o.pack && (peli || episodio != null)
+      && !confirm(`Este torrent es un pack: se descargará entero, no solo ${peli ? "la película" : "el episodio"} que has elegido.\n\n¿Añadirlo?`)) return;
     btn.disabled = true;
     try {
       const r = await api("/api/medios/anadir", { method: "POST", body: { opcion: o.opcion, pack: !!o.pack } });
@@ -103,8 +128,9 @@ function opcion(o, episodio) {
     el("div", { class: "med-nombre" }, o.nombre),
     el("div", { class: "med-marcas" },
       el("span", { class: "badge" }, o.calidad === "cam" ? "grabada en cine" : o.calidad || "calidad desconocida"),
-      o.pack ? el("span", { class: "badge warn" }, o.pack === "varias" ? "varias temporadas" : "temporada completa") : null,
+      o.pack ? el("span", { class: "badge warn" }, o.pack === "varias" ? (peli ? "varias películas" : "varias temporadas") : "temporada completa") : null,
       o.idiomas.map((k) => el("span", { class: "badge ok" }, idioma(k))),
+      ...marcas(o),
       o.subs.length ? el("span", { class: "badge" }, `subs: ${o.subs.map(idioma).join(", ")}`) : null),
     el("div", { class: "med-pie" }, el("span", { class: "muted small mono" }, datos.join(" · ")), btn));
 }
@@ -121,7 +147,7 @@ function porEpisodios(t, temporada) {
   return el("button", { class: "btn", onclick: async () => {
     if (!confirm(`Se buscará cada episodio de la temporada ${temporada} y se añadirá la mejor opción de cada uno, sin preguntar.\n\n¿Seguir?`)) return;
     try {
-      const { tarea } = await api("/api/medios/temporada", { method: "POST", body: { id: t.id, temporada } });
+      const { tarea } = await api("/api/medios/temporada", { method: "POST", body: { id: t.id, temporada, perfil } });
       watchJob(`/api/medios/tareas/${tarea}`, `${t.titulo}, temporada ${temporada}`,
         { ok: ["Terminado", true], failed: ["No se ha añadido nada", false] }, descargas);
     } catch (e) {
@@ -130,24 +156,28 @@ function porEpisodios(t, temporada) {
   } }, "Añadir episodio a episodio");
 }
 
-function verOpciones(t, temporada, episodio) {
-  const q = new URLSearchParams({ tipo: t.tipo, id: t.id });
+function verOpciones(t, temporada, episodio, limite = 5) {
+  const q = new URLSearchParams({ tipo: t.tipo, id: t.id, perfil, limite });
   if (temporada != null) q.set("temporada", temporada);
   if (episodio != null) q.set("episodio", episodio);
-  return paso("Preguntando a los proveedores… Si hay uno parado, tarda lo que tarde en arrancar.", async () => {
+  const p = paso("Preguntando a los proveedores… Si hay uno parado, tarda lo que tarde en arrancar.", async () => {
     const r = await api(`/api/medios/opciones?${q}`);
     const entera = t.tipo === "series" && episodio == null;
     const que = temporada == null ? "" : entera ? ` · temporada ${temporada}` : ` · ${temporada}x${String(episodio).padStart(2, "0")}`;
     const atras = t.tipo === "movie" ? volver()
-      : el("button", { class: "btn btn-sm", onclick: () => { turno++; pinta(serie(t)); } }, "← Episodios");
+      : el("button", { class: "btn btn-sm", onclick: () => ir(serie(t)) }, "← Episodios");
     return [
       el("div", { class: "med-cab" }, atras, el("b", {}, nombre(r.titulo) + que)),
-      r.opciones.length ? el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, episodio)))
+      aviso(porque(r.perfil)),
+      r.opciones.length ? el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, episodio, t.tipo === "movie")))
         : aviso(entera ? "No hay ningún pack con la temporada entera." : "No hay ninguna opción."),
-      r.total > r.opciones.length ? aviso(`Las ${r.opciones.length} mejores de ${r.total}.`) : null,
+      r.total > r.opciones.length ? el("div", { class: "med-pie" }, aviso(`Las ${r.opciones.length} mejores de ${r.total}.`),
+        limite < 50 ? el("button", { class: "btn btn-sm", onclick: () => verOpciones(t, temporada, episodio, 50) }, "Ver más") : null) : null,
       entera ? porEpisodios(t, temporada) : null,
       quien(r.proveedores)];
   });
+  repetir = () => verOpciones(t, temporada, episodio, limite);
+  return p;
 }
 
 /* ---------- Descargas ---------- */
@@ -199,6 +229,13 @@ export function init() {
     tipo = b.dataset.tipo;
     for (const x of $("med-tipo").children) x.classList.toggle("active", x === b);
     if ($("med-q").value.trim()) $("med-form").requestSubmit();
+  };
+  $("med-perfil").onclick = (e) => {
+    const b = e.target.closest("[data-perfil]");
+    if (!b) return;
+    perfil = b.dataset.perfil;
+    for (const x of $("med-perfil").children) x.classList.toggle("active", x === b);
+    repetir?.();
   };
 }
 

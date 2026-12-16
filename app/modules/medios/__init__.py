@@ -28,6 +28,11 @@ def validate(m: dict) -> dict:
     for t in m["titulos_prueba"]:
         if not isinstance(t, str) or not PRUEBA_RE.match(t):
             raise ValueError(f"titulos_prueba: «{t}» no es tt0000000 (película) ni tt0000000:1:1 (episodio)")
+    for k in m["idiomas_vo"]:
+        if not isinstance(k, str) or not re.match(r"^[a-z]{2}\Z", k):
+            raise ValueError(f"idiomas_vo: «{k}» no es un código de dos letras (ja, ko…)")
+    if any(not isinstance(g, str) or not g.strip() for g in m["grupos_solo_ingles"]):
+        raise ValueError("grupos_solo_ingles: un nombre por línea")
     return m
 
 
@@ -44,6 +49,13 @@ MODULE = Module(
         field("carpeta_peliculas", "Subcarpeta de películas", default="Películas"),
         field("carpeta_series", "Subcarpeta de series", default="Series"),
         field("categoria", "Categoría en qBittorrent", default="medios", required=True),
+        field("tmdb_key", "API key de TMDB", "secret",
+              help="Para saber el idioma original y elegir solo entre doblaje y VO + subs. Gratis en "
+                   "themoviedb.org → Ajustes → API; vale la clave o el token de lectura"),
+        field("idiomas_vo", "Idiomas que prefieres en VO + subs", "list", default=["ja", "ko", "zh", "th"],
+              help="Códigos de dos letras, uno por línea. El anime va siempre en VO + subs; el resto, en doblaje"),
+        field("grupos_solo_ingles", "Grupos que solo traen subtítulos en inglés", "list",
+              default=["SubsPlease", "HorribleSubs", "Yameii"], help="Uno por línea. En VO + subs salen más abajo"),
         field("timeout", "Espera máxima por proveedor (segundos)", "int", default=8,
               help="Cada proveedor puede tener la suya"),
         field("cache_min", "Recordar los resultados (minutos)", "int", default=12),

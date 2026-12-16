@@ -5,7 +5,7 @@ Solo interesan los que traen infoHash: los que dan una URL necesitan un servicio
 
 Una opción: hash, nombre (el del torrent), archivo, tamano (bytes), tamano_de ("archivo" | "torrent"), seeds (None =
 no lo dice), calidad, idiomas (audio), subs, trackers, fuente (de dónde lo saca el addon) y pack:
-None (un episodio o una película), "temporada" o "varias" (más de una temporada)."""
+None (un episodio o una película), "temporada" o "varias" (más de una temporada, o una colección de películas)."""
 import re
 from urllib.parse import urlsplit
 
@@ -29,9 +29,14 @@ NOMBRES = {"english": "en", "spanish": "es", "latino": "lat", "french": "fr", "g
            "thai": "th", "polish": "pl", "dutch": "nl", "turkish": "tr", "ukrainian": "uk"}
 EN_NOMBRE = [(re.compile(p, re.I), k) for p, k in (
     (r"\b(castellano|español|espanol|spa(nish)?)\b", "es"), (r"\b(latino|lat)\b", "lat"),
-    (r"\b(ingl[eé]s|english|eng)\b", "en"))]
+    (r"\b(ingl[eé]s|english|eng)\b", "en"), (r"\b(japon[eé]s|japanese|jpn|jap)\b", "ja"),
+    (r"\b(coreano|korean|kor)\b", "ko"), (r"\b(chino|chinese|mandarin)\b", "zh"))]
 SUB_ES = re.compile(r"\b(vose|subs?[ ._-]*(esp|español|espanol|castellano|spa(nish)?|es)|(esp|spa(nish)?)[ ._-]*subs?)\b",
                     re.I)
+SUB_EN = re.compile(r"\b(esubs?|(english|eng)[ -]*subs?(titles?|bed)?|subs?[ -]*(english|eng))\b", re.I)
+LATINO = re.compile(r"\b(español|espanol|spanish|spa)[ -]*(latino|lat)\b", re.I)
+# Donde acaba el título y empieza lo demás: el año, la temporada o el episodio
+MARCA = re.compile(r"\b(19|20)\d\d\b|\bs\d{1,2}\b|\bs\d{1,2}[ -]*e\d|\b\d{1,2}x\d{2,3}\b|\b(temporada|season)\b", re.I)
 
 CALIDAD = [(re.compile(p, re.I), k) for p, k in (
     (r"\b(cam(rip)?|hd-?cam|hd-?ts|telesync|telecine|screener|dvdscr)\b", "cam"),
@@ -44,6 +49,8 @@ EPISODIO = re.compile(r"\bs(\d{1,2})[ ._-]*e(\d{1,3})(?:\s*-\s*e?(\d{1,3}))?|\b(
 TEMPORADAS = re.compile(r"\bs(\d{1,2})\s*-\s*s?(\d{1,2})\b|\b(?:seasons?|temporadas?)[ ._:-]*(\d{1,2})\s*(?:-|a|to)\s*(\d{1,2})\b", re.I)
 SUELTO = re.compile(r"\.(mkv|mp4|avi|m4v|ts)$", re.I)                   # el torrent es un solo archivo
 ANIME = re.compile(r"\s-\s(\d{2,4})(v\d)?(?=\s*(\(|\[|$))")            # «[Grupo] Título - 01 (1080p)»
+COLECCION = re.compile(r"(?<!criterion )\bcollection\b|\b(colecci[oó]n|(tri|quadri|tetra|duo)log(y|[ií]a)|antholog(y|[ií]a)|"
+                       r"filmograph?[iíy]a?|\d+[ -]*(movies|films|pel[ií]culas))\b", re.I)
 SERIE_ENTERA = re.compile(r"\b(complete[ ._-]*series|serie[ ._-]*completa|all[ ._-]*seasons)\b", re.I)
 
 
@@ -72,9 +79,18 @@ def banderas(texto: str) -> list[str]:
     return out
 
 
+def sin_titulo(nombre: str) -> str:
+    """Lo que va detrás del título, y lo que vaya entre corchetes: «The Spanish Apartment 2002» no está en español."""
+    m = MARCA.search(nombre)
+    if not m:
+        return nombre
+    return " ".join([*re.findall(r"[\[(]([^\])]*)[\])]", nombre[:m.start()]), nombre[m.start():]])
+
+
 def idiomas_del_nombre(nombre: str) -> list[str]:
-    sin_subs = SUB_ES.sub(" ", re.sub(r"[._]", " ", nombre or ""))  # «Sub Esp» no es audio en español
-    return [k for rx, k in EN_NOMBRE if rx.search(sin_subs)]
+    n = sin_titulo(re.sub(r"[._]", " ", nombre or ""))
+    n = LATINO.sub("latino", SUB_EN.sub(" ", SUB_ES.sub(" ", n)))  # «Sub Esp» no es audio en español
+    return [k for rx, k in EN_NOMBRE if rx.search(n)]
 
 
 def es_pack(nombre: str) -> str | None:
@@ -87,6 +103,11 @@ def es_pack(nombre: str) -> str | None:
         ultimo = m[3] or m[6]
         return "temporada" if ultimo and int(ultimo) > int(m[2] or m[5]) else None
     return None if SUELTO.search(nombre or "") or ANIME.search(n) else "temporada"
+
+
+def es_coleccion(nombre: str) -> str | None:
+    """Solo para películas: un torrent con muchas («Trilogy», «27 Movies»). «Criterion Collection» es una edición."""
+    return "varias" if COLECCION.search(re.sub(r"[._]", " ", nombre or "")) else None
 
 
 def trackers(sources) -> list[str]:
@@ -224,13 +245,15 @@ def parsear(formato: str, data, tipo: str) -> tuple[list[dict], int]:
         nombre = " ".join(o["nombre"].split())[:300] or h
         texto = f"{nombre} {o['archivo']}"
         subs = list(dict.fromkeys(o["subs"] + (["es"] if SUB_ES.search(re.sub(r"[._]", " ", texto)) else [])))
-        del_nombre = idiomas_del_nombre(texto)
+        del_nombre = list(dict.fromkeys(idiomas_del_nombre(nombre) + idiomas_del_nombre(o["archivo"])))
         idiomas = list(dict.fromkeys(o["idiomas"] + del_nombre))
         if "es" in subs and "es" not in del_nombre and "es" not in o["subs"]:
             idiomas = [k for k in idiomas if k != "es"]  # «Sub Esp»: la bandera 🇪🇸 es por los subtítulos
+        if "lat" in del_nombre and "es" not in del_nombre:
+            idiomas = [k for k in idiomas if k != "es"]  # «Español Latino»: la bandera 🇪🇸 es por «Español»
         out.append({"hash": h, "nombre": nombre, "archivo": o["archivo"][:300], "tamano": o["tamano"],
                     "tamano_de": o["tamano_de"], "seeds": o["seeds"], "fuente": o["fuente"][:80],
                     "calidad": calidad(nombre, o["archivo"], str(s.get("name") or "")),
                     "idiomas": idiomas, "subs": subs, "trackers": trackers(s.get("sources")),
-                    "pack": es_pack(nombre) if tipo == "series" else None})
+                    "pack": es_pack(nombre) if tipo == "series" else es_coleccion(nombre)})
     return out, inutiles

@@ -193,6 +193,13 @@ function anadir(d) {
         campo("Otro addon de Stremio que dé torrents", url), el("button", { class: "btn btn-sm" }, "Añadir"))));
 }
 
+/** Lo que piden sus condiciones de uso: el logo, tal cual, y este aviso (en inglés, literal). */
+function tmdb() {
+  return el("div", { class: "med-tmdb" },
+    el("a", { href: "https://www.themoviedb.org", target: "_blank", rel: "noopener" }, el("img", { src: new URL("tmdb.svg", import.meta.url).href, alt: "TMDB" })),
+    el("p", { class: "muted small" }, "This product uses the TMDB API but is not endorsed or certified by TMDB."));
+}
+
 async function cargar() {
   const mia = box;
   if (!mia) return;
@@ -200,7 +207,7 @@ async function cargar() {
     const d = await api(URLP);
     if (mia !== box) return;
     mia.replaceChildren(el("h2", { class: "section-title" }, "Proveedores"),
-      ...d.proveedores.map((p) => ficha(p, d)), anadir(d), total(d));
+      ...d.proveedores.map((p) => ficha(p, d)), anadir(d), total(d), tmdb());
   } catch (e) {
     mia.replaceChildren(el("p", { class: "form-error" }, e.message));
   }

@@ -146,6 +146,14 @@ def test_pack_for_one_episode_needs_confirmation(panel):
     assert panel.qbit.puestos[0][2] == "/downloads/Series/Pioneer One/Season 01"
 
 
+def test_film_collection_needs_confirmation(panel):
+    con_torrentio(panel, [stream(H1, "Horror Collection [27 Movies] 1080p")])
+    o = panel.get("/api/medios/opciones", params={"tipo": "movie", "id": "tt0063350"}).json()["opciones"][0]
+    r = panel.post("/api/medios/anadir", json={"opcion": o["opcion"]})
+    assert r.status_code == 409 and "no solo esa película" in r.json()["detail"] and not panel.qbit.puestos
+    assert panel.post("/api/medios/anadir", json={"opcion": o["opcion"], "pack": True}).status_code == 200
+
+
 def test_whole_season_looks_for_packs_in_the_first_episode(panel):
     con_torrentio(panel, [stream(H1, "Pioneer.One.S01E01.1080p", seeds=90), stream(H2, "Pioneer.One.S01-03.1080p", seeds=5)])
     r = panel.get("/api/medios/opciones", params={"tipo": "series", "id": "tt1748166", "temporada": 1}).json()
