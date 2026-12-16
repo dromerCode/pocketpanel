@@ -111,5 +111,6 @@ MODULE = Module(
          "botón de diagnóstico y resumen diario por push.",
     order=40,
     options=OPTIONS, validate=normalize,
+    api_keys=False,  # la IA del servidor ejecuta órdenes en el host: solo desde el panel
     fields=[field("diagnosis", "Prompt del diagnóstico", help="Vacío = uno genérico")],
 )

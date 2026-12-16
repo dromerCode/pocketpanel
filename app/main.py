@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import auth, modules
+from .apikeys import ANY, CORE, ApiKeys, scope as key_scope
 from .catalog import CATALOG, GENERAL, secret_keys
 from .config import Config, ConfigError, saved_values, settings
 from .config_writer import apply_changes
@@ -116,7 +117,9 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cfg, app.state.ctx = cfg, ctx
-    authed = [Depends(auth.require_auth)]
+    app.state.apikeys = apikeys = ApiKeys(cfg.data_dir)
+    authed = [Depends(auth.require_auth)]       # la cookie o una clave de API que valga para esa ruta
+    session = [Depends(auth.require_session)]   # solo la cookie: nunca con una clave de API
 
     @app.exception_handler(SSHError)
     @app.exception_handler(DockerError)
@@ -156,6 +159,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
                 "deps_pending": ctx.deps_pending, **{k: v for k, v in ctx.info.items() if k in enabled}}
 
     @app.get("/api/system", dependencies=authed)
+    @key_scope(CORE)
     async def system():
         r, containers = await ctx.sampler.sample()
         r = dict(r)
@@ -165,7 +169,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
 
     procs = Processes(ctx.ssh, ctx.docker)
 
-    @app.get("/api/processes", dependencies=authed)
+    @app.get("/api/processes", dependencies=authed)  # sin clave de API: las líneas de comando pueden llevar secretos
     async def processes(sort: str = "cpu", q: str = ""):
         return await procs.sample(sort, q)
 
@@ -181,6 +185,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     units_now = Shared(systemd.units)  # como los contenedores: una consulta compartida entre pantallas
 
     @app.get("/api/units", dependencies=authed)
+    @key_scope(CORE)
     async def units():
         return await units_now.get()
 
@@ -199,10 +204,12 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     tailscale_now = Shared(_tailscale, ttl=15)
 
     @app.get("/api/tailscale", dependencies=authed)
+    @key_scope(CORE)
     async def tailscale():
         return await tailscale_now.get()
 
     @app.get("/api/disks/health", dependencies=authed)
+    @key_scope(CORE)
     async def disk_health(fresh: bool = False):
         try:
             h = await ctx.health.health(max_age=0 if fresh else EVERY)
@@ -245,6 +252,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     ctx.container_action = container_action
 
     @app.get("/api/containers", dependencies=authed)
+    @key_scope(CORE)
     async def containers():
         u = ctx.updater
         out = [dict(svc) for svc in await services_now.get()]
@@ -260,6 +268,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/history", dependencies=authed)
+    @key_scope(CORE)
     async def get_history(range: str = "1h"):
         span, bucket = RANGES.get(range, RANGES["1h"])
         return ctx.history.query(since=int(time.time()) - span, bucket=bucket)
@@ -399,7 +408,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         restart()
         return {"restart": True}
 
-    @app.put("/api/modules/{name}", dependencies=authed)
+    @app.put("/api/modules/{name}", dependencies=session)
     async def save_module(name: str, request: Request):
         if name not in CATALOG:
             raise HTTPException(404, "módulo desconocido")
@@ -453,10 +462,61 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         start_install([name])
         return {"ok": True}
 
-    @app.put("/api/settings", dependencies=authed)
+    @app.put("/api/settings", dependencies=session)
     async def save_settings(request: Request):
         b = await json_body(request)
         return _save(general=b.get("values") or {})
+
+    # ---------- Claves de API para agentes (app/apikeys.py) ----------
+
+    def key_scopes() -> list[dict]:
+        """Lo que puede llevar una clave: el estado del servidor y los módulos activos que se dejan, con lo que cada
+        uno quiera avisar al dárselo (ctx.key_notes)."""
+        out = [{"name": CORE, "icon": "◉", "title": "Estado del servidor",
+                "desc": "Leer CPU, memoria, discos, contenedores, servicios e historial"}]
+        return out + [{"name": m, "icon": modules.REGISTRY[m].icon, "title": modules.REGISTRY[m].title,
+                       "desc": modules.REGISTRY[m].desc, **ctx.key_notes.get(m, {})} for m in modules.MODULES
+                      if loaded(m) and modules.REGISTRY[m].api_keys]
+
+    @app.get("/api/keys", dependencies=session)
+    async def list_keys():
+        return {"keys": apikeys.list(), "scopes": key_scopes()}
+
+    @app.post("/api/keys", dependencies=session)
+    async def create_key(request: Request):
+        b = await json_body(request)
+        allowed = {s["name"] for s in key_scopes()}  # solo lo que está activo ahora
+        try:
+            entry, key = apikeys.create(b.get("name"), b.get("modules"), b.get("write", False),
+                                        b.get("anywhere", False), allowed)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(500, f"no se ha podido guardar ({e.strerror or e}): la clave no se ha creado")
+        return {**entry, "key": key}  # la única vez que sale entera
+
+    @app.delete("/api/keys/{kid}", dependencies=session)
+    async def revoke_key(kid: str):
+        try:
+            apikeys.revoke(kid)
+        except KeyError:
+            raise HTTPException(404, "esa clave ya no existe")
+        except OSError as e:
+            raise HTTPException(500, f"no se ha podido guardar ({e.strerror or e}): la clave NO está revocada y sigue "
+                                     "valiendo; arréglalo y vuelve a intentarlo")
+        return {"ok": True}
+
+    @app.get("/api/agent", dependencies=authed)
+    @key_scope(ANY)
+    async def agent(request: Request):
+        """Quién llama y qué puede hacer: para que un agente lo compruebe con su clave antes de empezar."""
+        k = request.state.api_key
+        if k is None:
+            return {"via": "panel", "server": cfg.name}
+        mods = [m for m in k["modules"] if m == CORE or loaded(m)]
+        notes = {m: ctx.key_notes[m]["note"] for m in mods if ctx.key_notes.get(m, {}).get("note")}
+        return {"via": "api_key", "server": cfg.name, "name": k["name"], "modules": mods, "write": k["write"],
+                "anywhere": k["anywhere"], "notes": notes}
 
     @app.websocket("/ws/unit-logs/{scope}/{unit}")
     async def ws_unit_logs(ws: WebSocket, scope: str, unit: str):

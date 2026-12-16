@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 
 from ... import auth
+from ...apikeys import panel_only
 from ...core import json_body
 from .client import NAME_RE, VERBS, NodeClient, NodeError
 from .keys import KeyStore
@@ -45,10 +46,12 @@ def setup(ctx) -> APIRouter:
             return {"ok": False, "kind": e.kind, "error": str(e)}
 
     @app.post("/api/servidores/remotes/test")
+    @panel_only  # lleva una clave de enlace a la dirección que se le dé
     async def test_remote(body: dict = Depends(json_body)):
         return await probe(body)
 
     @app.post("/api/servidores/remotes")
+    @panel_only  # guarda la clave de enlace de otro panel
     async def add_remote(body: dict = Depends(json_body)):
         if not body.get("force"):
             res = await probe({k: v for k, v in body.items() if k != "id"})
@@ -63,6 +66,7 @@ def setup(ctx) -> APIRouter:
         return out
 
     @app.put("/api/servidores/remotes/{rid}")
+    @panel_only  # guarda la clave de enlace de otro panel
     async def edit_remote(rid: str, body: dict = Depends(json_body)):
         fields = {k: body[k] for k in ("name", "url", "key", "open_url", "insecure") if k in body}
         try:
@@ -76,6 +80,7 @@ def setup(ctx) -> APIRouter:
         return out
 
     @app.delete("/api/servidores/remotes/{rid}")
+    @panel_only  # borra la conexión con otro panel
     async def del_remote(rid: str):
         if not remotes.remove(rid):
             raise HTTPException(404, "ese servidor no existe")
@@ -83,6 +88,7 @@ def setup(ctx) -> APIRouter:
         return {"ok": True}
 
     @app.post("/api/servidores/remotes/{rid}/move")
+    @panel_only  # reordena las conexiones
     async def move_remote(rid: str, body: dict = Depends(json_body)):
         try:
             remotes.move(rid, int(body.get("delta", 0)))
@@ -91,6 +97,7 @@ def setup(ctx) -> APIRouter:
         return {"ok": True}
 
     @app.post("/api/servidores/{rid}/containers/{name}/{verb}")
+    @panel_only  # actúa sobre otros paneles con su clave de enlace
     async def action(rid: str, name: str, verb: str):
         if verb not in VERBS:
             raise HTTPException(404, "acción desconocida")
@@ -114,10 +121,12 @@ def setup(ctx) -> APIRouter:
         return {"ok": True}
 
     @app.get("/api/servidores/keys")
+    @panel_only  # las claves de enlace solo se ven y se crean desde el panel
     async def list_keys():
         return keys.list()
 
     @app.post("/api/servidores/keys")
+    @panel_only  # una clave nunca crea otras claves
     async def new_key(body: dict = Depends(json_body)):
         try:
             entry, token = keys.create(body.get("name", ""), body.get("perm", "ver"))
@@ -126,6 +135,7 @@ def setup(ctx) -> APIRouter:
         return {**entry, "token": token}  # la única vez que sale
 
     @app.delete("/api/servidores/keys/{kid}")
+    @panel_only  # las claves de enlace solo se ven y se crean desde el panel
     async def del_key(kid: str):
         if not keys.revoke(kid):
             raise HTTPException(404, "esa clave no existe")

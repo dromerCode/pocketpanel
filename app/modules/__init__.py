@@ -5,6 +5,7 @@ import importlib
 import pkgutil
 from pathlib import Path
 
+from .. import apikeys
 from ..module import Module
 
 
@@ -56,7 +57,9 @@ def load(ctx) -> list:
             continue
         if ctx.deps:
             ctx.deps.activate(name)
-        routers.append(importlib.import_module(f"{__name__}.{name}.api").setup(ctx))
+        router = importlib.import_module(f"{__name__}.{name}.api").setup(ctx)
+        apikeys.mark_module(name, router, REGISTRY[name].api_keys)  # qué rutas puede dar una clave de API
+        routers.append(router)
     return routers
 
 
