@@ -124,15 +124,25 @@ def test_downloads_summary(tmp_path):
 
     class Q:
         async def torrents(self):
-            return [{"hash": "a" * 40, "name": "x", "done": False, "paused": False, "dl": 10},
-                    {"hash": "b" * 40, "name": "y", "done": False, "paused": True, "dl": 0},
-                    {"hash": "c" * 40, "name": "z", "done": True, "paused": False, "dl": 0}]
+            return ts
 
         async def transfer(self):
             return {"dl": 10, "up": 5}
 
+    def t(name, progress, dl=0, paused=False):
+        return {"hash": "a" * 40, "name": name, "progress": progress, "done": progress >= 1, "paused": paused, "dl": dl, "eta": 60}
+
     c.app.state.ctx.downloads_qbit = Q()
-    assert c.get("/api/downloads/summary").json() == {"active": 1, "paused": 1, "dl": 10, "up": 5, "error": None}
+    ts = [t("parada", .99), t("lenta", .2, 90), t("x", .5, 10), t("y", .9, paused=True), t("z", 1)]
+    s = c.get("/api/downloads/summary").json()
+    assert s == {"active": 3, "paused": 1, "dl": 10, "up": 5, "error": None, "can_pause": True, "can_resume": True,
+                 "now": {"name": "x", "progress": .5, "eta": 60, "paused": False}}  # baja y es la más avanzada
+    ts = [t("y", .9, paused=True)]
+    s = c.get("/api/downloads/summary").json()
+    assert s["now"]["name"] == "y" and s["now"]["paused"] and not s["can_pause"] and s["can_resume"]
+    ts = []
+    s = c.get("/api/downloads/summary").json()
+    assert s["now"] is None and not s["can_pause"] and not s["can_resume"]
 
 
 def test_ntfy_api(tmp_path):

@@ -165,6 +165,7 @@ export function sheet(icon, title, sub, ...body) {
   $("ms-title").textContent = title;
   $("ms-sub").textContent = sub || "";
   $("ms-body").replaceChildren(...body.filter((x) => x != null));
+  $("msheet").classList.remove("is-settings");
   $("msheet").hidden = false;
 }
 /** `keep`: deja en la dirección la parte abierta, para volver a ella cuando se recargue. */

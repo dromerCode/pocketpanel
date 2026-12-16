@@ -1,5 +1,15 @@
 <h2 class="section-title">Descargas</h2>
-<a id="dl-card" class="card card-link dl-card" href="#downloads">
-  <span id="dl-speeds" class="dl-speeds mono"><b id="dl-down">↓ –</b><span id="dl-up">↑ –</span></span>
-  <span id="dl-sub" class="card-sub">Cargando…</span>
-</a>
+<div id="dl-card" class="card dl-card">
+  <div id="dl-top" class="dl-top">
+    <span class="dl-speeds mono"><b id="dl-down">↓ –</b><span id="dl-up">↑ –</span></span>
+    <button id="dl-pause" class="dl-btn" type="button" title="Pausar todo" aria-label="Pausar todo" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg></button>
+    <button id="dl-resume" class="dl-btn" type="button" title="Reanudar todo" aria-label="Reanudar todo" disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></button>
+  </div>
+  <a id="dl-open" class="dl-open" href="#downloads">
+    <span id="dl-now" class="dl-now" hidden><span id="dl-name" class="dl-name"></span><span id="dl-more" class="dl-more" hidden></span></span>
+    <span id="dl-bar" class="bar" hidden><i></i></span>
+    <span id="dl-sub" class="card-sub">Cargando…</span>
+  </a>
+</div>

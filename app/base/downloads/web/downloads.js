@@ -1,12 +1,13 @@
-// Descargas: qBittorrent (pausar/reanudar) y la cola y los estrenos de Sonarr/Radarr.
+// La ventana de Descargas (#downloads, encima de Estado): qBittorrent y la cola y los estrenos de Sonarr/Radarr.
 import { api, el, fmtBytes, toast } from "/js/api.js";
 
 const $ = (id) => document.getElementById(id);
 let timer = null;
+let changed = () => {};  // tras pausar o reanudar, que la tarjeta también se entere
 
 export const speed = (b) => `${fmtBytes(b || 0)}/s`;
 
-function eta(s) {
+export function eta(s) {
   if (s == null) return "";
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
   return h ? `${h} h ${m} min` : m ? `${m} min` : "<1 min";
@@ -17,11 +18,11 @@ function when(iso) {
   return new Date(iso).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
 }
 
-async function toggle(path, msg) {
+export async function toggle(path, msg) {
   try {
     await api(path, { method: "POST" });
     toast(msg);
-    setTimeout(load, 700);
+    setTimeout(() => { if (timer) load(); changed(); }, 700);
   } catch (e) {
     toast(e.message, true);
   }
@@ -88,13 +89,35 @@ async function load() {
   }
 }
 
-export function show() {
-  load();
+function poll(on) {
   clearInterval(timer);
-  timer = setInterval(load, 5000);
+  timer = on ? setInterval(load, 5000) : null;
+  if (on) load();
 }
 
-export function hide() {
-  clearInterval(timer);
-  timer = null;
+// Se abre y se cierra con la dirección: así valen el botón «atrás» y el enlace de los avisos
+function sync() {
+  const open = location.hash === "#downloads";
+  const box = $("dl-dialog");
+  if (open === !box.hidden) return;
+  box.hidden = !open;
+  poll(open);
+  if (open) $("dlv-close").focus({ preventScroll: true });
+}
+
+function close() {
+  history.replaceState(null, "", "#status");
+  sync();
+}
+
+export function init(html, onchange) {
+  changed = onchange;
+  document.body.append(document.createRange().createContextualFragment(html));
+  const box = $("dl-dialog");
+  $("dlv-close").onclick = close;
+  box.addEventListener("click", (e) => { if (e.target === box) close(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !box.hidden) close(); });
+  document.addEventListener("visibilitychange", () => { if (!box.hidden) poll(!document.hidden); });
+  window.addEventListener("hashchange", sync);
+  sync();
 }
