@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ... import auth
+from ...apikeys import panel_only
 from ...core import json_body
 from ...ssh import SSHError
 from .packages import Packages, PackagesError
@@ -18,6 +19,7 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(502, str(e))
 
     @r.post("/run")
+    @panel_only  # actualiza paquetes del sistema
     async def run(request: Request):
         try:
             await pk.start(bool((await json_body(request)).get("upgrade")))

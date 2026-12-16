@@ -113,9 +113,28 @@ async def verify_pin_async(pin: str, stored: str) -> bool:
         return await asyncio.to_thread(verify_pin, pin, stored)
 
 
+def has_session(request: Request) -> bool:
+    return check_token(request.cookies.get(COOKIE, ""), request.app.state.cfg.secret)
+
+
 def require_auth(request: Request) -> None:
-    if not check_token(request.cookies.get(COOKIE, ""), request.app.state.cfg.secret):
+    """La cookie del panel (puede con todo) o una clave de API que valga para esta ruta (app/apikeys.py)."""
+    if has_session(request):
+        request.state.api_key = None
+        return
+    keys = getattr(request.app.state, "apikeys", None)
+    if keys is None or not request.headers.get("authorization"):
         raise HTTPException(401, "no autenticado")
+    request.state.api_key = keys.authorize(request)
+
+
+def require_session(request: Request) -> None:
+    """Solo el panel con su PIN (la cookie), nunca una clave de API: crear claves, ajustes generales…"""
+    if has_session(request):
+        return
+    if request.headers.get("authorization"):
+        raise HTTPException(403, "esto solo se puede hacer desde el panel, no con una clave de API")
+    raise HTTPException(401, "no autenticado")
 
 
 async def ws_authed(ws: WebSocket) -> bool:

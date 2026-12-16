@@ -167,6 +167,66 @@ files or settings, and the PIN still protects everything else. Revoke it from th
 loses access at once. Over plain HTTP the key travels unencrypted on your LAN: if that network isn't trusted,
 use Tailscale or an HTTPS reverse proxy for the URL.
 
+## API keys for agents
+
+Let an AI agent (or any script) use the panel's API without the PIN: **Módulos → Ajustes generales → Claves de
+API para agentes**. Give each key a name (one per agent) and pick what it may use: *Estado del servidor* (read
+CPU, memory, disks, containers, services and history) and any enabled module that allows keys. By default a key
+only reads (GET); *Puede cambiar cosas* also lets it create, change and delete (POST/PUT/DELETE). The key is shown
+once, to copy; the list shows when and from which IP each one was last used, and *Revocar* cuts it off at once.
+No restart needed.
+
+```sh
+curl -H "Authorization: Bearer ppk_…" http://127.0.0.1:9300/api/agent    # who am I, what may I use, my folder
+# share a file for 7 days with a password (needs Archivos and «Puede cambiar cosas»; sharing set up in 🔗).
+# The file must be in the agents' folder (~/agentes by default).
+curl -H "Authorization: Bearer ppk_…" -H "Content-Type: application/json" \
+     -d '{"path": "/home/me/agentes/informe.pdf", "expires": 604800, "password": "s3creta"}' \
+     http://127.0.0.1:9300/api/files/shares
+```
+
+How it works and why (`app/apikeys.py`):
+
+- **Same API, same routes.** The key goes in the `Authorization: Bearer` header of the routes the app already
+  uses, next to the PIN cookie, which still does everything as before. A new module's routes work with keys
+  without any change: they belong to the module, and a key needs that module.
+- **Denied unless granted.** A key opens a module's routes only if it carries that module, and only the core
+  routes marked as *estado* (reads). It never opens general settings, the module store, API keys themselves,
+  push subscriptions, the process list, container/process/service actions or any WebSocket (terminal, logs,
+  assistant chat). Modules that run commands on the host (`terminal`, `actions`, `asistente`) set
+  `api_keys=False` and can't be given to a key at all. Inside modules, routes marked `@panel_only` never work
+  with a key: storing credentials or keys (the NPM account, `servidores` link keys and remotes), changing how
+  something is published (share-link listener settings, NPM hosts), acting on other panels or deleting and
+  reordering connections (`servidores`), restoring backups and upgrading system packages.
+- **Files: only the agents' folder.** With a key, *Archivos* sees a single folder, `agent_root` in its settings
+  (`~/agentes` by default, created on first use; never `/`, `~`, a folder holding your home or the panel's
+  folder), instead of the roots you see with the PIN. On top of that, a key never reaches anything hidden (`.ssh`,
+  `.config`, `.env`…), the panel's folder (`PANEL_HOST_DIR`: its secret, keys and config), or a symlink that
+  leads out of the folder or to any of those, nor through a broken symlink — for reading, writing, creating,
+  renaming, moving, copying, deleting, downloading (folder `.tar`s leave hidden files and symlinks out) and
+  sharing. It only lists and removes the share
+  links that point inside its folder. So an agent puts what it wants to share in `~/agentes` (or works there)
+  and shares it from there.
+- **Clientes and Jellyfin: careful with «Puede cambiar cosas».** With write access a key can launch your
+  clients' actions (deploy to production, roll back, backups…) and change their crons; with Jellyfin, it manages
+  all of it: create, disable and delete users, extend or remove their expiry, and create and remove invites. The
+  key screen warns when you grant either.
+- **Secrets.** 256 random bits (`ppk_<id>_<secret>`). Only the SHA-256 is stored, in `data/api_keys.json` (0600):
+  a slow hash like the PIN's adds nothing for a random key, and every request checks it. Comparison is
+  constant-time over all keys.
+- **Private network by default.** A key only works from localhost, the LAN, Docker networks or Tailscale
+  (`100.64.0.0/10`, `fc00::/7`), so a leaked key is useless from the internet. The connection's IP (or the one a
+  trusted proxy reports, `PANEL_TRUSTED_PROXIES`) must be private, and so must every IP a proxy adds
+  (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`): a request from the internet through a proxy in Docker doesn't
+  pass as private even if that proxy isn't trusted. This relies on the proxy adding the client's IP, as Nginx
+  Proxy Manager, Caddy and Traefik do; behind a proxy that adds nothing, a request looks like it comes from the
+  proxy's own (Docker) address. *También desde internet* lifts that per key, for an agent
+  that runs elsewhere; the panel must then also answer to the public name it is reached at (add it to
+  `PANEL_ALLOWED_HOSTS` in `.env`, or every request gets a 421). There is no retry limit for keys: they can't be
+  guessed, and a limit would let anyone lock real agents out.
+- **Within those limits, a key does what the app does there.** Give each agent only what it needs, read-only if
+  that is enough.
+
 ## Security notes
 
 - By default the backend binds to `127.0.0.1` with host networking: it is not reachable from your LAN, only
@@ -259,6 +319,15 @@ Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para 
 - Compartir archivos o carpetas con un enlace público: ❐ Archivos → 🔗 te guía paso a paso (dónde escucha,
   cortafuegos, tu proxy con HTTPS y una comprobación de que funciona). Luego selecciona algo → **Compartir**
   (permanente o con caducidad, con contraseña si quieres). Detalles en *Share links*.
+- Claves de API para agentes (una IA, un script): en Módulos → **Ajustes generales → Claves de API para
+  agentes** creas una por agente, eliges qué puede usar (Estado del servidor y los módulos que lo permiten) y si
+  solo lee o también cambia cosas. Se ve una vez, para copiarla, y se usa con la cabecera
+  `Authorization: Bearer <clave>`. Por defecto solo vale desde la red privada o Tailscale (para «También desde
+  internet», el dominio tiene que estar en `PANEL_ALLOWED_HOSTS`). Nunca sirve para los ajustes, las claves, la
+  terminal, las acciones ni el asistente. En Archivos, una clave solo ve la **carpeta para agentes** (`~/agentes`
+  por defecto, se cambia en Módulos → Archivos): deja ahí lo que el agente tenga que compartir. Con Clientes y
+  «Puede cambiar cosas» puede lanzar despliegues, y con Jellyfin crear, desactivar y borrar usuarios e
+  invitaciones: la pantalla te avisa. Detalles en *API keys for agents*.
 - Ojo: con el PIN se puede usar la terminal y Docker de tu servidor. No lo compartas y no lo expongas a
   internet.
 

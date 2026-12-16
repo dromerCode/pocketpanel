@@ -162,4 +162,27 @@ export default {
   has the shared sheet (`openSheet`) and the output window (`openRunner`, `watchJob`).
 - Import core helpers with absolute paths (`/js/api.js`) and your own files with relative ones (`./weather.js`).
 
+## API keys
+
+The panel's API keys for agents (see the README) work on a module's routes with no changes: everything `setup()`
+returns belongs to the module, and a key that carries the module may use it (GET to read, the rest only with
+write access). The request tells you who calls: `request.state.api_key` is the key (a dict with its `name`,
+`modules`, `write`…) or `None` with the panel's cookie, so a module can narrow what a key sees (Archivos gives keys
+only the agents' folder). `ctx.key_notes[<module>] = {"note": …, "write_warning": …}` is what the key screen shows
+when someone grants the module (and `note` also goes to the agent in `/api/agent`): Clientes and Jellyfin use
+`write_warning` to say what write access lets an agent do there (deploy to production; create, disable and delete
+Jellyfin users and invites). Two opt-outs:
+
+- `api_keys=False` in the manifest: no key can ever use the module. For modules that run commands on the host.
+- `@panel_only` (from `app/apikeys.py`, right under the route decorator) on a route no key should reach, even one
+  with the module: storing credentials or keys, or changing how something is exposed.
+
+```python
+from ...apikeys import panel_only
+
+@r.put("/api/weather/account")
+@panel_only
+async def account(request: Request): ...
+```
+
 The tests check that every module folder is complete (`tests/test_registry_modules.py`).

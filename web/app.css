@@ -482,3 +482,21 @@ a { color: inherit; }
 .tour-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tour-actions #tour-count { margin-right: auto; }
 @media (prefers-reduced-motion: reduce) { .setup-logo, .setup-anim, .tour-bubble, .login-box { animation: none; } .tour-hole { transition: none; } }
+
+/* Claves de API para agentes (Ajustes generales, web/js/apikeys.js) */
+.keys-section { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
+.keys-section .form .btn { justify-self: start; }
+.key-field { display: grid; gap: 6px; }
+.key-switch-text { display: grid; gap: 2px; color: var(--text); }
+.key-switch-text b { font-size: 14px; font-weight: 600; }
+.key-created { display: grid; gap: 8px; justify-items: start; margin: 12px 0; padding: 12px; border-radius: 12px; background: #1c2716; border: 1px solid #3d5a29; }
+.key-created p { margin: 0; }
+.key-token { width: 100%; font: 13px var(--mono); word-break: break-all; padding: 10px 12px; border-radius: 10px; background: var(--bg); border: 1px dashed var(--line); user-select: all; }
+.key-list { list-style: none; margin: 10px 0 12px; padding: 0; }
+.key-list li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 6px 0; border-top: 1px solid var(--line); }
+.key-list li:first-child { border-top: 0; }
+.key-main { flex: 1; min-width: 0; display: grid; }
+.key-notes { display: grid; gap: 6px; }
+.key-notes:empty { display: none; }
+.key-notes p { margin: 0; }
+.key-warn { margin: 0; font-size: 13px; color: var(--warn); padding: 8px 10px; border-radius: 10px; background: #3a3014; }

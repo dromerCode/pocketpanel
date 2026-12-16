@@ -42,6 +42,8 @@ class Module:
     options: dict = dc_field(default_factory=dict)  # opciones sin formulario genérico (diccionarios…): sus valores
                                                    # por defecto. Las edita la interfaz propia del módulo
     validate: object = None   # función(valores) -> valores: comprueba y completa sus opciones; ValueError("clave: motivo")
+    api_keys: bool = True     # sus rutas se pueden dar a una clave de API (app/apikeys.py); False en los que ejecutan
+                              # órdenes en el host, que solo se usan desde el panel
 
     def defaults(self) -> dict:
         return {"enabled": self.enabled, **copy.deepcopy(self.options),

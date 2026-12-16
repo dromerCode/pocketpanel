@@ -2,6 +2,7 @@
 import { api, el, toast } from "./api.js";
 import { watchJob } from "./ui.js";
 import { loaded } from "./registry.js";
+import { keysSection } from "./apikeys.js";
 
 const $ = (id) => document.getElementById(id);
 let data = null;
@@ -262,7 +263,8 @@ function openGeneral() {
     }
   }
   sheet("⚙", "Ajustes generales", "", el("div", { class: "form" }, fields.map(([, f]) => f.node)), error,
-    el("button", { class: "btn btn-primary", onclick: save }, "Guardar y reiniciar"));
+    el("button", { class: "btn btn-primary", onclick: save }, "Guardar y reiniciar"),
+    keysSection());  // van aparte: se crean y se revocan al momento, sin reiniciar
 }
 
 /* ---------- Reinicio ---------- */

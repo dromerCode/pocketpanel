@@ -16,6 +16,10 @@ def setup(ctx) -> APIRouter:
     m = ctx.cfg.mod("jellyfin")
     jfa = Jfa(m["jfa_url"], ctx.cfg.jfa_user, ctx.cfg.jfa_pass, m["public_url"])
     ctx.info["jellyfin"] = {"public_url": m["public_url"]}
+    # Con clave y «Puede cambiar cosas», Jellyfin entero (lo quiere así quien lo usa: su agente gestiona las cuentas)
+    ctx.key_notes["jellyfin"] = {"write_warning": "Con «Puede cambiar cosas», el agente puede crear, desactivar y "
+                                 "borrar usuarios de Jellyfin, alargar o quitar su caducidad, y crear y quitar "
+                                 "invitaciones."}
     http = httpx.AsyncClient(timeout=10)
     cache: dict = {}
     r = APIRouter(dependencies=[Depends(auth.require_auth)])
