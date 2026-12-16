@@ -175,7 +175,7 @@ Jellyfin users and invites). Two opt-outs:
 
 - `api_keys=False` in the manifest: no key can ever use the module. For modules that run commands on the host.
 - `@panel_only` (from `app/apikeys.py`, right under the route decorator) on a route no key should reach, even one
-  with the module: storing credentials or keys, or changing how something is exposed.
+  with the module: storing credentials or keys, changing how something is exposed, or recreating containers.
 
 ```python
 from ...apikeys import panel_only
@@ -184,5 +184,8 @@ from ...apikeys import panel_only
 @panel_only
 async def account(request: Request): ...
 ```
+
+And if a GET returns something that works on its own (an invite code, a share link), blank it for read-only keys:
+`if read_only(request): …` (also in `app/apikeys.py`).
 
 The tests check that every module folder is complete (`tests/test_registry_modules.py`).

@@ -12,7 +12,8 @@ siempre: la cookie puede con todo) o una clave, y con una clave decide por la fu
 - lo marcado con `@panel_only` no vale nunca con clave (guardar cuentas o claves, cambiar cómo se publica algo…);
 - del núcleo, solo lo marcado con `@scope("estado")` (leer el estado del servidor); el resto (ajustes generales,
   módulos, claves, avisos push…) no vale nunca con clave. Lo que no está marcado, tampoco: se niega por defecto.
-- GET es leer; lo demás (POST, PUT, DELETE…) es cambiar y pide una clave con `write`.
+- GET es leer; lo demás (POST, PUT, DELETE…) es cambiar y pide una clave con `write`. Un GET que enseñe algo que sirve
+  por sí solo (el código de una invitación, la URL de un enlace) lo calla si `read_only(request)`.
 - Los WebSocket (terminal, logs, chat del asistente) siguen siendo solo con cookie.
 
 Por defecto una clave solo vale desde la red privada (localhost, LAN, Docker, Tailscale): si se escapa, desde internet
@@ -28,6 +29,7 @@ import logging
 import os
 import re
 import secrets
+import threading
 import time
 import weakref
 from pathlib import Path
@@ -75,9 +77,19 @@ def panel_only(fn):
 def mark_module(name: str, router, allowed: bool = True) -> None:
     """Las rutas que ha montado un módulo son suyas (lo llama app/modules/__init__.py al cargarlo)."""
     for route in getattr(router, "routes", []):
+        nested = getattr(route, "original_router", None)  # include_router no copia las rutas: cuelga el router entero
+        if nested is not None:
+            mark_module(name, nested, allowed)
+            continue
         fn = getattr(route, "endpoint", None)
         if fn is not None and allowed and fn not in _scopes:
             _scopes[fn] = name
+
+
+def read_only(request) -> bool:
+    """Llama una clave que solo puede leer: que no se lleve códigos ni enlaces con los que se pueda hacer algo."""
+    k = getattr(request.state, "api_key", None)
+    return k is not None and not k.get("write")
 
 
 def private_ip(host: str | None) -> bool:
@@ -134,26 +146,40 @@ def _clean_name(name) -> str:
     return name
 
 
+def _valid(k) -> bool:
+    """Una entrada del fichero con lo que hace falta para usarla (a una mal editada a mano no se le hace caso)."""
+    return (isinstance(k, dict) and all(isinstance(k.get(x), str) for x in ("id", "name", "hash"))
+            and k["hash"].isascii() and isinstance(k.get("modules"), list))
+
+
 class ApiKeys:
+    """Las claves, en memoria y en data/api_keys.json. `require_auth` es síncrono (va en el threadpool), así que se
+    apunta el último uso desde varios hilos mientras se crea o revoca otra: todo lo que escribe va con `_lock`. Y
+    `self.keys` no se toca hasta que el fichero está guardado (se cambia por una lista nueva: quien la esté leyendo
+    sin el lock sigue con la suya). Así lo que vale ahora y lo que valdrá tras reiniciar es siempre lo mismo."""
+
     def __init__(self, data_dir: str, clock=time.time):
         self.path = Path(data_dir) / FILE
         self.clock = clock
         self.keys: list[dict] = []
         self._saved_at: dict[str, float] = {}
+        self._lock = threading.Lock()
         try:
             d = json.loads(self.path.read_text())
-            self.keys = [k for k in d.get("keys", []) if isinstance(k, dict) and isinstance(k.get("hash"), str)]
+            keys = d.get("keys")
+            self.keys = [k for k in keys if _valid(k)] if isinstance(keys, list) else []
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as e:
             log.warning("%s no se puede leer (%s): sin claves de API", self.path, e)
 
-    def save(self) -> None:
+    def _write(self, keys: list[dict]) -> None:
+        """Guarda esas claves (con `_lock` cogido). Si falla, el fichero se queda como estaba."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
-            json.dump({"keys": self.keys}, fh, indent=1)
+            json.dump({"keys": keys}, fh, indent=1)
         os.chmod(tmp, 0o600)
         os.replace(tmp, self.path)
 
@@ -175,25 +201,30 @@ class ApiKeys:
             raise ValueError(f"una clave no puede usar {', '.join(unknown)} (solo módulos activos que lo permiten)")
         if not isinstance(write, bool) or not isinstance(anywhere, bool):
             raise ValueError("write y anywhere tienen que ser true o false")
-        if len(self.keys) >= MAX_KEYS:
-            raise ValueError(f"hay demasiadas claves ({MAX_KEYS}): quita alguna")
-        kid = secrets.token_hex(4)
-        while any(k["id"] == kid for k in self.keys):
+        with self._lock:
+            if len(self.keys) >= MAX_KEYS:
+                raise ValueError(f"hay demasiadas claves ({MAX_KEYS}): quita alguna")
             kid = secrets.token_hex(4)
-        key = f"{PREFIX}{kid}_{secrets.token_urlsafe(32)}"
-        entry = {"id": kid, "name": name, "hash": _hash(key), "modules": sorted(set(modules)), "write": write,
-                 "anywhere": anywhere, "created": int(self.clock()), "last_used": None, "last_ip": None}
-        self.keys.append(entry)
-        self.save()
-        return self.view(entry), key
+            while any(k["id"] == kid for k in self.keys):
+                kid = secrets.token_hex(4)
+            key = f"{PREFIX}{kid}_{secrets.token_urlsafe(32)}"
+            entry = {"id": kid, "name": name, "hash": _hash(key), "modules": sorted(set(modules)), "write": write,
+                     "anywhere": anywhere, "created": int(self.clock()), "last_used": None, "last_ip": None}
+            keys = [*self.keys, entry]
+            self._write(keys)
+            self.keys = keys
+            return self.view(entry), key
 
     def revoke(self, kid: str) -> None:
-        before = len(self.keys)
-        self.keys = [k for k in self.keys if k["id"] != kid]
-        if len(self.keys) == before:
-            raise KeyError(kid)
-        self._saved_at.pop(kid, None)
-        self.save()
+        """La quita. Si no se puede guardar (OSError), sigue en la lista y valiendo: que se vea y se pueda reintentar,
+        en vez de parecer revocada y volver al reiniciar."""
+        with self._lock:
+            keys = [k for k in self.keys if k["id"] != kid]
+            if len(keys) == len(self.keys):
+                raise KeyError(kid)
+            self._write(keys)
+            self.keys = keys
+            self._saved_at.pop(kid, None)
 
     def find(self, key: str) -> dict | None:
         """La clave guardada que es esa, o None. Compara los hashes en tiempo constante."""
@@ -208,14 +239,17 @@ class ApiKeys:
         return found
 
     def used(self, k: dict, ip: str | None) -> None:
-        now = self.clock()
-        k["last_used"], k["last_ip"] = int(now), ip
-        if now - self._saved_at.get(k["id"], -1e9) >= SAVE_EVERY:
-            self._saved_at[k["id"]] = now
-            try:
-                self.save()
-            except OSError as e:  # apuntarlo es lo de menos: la petición sigue
-                log.warning("claves de API: no se puede guardar el último uso: %s", e)
+        with self._lock:
+            if not any(x is k for x in self.keys):  # la acaban de revocar: nada que apuntar
+                return
+            now = self.clock()
+            k["last_used"], k["last_ip"] = int(now), ip
+            if now - self._saved_at.get(k["id"], -1e9) >= SAVE_EVERY:
+                self._saved_at[k["id"]] = now
+                try:
+                    self._write(self.keys)
+                except OSError as e:  # apuntarlo es lo de menos: la petición sigue
+                    log.warning("claves de API: no se puede guardar el último uso: %s", e)
 
     def authorize(self, request: Request) -> dict:
         """La clave de `Authorization: Bearer` si vale para esta ruta; si no, 401 (no vale) o 403 (no le toca)."""

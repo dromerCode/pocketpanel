@@ -491,6 +491,8 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
                                         b.get("anywhere", False), allowed)
         except ValueError as e:
             raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(500, f"no se ha podido guardar ({e.strerror or e}): la clave no se ha creado")
         return {**entry, "key": key}  # la única vez que sale entera
 
     @app.delete("/api/keys/{kid}", dependencies=session)
@@ -499,6 +501,9 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
             apikeys.revoke(kid)
         except KeyError:
             raise HTTPException(404, "esa clave ya no existe")
+        except OSError as e:
+            raise HTTPException(500, f"no se ha podido guardar ({e.strerror or e}): la clave NO está revocada y sigue "
+                                     "valiendo; arréglalo y vuelve a intentarlo")
         return {"ok": True}
 
     @app.get("/api/agent", dependencies=authed)

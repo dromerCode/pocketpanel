@@ -1,14 +1,17 @@
 """Claves de API para agentes (app/apikeys.py): solo lo que se les da, nunca ajustes ni claves, Archivos solo en su
 carpeta, y la cookie como siempre."""
+import errno
 import json
 import os
 import stat
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import Headers
 from starlette.websockets import WebSocketDisconnect
 
+from app import apikeys as apikeys_mod
 from app import auth
 from app.apikeys import ApiKeys, forwarded_ips, private_ip
 from app.config import ConfigError, load_config
@@ -184,6 +187,132 @@ def test_revoked_key_stops_working_at_once_and_others_keep_working(panel):
     assert [k["name"] for k in panel.get("/api/keys").json()["keys"]] == ["dos"]
 
 
+# --- guardar: con varios hilos a la vez y con el disco fallando ---------------------------------------------------
+
+def data_dir(panel) -> str:
+    return str(panel.home / "pocketpanel" / "data")
+
+
+@pytest.fixture
+def full_disk(monkeypatch):
+    """Un disco que falla al guardar las claves (solo ellas) hasta que se llama a lo que devuelve."""
+    real, state = os.replace, {"broken": True}
+
+    def replace(src, dst, *a, **kw):
+        if state["broken"] and str(dst).endswith("api_keys.json"):
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(src, dst, *a, **kw)
+
+    def switch(broken: bool):
+        state["broken"] = broken
+    switch(False)
+    monkeypatch.setattr(apikeys_mod.os, "replace", replace)
+    return switch
+
+
+def test_create_while_another_request_saves_its_last_use(tmp_path, monkeypatch):
+    """El solape de la review: `used` (en el threadpool) guarda justo entre que el alta escribe el .tmp y lo mueve a
+    su sitio. Compartían el .tmp: el alta daba error, pero la clave quedaba guardada."""
+    store = ApiKeys(str(tmp_path))
+    _, old = store.create("vieja", ["files"], allowed=["files"])
+    real, in_replace, used_done, first = os.replace, threading.Event(), threading.Event(), threading.Lock()
+
+    def replace(src, dst, *a, **kw):
+        if first.acquire(blocking=False):  # el alta se para aquí, con el .tmp ya escrito
+            in_replace.set()
+            used_done.wait(0.5)            # con el lock, `used` no puede acabar hasta que el alta termine
+        return real(src, dst, *a, **kw)
+    monkeypatch.setattr(apikeys_mod.os, "replace", replace)
+    out = {}
+
+    def create():
+        try:
+            out["key"] = store.create("nueva", ["files"], allowed=["files"])[1]
+        except Exception as e:  # noqa: BLE001
+            out["error"] = e
+
+    def use():
+        in_replace.wait(5)
+        store.used(store.find(old), "10.0.0.7")
+        used_done.set()
+    threads = [threading.Thread(target=f) for f in (create, use)]
+    [t.start() for t in threads]
+    [t.join(10) for t in threads]
+    assert "error" not in out, out
+    again = ApiKeys(str(tmp_path))  # tras reiniciar están las dos, y el último uso apuntado
+    assert again.find(out["key"])["name"] == "nueva" and again.find(old)["last_ip"] == "10.0.0.7"
+
+
+def test_many_threads_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(apikeys_mod, "SAVE_EVERY", 0)  # cada uso guarda
+    store = ApiKeys(str(tmp_path))
+    keep = store.create("fija", ["files"], allowed=["files"])[1]
+    errors, stop = [], threading.Event()
+
+    def use():
+        try:
+            while not stop.is_set():
+                store.used(store.find(keep), "10.0.0.7")
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+    users = [threading.Thread(target=use) for _ in range(4)]
+    [t.start() for t in users]
+    try:
+        for n in range(30):
+            view, key = store.create(f"k{n}", ["files"], allowed=["files"])
+            if n % 2:
+                store.revoke(view["id"])
+    finally:
+        stop.set()
+        [t.join(10) for t in users]
+    assert errors == []
+    want = ["fija"] + [f"k{n}" for n in range(0, 30, 2)]
+    assert [k["name"] for k in store.list()] == want
+    assert [k["name"] for k in ApiKeys(str(tmp_path)).list()] == want
+
+
+def test_revoke_with_a_broken_disk_says_so_and_can_be_retried(panel, full_disk):
+    """Antes: 500, desaparecía de la lista y volvía a valer al reiniciar."""
+    key = new_key(panel)
+    kid = key.split("_")[1]
+    full_disk(True)
+    r = panel.delete(f"/api/keys/{kid}")
+    assert r.status_code == 500 and "NO está revocada" in r.json()["detail"]
+    # lo que se ve es lo que hay, ahora y tras reiniciar: sigue en la lista y valiendo
+    assert [k["id"] for k in panel.get("/api/keys").json()["keys"]] == [kid]
+    assert agent(panel, key).get("/api/files/shares").status_code == 200
+    assert ApiKeys(data_dir(panel)).find(key)
+    full_disk(False)
+    assert panel.delete(f"/api/keys/{kid}").status_code == 200
+    assert agent(panel, key).get("/api/files/shares").status_code == 401
+    assert ApiKeys(data_dir(panel)).list() == []
+
+
+def test_create_with_a_broken_disk_leaves_nothing(panel, full_disk):
+    full_disk(True)
+    r = panel.post("/api/keys", json={"name": "a medias", "modules": ["files"]})
+    assert r.status_code == 500 and "no se ha creado" in r.json()["detail"]
+    assert panel.get("/api/keys").json()["keys"] == []
+    full_disk(False)
+    new_key(panel, name="buena")  # lo siguiente que se guarda no arrastra la que falló
+    assert [k["name"] for k in ApiKeys(data_dir(panel)).list()] == ["buena"]
+
+
+def test_last_use_with_a_broken_disk_does_not_stop_the_agent(panel, full_disk):
+    key = new_key(panel)
+    full_disk(True)
+    assert agent(panel, key).get("/api/files/shares").status_code == 200
+
+
+def test_a_request_in_flight_does_not_bring_back_a_revoked_key(tmp_path):
+    store = ApiKeys(str(tmp_path))
+    view, key = store.create("x", ["files"], allowed=["files"])
+    k = store.find(key)          # una petición ya la ha encontrado…
+    store.revoke(view["id"])     # …y se revoca antes de que apunte el uso
+    store.used(k, "10.0.0.7")
+    assert store.list() == [] and ApiKeys(str(tmp_path)).list() == []
+
+
 def test_module_switched_off_after_creating_the_key(tmp_path, monkeypatch):
     p = make_panel(tmp_path, monkeypatch)
     key = new_key(p, modules=["files", "cobros"])
@@ -331,6 +460,71 @@ def test_never_with_a_key(panel, method, path, body):
     r = a.request(method.upper(), path, json=body)
     assert r.status_code == 403, (path, r.status_code, r.text)
     assert len(panel.get("/api/keys").json()["keys"]) == 1  # y nada ha cambiado: sigue habiendo una sola clave
+
+
+@pytest.mark.parametrize("path, call", [
+    ("/api/updates-all", "start_all"), ("/api/updates/web", "start"), ("/api/backup", "backup")])
+def test_updates_and_backups_are_launched_only_from_the_panel(tmp_path, monkeypatch, path, call):
+    """Actualizar recrea contenedores y copiar mueve todos los datos: ni con «Puede cambiar cosas»."""
+    from app.jobs import Job
+    from app.modules.backups.backup import Backup
+    from app.modules.updates.updater import Updater
+    calls = []
+
+    async def run(self, label=""):
+        calls.append("backup")
+    monkeypatch.setattr(Updater, "start_all", lambda self: calls.append("start_all") or Job("todas"))
+    monkeypatch.setattr(Updater, "start", lambda self, name, force=False: calls.append("start") or Job(name))
+    monkeypatch.setattr(Backup, "run", run)
+    p = make_panel(tmp_path, monkeypatch, config=CONFIG.format(agent="").replace("updates: {enabled: false}",
+                                                                                 "updates: {enabled: true}"))
+    a = agent(p, new_key(p, modules=["updates", "backups"], write=True))
+    r = a.post(path)
+    assert r.status_code == 403 and "desde el panel" in r.json()["detail"], (r.status_code, r.text)
+    assert calls == []
+    assert a.get("/api/updates").status_code == 200 and a.get("/api/backup").status_code == 200  # leer, sí
+    assert p.post(path).status_code == 200 and calls == [call]                                    # y el panel, todo
+
+
+def test_invite_codes_only_for_keys_that_can_change(panel, monkeypatch):
+    from app.modules.jellyfin.jfa import Jfa
+
+    async def req(self, method, path, body=None):
+        return {"invites": [{"code": "c0d1go", "label": "amigos", "created": 1, "remaining_uses": 1}]}
+    monkeypatch.setattr(Jfa, "_req", req)
+    r = agent(panel, new_key(panel, modules=["jellyfin"])).get("/api/jfa/invites")
+    assert r.status_code == 200 and "c0d1go" not in r.text
+    assert [(i["label"], i["remaining"], i["code"], i["link"]) for i in r.json()] == [("amigos", 1, None, None)]
+    rw = agent(panel, new_key(panel, name="rw", modules=["jellyfin"], write=True))
+    for who in (rw, panel):  # quien las gestiona las ve enteras
+        i = who.get("/api/jfa/invites").json()[0]
+        assert i["code"] == "c0d1go" and i["link"].endswith("/invite/c0d1go")
+
+
+def test_share_urls_only_for_keys_that_can_change(panel):
+    path = str(panel.home / "agentes" / "informe.pdf")
+    link = panel.post("/api/files/shares", json={"path": path}).json()
+    r = agent(panel, new_key(panel, modules=["files"])).get("/api/files/shares")
+    assert r.status_code == 200 and link["token"] not in r.text
+    assert [(x["path"], x["token"], x["url"]) for x in r.json()["links"]] == [(path, None, None)]
+    rw = agent(panel, new_key(panel, name="rw", modules=["files"], write=True))
+    for who in (rw, panel):
+        x = who.get("/api/files/shares").json()["links"][0]
+        assert x["token"] == link["token"] and x["url"] == link["url"]
+
+
+def test_servidores_can_be_read_with_its_key(panel, monkeypatch):
+    """Sus rutas van en un router anidado: antes daban 403 aunque la clave llevara el módulo."""
+    from app.modules.servidores import api as servidores_api
+
+    async def summary(ctx):
+        return {"cpu": 1}
+    monkeypatch.setattr(servidores_api, "build_summary", summary)
+    a = agent(panel, new_key(panel, modules=["servidores"]))
+    for path in ("/api/servidores", "/api/servidores/remotes"):
+        assert a.get(path).status_code == 200, path
+        assert agent(panel, new_key(panel, name="otra", modules=["files"])).get(path).status_code == 403
+    assert a.get("/api/node/summary").status_code == 401  # eso es solo con clave de enlace, como siempre
 
 
 def test_estado_is_read_only(panel):
@@ -631,3 +825,18 @@ def test_broken_file_means_no_keys(tmp_path):
     assert ApiKeys(str(tmp_path)).list() == []
     (tmp_path / "api_keys.json").write_text(json.dumps({"keys": [{"id": "x"}]}))
     assert ApiKeys(str(tmp_path)).list() == []
+
+
+@pytest.mark.parametrize("content", [
+    {"keys": None}, {"keys": 5}, {"keys": {"id": "x"}}, {}, [], None,
+    {"keys": [None, "x", {"hash": "a"}, {"id": "x", "name": "x", "hash": "a", "modules": None},
+              {"id": "x", "name": "x", "hash": "ñ", "modules": ["files"]}]},
+])
+def test_odd_file_still_starts_and_good_keys_survive(tmp_path, content):
+    """`"keys": null` no dejaba arrancar el panel; y una entrada a medias daba 500 al usar cualquier otra."""
+    f = tmp_path / "api_keys.json"
+    f.write_text(json.dumps(content))
+    store = ApiKeys(str(tmp_path))
+    assert store.list() == []
+    _, key = store.create("buena", ["files"], allowed=["files"])
+    assert store.find(key)["name"] == "buena" and ApiKeys(str(tmp_path)).find(key)
