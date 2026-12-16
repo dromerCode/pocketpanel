@@ -19,7 +19,7 @@ from app.main import create_app
 from tests.test_modules import ReadyDeps
 
 LAN, INTERNET, DOCKER = ("10.0.0.7", 40000), ("203.0.113.9", 40000), ("172.17.0.3", 40000)
-EVERYTHING = ["estado", "files", "cobros", "clientes", "servidores", "backups", "packages", "jellyfin"]
+EVERYTHING = ["estado", "files", "cobros", "clientes", "servidores", "backups", "jellyfin"]
 CONFIG = """
 name: x
 modules:
@@ -28,11 +28,8 @@ modules:
   clientes: {{enabled: true}}
   servidores: {{enabled: true}}
   backups: {{enabled: true, source: /srv/appdata, dest: 'bk@nas:/backups'}}
-  packages: {{enabled: true}}
   jellyfin: {{enabled: true}}
   terminal: {{enabled: true}}
-  actions: {{enabled: true}}
-  updates: {{enabled: false}}
   asistente: {{enabled: false}}
 """
 
@@ -132,7 +129,7 @@ def test_scopes_tell_what_each_module_means(panel):
     ({"name": "a", "modules": ["terminal"]}, "no puede usar terminal"),
     ({"name": "a", "modules": ["actions"]}, "no puede usar actions"),
     ({"name": "a", "modules": ["asistente"]}, "no puede usar asistente"),
-    ({"name": "a", "modules": ["updates"]}, "solo módulos activos"),   # apagado: ni se ofrece ni se acepta
+    ({"name": "a", "modules": ["stocks"]}, "solo módulos activos"),   # apagado: ni se ofrece ni se acepta
     ({"name": "a", "modules": ["noexiste"]}, "no puede usar"),
     ({"name": "a", "modules": ["files"], "write": "sí"}, "true o false"),
 ])
@@ -468,7 +465,7 @@ def test_updates_and_backups_are_launched_only_from_the_panel(tmp_path, monkeypa
     """Actualizar recrea contenedores y copiar mueve todos los datos: ni con «Puede cambiar cosas»."""
     from app.jobs import Job
     from app.modules.backups.backup import Backup
-    from app.modules.updates.updater import Updater
+    from app.base.updates.updater import Updater
     calls = []
 
     async def run(self, label=""):
@@ -476,9 +473,8 @@ def test_updates_and_backups_are_launched_only_from_the_panel(tmp_path, monkeypa
     monkeypatch.setattr(Updater, "start_all", lambda self: calls.append("start_all") or Job("todas"))
     monkeypatch.setattr(Updater, "start", lambda self, name, force=False: calls.append("start") or Job(name))
     monkeypatch.setattr(Backup, "run", run)
-    p = make_panel(tmp_path, monkeypatch, config=CONFIG.format(agent="").replace("updates: {enabled: false}",
-                                                                                 "updates: {enabled: true}"))
-    a = agent(p, new_key(p, modules=["updates", "backups"], write=True))
+    p = make_panel(tmp_path, monkeypatch, config=CONFIG.format(agent=""))
+    a = agent(p, new_key(p, modules=["estado", "backups"], write=True))
     r = a.post(path)
     assert r.status_code == 403 and "desde el panel" in r.json()["detail"], (r.status_code, r.text)
     assert calls == []

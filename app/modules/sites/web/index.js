@@ -26,7 +26,7 @@ async function loadSites(fresh = false) {
 export default {
   styles: ["style.css"],
   cards: [{
-    slot: "right", html: "card.html", slow: () => loadSites(),
+    slot: "right", html: "card.html", icon: "🔒", desc: "Si tus webs responden y cuándo caduca su certificado", slow: () => loadSites(),
     init() {
       $("sites-check").onclick = () => { $("sites").replaceChildren(el("li", { class: "muted small" }, "Comprobando…")); loadSites(true); };
     },

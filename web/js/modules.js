@@ -2,7 +2,7 @@
 import { api, el, toast } from "./api.js";
 import { watchJob } from "./ui.js";
 import { loaded } from "./registry.js";
-import { keysSection } from "./apikeys.js";
+import { isTab, openSettings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 let data = null;
@@ -30,10 +30,10 @@ function depsBadge(m) {
 
 function render() {
   const g = data.general.values;
-  $("mod-general").replaceChildren(el("button", { class: "mod-card mod-general", onclick: openGeneral },
+  $("mod-general").replaceChildren(el("button", { class: "mod-card mod-general", onclick: () => openSettings(data.general) },
     el("span", { class: "mod-icon" }, "⚙"),
     el("div", { class: "mod-card-desc" }, el("div", { class: "mod-card-title" }, "Ajustes generales"),
-      `${g.name} · ${g.timezone} · aviso de disco al ${g.disk_alert_percent}%`)));
+      `${g.name} · conexiones (qBittorrent, Nginx Proxy Manager…) · API keys`)));
   $("mod-grid").replaceChildren(...data.modules.map((m) => {
     const [label, cls] = depsBadge(m) || (m.enabled ? ["Activo", "ok"] : ["Inactivo", ""]);
     return el("button", { class: `mod-card ${m.enabled ? "on" : ""}`, onclick: () => openModule(m) },
@@ -160,14 +160,19 @@ export function applySuggestions(fields, sugg, configured) {
   return n;
 }
 
-function sheet(icon, title, sub, ...body) {
+export function sheet(icon, title, sub, ...body) {
   $("ms-icon").textContent = icon;
   $("ms-title").textContent = title;
   $("ms-sub").textContent = sub || "";
   $("ms-body").replaceChildren(...body.filter((x) => x != null));
+  $("msheet").classList.remove("is-settings");
   $("msheet").hidden = false;
 }
-const closeSheet = () => { $("msheet").hidden = true; };
+/** `keep`: deja en la dirección la parte abierta, para volver a ella cuando se recargue. */
+export const closeSheet = (keep = false) => {
+  $("msheet").hidden = true;
+  if (!keep && location.hash.startsWith("#modules/")) history.replaceState(null, "", "#modules");
+};
 
 /* ---------- Requisitos ---------- */
 
@@ -249,27 +254,9 @@ function openModule(m) {
   checks.replaceChildren(el("p", { class: "muted small" }, "Pulsa «Comprobar» para ver si el servidor tiene lo necesario."));
 }
 
-function openGeneral() {
-  const fields = data.general.fields.map((f) => [f.key, field(f, data.general.values[f.key])]);
-  const error = el("p", { class: "form-error", role: "alert" });
-  async function save() {
-    error.textContent = "";
-    try {
-      await api("/api/settings", { method: "PUT", body: { values: Object.fromEntries(fields.map(([k, f]) => [k, f.get()])) } });
-      closeSheet();
-      restarting();
-    } catch (e) {
-      error.textContent = e.message;
-    }
-  }
-  sheet("⚙", "Ajustes generales", "", el("div", { class: "form" }, fields.map(([, f]) => f.node)), error,
-    el("button", { class: "btn btn-primary", onclick: save }, "Guardar y reiniciar"),
-    keysSection());  // van aparte: se crean y se revocan al momento, sin reiniciar
-}
-
 /* ---------- Reinicio ---------- */
 
-async function restarting() {
+export async function restarting() {
   $("restarting").hidden = false;
   await new Promise((r) => setTimeout(r, 2000));  // que le dé tiempo a cerrarse
   for (let i = 0; i < 40; i++) {
@@ -283,12 +270,13 @@ async function restarting() {
 }
 
 export function init() {
-  $("ms-close").onclick = closeSheet;
+  $("ms-close").onclick = () => closeSheet();
   $("msheet").addEventListener("click", (e) => { if (e.target.id === "msheet") closeSheet(); });
 }
 
-export function show() {
-  load();
+export async function show(args = []) {
+  await load();
+  if (data && isTab(args[0])) openSettings(data.general, args[0], args[1]);
 }
 
 export function hide() {

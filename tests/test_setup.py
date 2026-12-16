@@ -45,7 +45,7 @@ def test_setup_needed_and_code_check(tmp_path):
     assert c.get("/api/setup").json() == {"needed": True}
     assert c.get("/api/setup", params={"code": "MAL-000"}).status_code == 403
     r = c.get("/api/setup", params={"code": CODE}).json()
-    assert r["needed"] is True and r["timezone"] and [m["name"] for m in r["modules"]][:3] == ["terminal", "actions", "updates"]
+    assert r["needed"] is True and r["timezone"] and [m["name"] for m in r["modules"]][:3] == ["terminal", "asistente", "backups"]
     assert c.get("/api/me").status_code == 401
 
 

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from app.modules.packages.packages import Packages, PackagesError, parse_job, parse_list, run_script
+from app.base.packages.packages import Packages, PackagesError, parse_job, parse_list, run_script
 
 LIST = """
 @list
@@ -30,8 +30,12 @@ def test_parse_list():
 
 def test_parse_list_up_to_date():
     p = parse_list("@list\nListing...\n@stamp\n@reboot\n")
-    assert p == {"packages": [], "count": 0, "held": 0, "kept": 0, "kept_security": 0, "security": 0, "checked_at": None,
+    assert p == {"available": True, "packages": [], "count": 0, "held": 0, "kept": 0, "kept_security": 0, "security": 0, "checked_at": None,
                  "reboot": False, "reboot_pkgs": []}
+
+
+def test_without_apt():
+    assert parse_list("@noapt\n")["available"] is False
 
 
 def test_parse_list_phasing():

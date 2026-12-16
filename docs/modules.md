@@ -18,6 +18,16 @@ app/modules/weather/
     └── style.css
 ```
 
+The panel's own widgets (downloads, ntfy, packages, updates, quick actions) have the same shape in `app/base/`, but are
+always on: they have no switch and no options of their own.
+
+## Accounts of other programs (`app/connections.py`)
+
+Don't ask for a qBittorrent or Nginx Proxy Manager account in your module: `ctx.cfg.conn("qbittorrent")` gives the one
+the user entered in *Ajustes generales → Conexiones*, with its secrets (`url` is empty if it isn't connected). For a
+new program, add an entry to `CONNECTIONS` with its fields, an async `check` for the «Probar» button and, optionally, a
+`suggest` like the ones below. Link to it with `#modules/conexiones/<name>`. Never log or return what `conn()` gives.
+
 ## Manifest (`__init__.py`)
 
 ```python
@@ -139,7 +149,8 @@ async function load() {
 export default {
   styles: ["style.css"],                          // relative to web/; full URLs work too
   scripts: [],                                    // classic <script> libraries it needs (loaded first, once)
-  cards: [{ slot: "right", html: "card.html", show: load, slow: load }],   // on the status screen
+  cards: [{ slot: "right", html: "card.html", icon: "☀", desc: "Today's forecast",   // on the status screen
+            show: load, slow: load }],
   // view: { html: "view.html", tab: { icon: "☀", label: "Weather", order: 40 } },  // its own tab (#weather)
   // tour: [{ sel: '.tabbar a[data-tab="weather"]', title: "Weather", text: "…" }],
   // init() {}, show(args) {}, hide() {}, leave() {},   // lifecycle of its view
@@ -150,7 +161,8 @@ export default {
   `bottom`: at the end) and `order` only say where a card shows up the first time, and `size` its width in a
   4-column grid (1 to 4; 2 by default, 4 for `bottom`; on a phone 1 is half the screen and the rest full width).
   After that the user moves, resizes and hides them with ✎ (stored in `data/layout.json`, the same on every device).
-  The title in the organizer is `title`, or the card's first `.section-title`. `init` runs once, `show` when the status screen opens, `fast` every 5 s and
+  `icon` and `desc` (one short line) are what the user sees when adding it; with `off: true` it isn't shown until
+  they add it. The title in the organizer is `title`, or the card's first `.section-title`. `init` runs once, `show` when the status screen opens, `fast` every 5 s and
   `slow` every 30 s while it is visible.
 - **A view** is an HTML fragment with a `<section class="view" data-view="<name>" hidden>`; with `tab` it also gets
   a button in the tab bar. It is reachable at `#<name>` (the module name, or `view.name`).

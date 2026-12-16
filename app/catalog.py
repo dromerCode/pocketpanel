@@ -11,6 +11,12 @@ GENERAL = [
     f("timezone", "Zona horaria", help="Para las tareas programadas, p. ej. Europe/Madrid"),
     f("disks", "Discos a mostrar", "list", "Puntos de montaje (admite *). Vacío = los discos reales"),
     f("disk_alert_percent", "Avisar con el disco al (%)", "int"),
+    f("updates_at", "Buscar actualizaciones de contenedores cada día a las", "time", "Vacío = no buscarlas solas",
+      nullable=True),
+    f("notify_downloads", "Avisar cuando termine una descarga", "bool"),
+    f("notify_arr", "Avisar si Sonarr o Radarr tienen un problema", "bool"),
+    f("notify_ntfy", "Avisar de cada mensaje nuevo de ntfy", "bool",
+      "Mira cada 30 s; sin esto, cada 10 min y al abrir Estado"),
     f("push_contact", "Contacto para los avisos push", help="mailto:tu@correo (lo pide el estándar Web Push)"),
 ]
 
