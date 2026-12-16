@@ -5,7 +5,15 @@ SERIES = ("series", "tv", "tv shows", "shows")
 
 
 async def suggest(env) -> dict:
-    """Las carpetas, mirando dónde guarda qBittorrent y cómo se llaman las que ya hay dentro."""
+    """Las carpetas, mirando dónde guarda qBittorrent y cómo se llaman las que ya hay dentro, y la base de datos de Jellyfin."""
+    jf = await env.find("jellyfin")
+    for db in [f"{jf.mounts['/config']}/{d}/jellyfin.db" for d in ("data/data", "data")] if jf and "/config" in jf.mounts else []:
+        if (await env.sh(f"test -s {shlex.quote(db)} && echo yes; true")).strip() == "yes":
+            return {**await carpetas(env), "jellyfin_db": {"value": db, "why": f"la del contenedor {jf.name}"}}
+    return await carpetas(env)
+
+
+async def carpetas(env) -> dict:
     qb = await env.find("qbittorrent")
     datos = [m for m in (qb.mounts if qb else {}) if m != "/config"]
     if not datos:

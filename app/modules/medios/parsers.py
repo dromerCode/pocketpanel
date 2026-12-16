@@ -51,6 +51,7 @@ EPISODIO = re.compile(r"\bs(\d{1,2})[ ._-]*e(\d{1,3})(?:\s*-\s*e?(\d{1,3}))?|\b(
                       re.I)
 TEMPORADAS = re.compile(r"\bs(\d{1,2})\s*-\s*s?(\d{1,2})\b|\b(?:seasons?|temporadas?)[ ._:-]*(\d{1,2})\s*(?:-|a|to)\s*(\d{1,2})\b", re.I)
 SUELTO = re.compile(r"\.(mkv|mp4|avi|m4v|ts)$", re.I)                   # el torrent es un solo archivo
+CAP = re.compile(r"\bcap[ .]*(\d{1,2})(\d\d)\b", re.I)                   # «[Cap.601]», como lo escriben las webs españolas
 ANIME = re.compile(r"\s-\s(\d{2,4})(v\d)?(?=\s*(\(|\[|$))")            # «[Grupo] Título - 01 (1080p)»
 COLECCION = re.compile(r"(?<!criterion )\bcollection\b|\b(colecci[oó]n|(tri|quadri|tetra|duo)log(y|[ií]a)|antholog(y|[ií]a)|"
                        r"filmograph?[iíy]a?|\d+[ -]*(movies|films|pel[ií]culas))\b", re.I)

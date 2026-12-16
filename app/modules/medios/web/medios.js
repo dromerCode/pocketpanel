@@ -49,11 +49,25 @@ function cartel(t) {
 const cuadrado = (icono, texto, onclick, disabled = false) =>
   el("button", { class: "btn btn-primary med-cuadrado", "aria-label": texto, title: texto, onclick, disabled }, icono);
 
+/** Pregunta qué hay ya de esos títulos y lo pinta donde toque. Llega después: no hace esperar a nada. */
+function loQueTengo(ids, pinta_) {
+  const mio = turno;
+  api(`/api/medios/tengo?ids=${ids.join(",")}`).then((hay) => { if (mio === turno) pinta_(hay); }).catch(() => {});
+}
+
 function lista() {
   if (!resultados.length) return aviso("No hay nada con ese nombre. Prueba con el título original.");
+  const sellos = new Map(resultados.map((t) => [t.id, el("span", { class: "med-sello", hidden: true })]));
+  loQueTengo([...sellos.keys()], (hay) => {
+    for (const [id, x] of Object.entries(hay)) {
+      const n = x === true ? 0 : Object.values(x).flat().length;
+      sellos.get(id).textContent = n ? `✓ ${n} cap.` : "✓ la tienes";
+      sellos.get(id).hidden = false;
+    }
+  });
   return [populares ? el("h2", { class: "section-title" }, "Populares ahora") : null,
     el("ul", { class: "med-titulos" }, resultados.map((t) => el("li", {},
-      el("button", { class: "med-titulo", title: t.titulo, onclick: () => abrir(t) }, cartel(t), el("b", {}, t.titulo),
+      el("button", { class: "med-titulo", title: t.titulo, onclick: () => abrir(t) }, cartel(t), sellos.get(t.id), el("b", {}, t.titulo),
         el("span", { class: "muted small" }, [t.anio, t.tipo === "movie" ? "película" : "serie"].filter(Boolean).join(" · "))))))];
 }
 
@@ -79,7 +93,48 @@ function buscar(q) {
 
 function abrir(t) {
   if (t.tipo === "movie") return verOpciones(t);
-  return paso("Cargando temporadas…", async () => serie(await api(`/api/medios/titulo/series/${t.id}`)));
+  return paso("Cargando temporadas…", async () => {
+    const [s] = await Promise.all([api(`/api/medios/titulo/series/${t.id}`), siguiendo()]);
+    return serie(s);
+  });
+}
+
+/* ---------- Series que se siguen ---------- */
+
+let seguidas = [];
+const siguiendo = async () => { seguidas = (await api("/api/medios/seguidas")).series; };
+
+function seguir(t) {
+  const si = seguidas.some((s) => s.id === t.id);
+  return el("button", { class: `btn btn-sm ${si ? "" : "btn-primary"}`, "aria-pressed": String(si),
+    title: si ? "Dejar de seguirla" : "Descargar solos los capítulos que salgan desde ahora", onclick: async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await api(`/api/medios/seguidas/${t.id}`, si ? { method: "DELETE" } : { method: "PUT", body: { idioma: lengua } });
+        toast(si ? `Ya no sigues ${t.titulo}` : "Los capítulos que salgan desde ahora se descargarán solos");
+        await siguiendo();
+      } catch (err) {
+        toast(err.message, true);
+      }
+      btn.replaceWith(seguir(t));
+      descargas();
+    } }, si ? "✓ Siguiendo" : "+ Seguir");
+}
+
+function listaSeguidas() {
+  if (!seguidas.length) return null;
+  const dia = (s) => new Date(s * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+  return [el("h2", { class: "section-title" }, "Series que sigues"), el("ul", { class: "med-bajando" }, seguidas.map((s) => el("li", { class: "med-seguida" },
+    el("button", { class: "med-temp-t", onclick: () => { ver("buscar"); abrir({ id: s.id, tipo: "series" }); } }, el("span", { class: "med-prov-n" }, el("b", {}, s.titulo),
+      el("span", { class: "muted small" }, [s.buscando?.length ? `buscando ${s.buscando.join(", ")}` : null,
+        s.proximo ? `${s.proximo.episodio} el ${dia(s.proximo.cuando)}` : s.buscando?.length ? null : "sin capítulos anunciados",
+        s.idioma ? `en ${s.idioma === "es" ? "español" : idioma(s.idioma)}` : null].filter(Boolean).join(" · ")))),
+    el("button", { class: "icon-btn", "aria-label": `Dejar de seguir ${s.titulo}`, title: "Dejar de seguirla", onclick: async () => {
+      if (!confirm(`¿Dejar de seguir ${s.titulo}? Lo descargado no se toca.`)) return;
+      await api(`/api/medios/seguidas/${s.id}`, { method: "DELETE" }).catch((e) => toast(e.message, true));
+      descargas();
+    } }, "✕"))))];
 }
 
 /** Las temporadas, una debajo de otra; al pulsar una se abre con sus episodios y se cierra la que hubiera. */
@@ -89,11 +144,12 @@ function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporad
     const titulo = s.temporada ? `Temporada ${s.temporada}` : "Especiales";
     const eps = el("div", { class: "med-eps" }, s.episodios.map((e) => el("button", { class: "med-ep", disabled: !e.emitido, onclick: () => verOpciones(t, s.temporada, e.episodio) },
       el("b", { class: "mono" }, String(e.episodio)), el("span", {}, e.titulo || `Episodio ${e.episodio}`),
+      el("span", { class: "med-ya", "data-ep": e.episodio, hidden: true, title: "Ya lo tienes" }, "✓"),
       e.emitido ? null : el("span", { class: "muted small" }, "sin emitir"))));
+    const cuenta = el("span", { class: "muted small" }, s.episodios.length === 1 ? "1 episodio" : `${s.episodios.length} episodios`);
     const abre = el("button", { class: "med-temp-t", onclick: () => pon(abre.getAttribute("aria-expanded") === "true" ? null : s.temporada) },
-      el("span", { class: "med-flecha", "aria-hidden": "true" }, "›"), el("b", {}, titulo),
-      el("span", { class: "muted small" }, s.episodios.length === 1 ? "1 episodio" : `${s.episodios.length} episodios`));
-    return { n: s.temporada, abre, eps, nodo: el("section", { class: "med-temp" },
+      el("span", { class: "med-flecha", "aria-hidden": "true" }, "›"), el("b", {}, titulo), cuenta);
+    return { n: s.temporada, abre, eps, cuenta, total: s.episodios.length, nodo: el("section", { class: "med-temp" },
       el("div", { class: "med-temp-cab" }, abre,
         cuadrado("↓", `Descargar entera: ${titulo}`, () => verOpciones(t, s.temporada), !s.episodios.some((e) => e.emitido))), eps) };
   });
@@ -104,7 +160,15 @@ function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporad
     }
   }
   pon(abierta);
-  return [el("div", { class: "med-cab" }, volver(), el("b", {}, nombre(t))), el("div", { class: "med-temps" }, filas.map((f) => f.nodo))];
+  loQueTengo([t.id], (hay) => {
+    for (const f of filas) {
+      const mios = (hay[t.id]?.[f.n] || []).map((n) => f.eps.querySelector(`[data-ep="${n}"]`)).filter(Boolean);
+      for (const x of mios) x.hidden = false;
+      if (mios.length) f.cuenta.textContent = mios.length >= f.total ? `✓ ${f.total} episodios` : `tienes ${mios.length} de ${f.total}`;
+      if (mios.length) f.cuenta.classList.add("med-ya");
+    }
+  });
+  return [el("div", { class: "med-cab" }, volver(), el("b", {}, nombre(t)), seguir(t)), el("div", { class: "med-temps" }, filas.map((f) => f.nodo))];
 }
 
 /* ---------- Opciones ---------- */
@@ -150,6 +214,7 @@ function opcion(o, episodio, peli, mios) {
     el("div", { class: "med-pie" }, el("div", { class: "med-marcas" },
       el("span", { class: "badge" }, o.calidad === "cam" ? "grabada en cine" : o.calidad || "calidad desconocida"),
       o.pack ? el("span", { class: "badge warn" }, o.pack === "varias" ? (peli ? "varias películas" : "varias temporadas") : "temporada completa") : null,
+      o.raro ? el("span", { class: "badge warn", title: "El nombre no se parece al título: puede que el proveedor se haya equivocado" }, "parece otro título") : null,
       marcas(o, mios)), btn),
     el("span", { class: "muted small mono" }, datos.join(" · ")));
 }
@@ -232,6 +297,7 @@ function verOpciones(t, temporada, episodio, { limite = 5, todos = false } = {})
     return [
       el("div", { class: "med-cab" }, atras, el("b", {}, nombre(r.titulo) + que)),
       filtros(r, episodio, todos, otra),
+      r.tengo ? el("p", { class: "med-ya small" }, entera ? "✓ Ya tienes esta temporada." : t.tipo === "movie" ? "✓ Ya tienes esta película." : "✓ Ya tienes este capítulo.") : null,
       sueltos(r, t, todos),
       r.opciones.length ? el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, episodio, t.tipo === "movie", mios)))
         : aviso(`No hay ${entera ? "ningún pack con la temporada entera" : "ninguna opción"}${todos ? "" : ` ${idiomaPedido}`}${!packs && r.packs ? ", salvo temporadas completas" : ""}.`),
@@ -270,6 +336,7 @@ function subs(d) {
 
 async function descargas() {
   let nodo;
+  await siguiendo().catch(() => {});
   try {
     const ts = (await api("/api/medios/descargas")).descargas;
     nodo = !ts.length ? aviso("Aquí sale lo que añadas desde el indexador.")
@@ -283,6 +350,7 @@ async function descargas() {
     if (e.message === "no autenticado") return;
     nodo = aviso(e.message, true);
   }
+  $("med-seguidas").replaceChildren(...(listaSeguidas() || []).flat());
   $("med-descargas").replaceChildren(nodo);
 }
 

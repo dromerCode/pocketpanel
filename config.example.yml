@@ -111,6 +111,7 @@ modules:
     enabled: false             # los proveedores se añaden desde la app y vienen todos apagados
     carpeta_base: /downloads   # como la ve qBittorrent
     carpeta_host: ""           # esa misma carpeta vista desde el servidor (vacío: la misma ruta)
+    jellyfin_db: ""            # opcional: ruta de jellyfin.db, para marcar lo que ya tienes (solo se lee)
     carpeta_peliculas: Películas
     carpeta_series: Series
     categoria: medios

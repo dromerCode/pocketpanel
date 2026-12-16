@@ -35,6 +35,7 @@ class Cinemeta:
     def __init__(self, http: httpx.AsyncClient, clock=time.time):
         self.http, self.clock = http, clock
         self._cache: dict[str, tuple[float, dict]] = {}
+        self.vistos: dict[str, dict] = {}  # los títulos que se han enseñado, para saber de qué se habla con solo su id
 
     async def _get(self, path: str) -> dict:
         hit = self._cache.get(path)
@@ -61,14 +62,16 @@ class Cinemeta:
     async def populares(self, tipo: str) -> list[dict]:
         return self._titulos(await self._get(f"/catalog/{tipo}/top.json"), tipo)[:MAX_POPULARES]
 
-    @staticmethod
-    def _titulos(d: dict, tipo: str) -> list[dict]:
+    def _titulos(self, d: dict, tipo: str) -> list[dict]:
         out = []
         for m in d.get("metas") or []:
             iid = m.get("imdb_id") or m.get("id") or ""
             if IMDB_RE.match(iid) and m.get("name"):
                 out.append({"id": iid, "tipo": tipo, "titulo": m["name"], "anio": anio(m.get("releaseInfo")),
                             "poster": m.get("poster")})
+        if len(self.vistos) > 2000:
+            self.vistos.clear()
+        self.vistos.update((t["id"], t) for t in out)
         return out
 
     async def titulo(self, tipo: str, iid: str) -> dict:
@@ -89,4 +92,5 @@ class Cinemeta:
             # La 0 son los especiales: al final
             out["temporadas"] = [{"temporada": s, "episodios": [temps[s][e] for e in sorted(temps[s])]}
                                  for s in sorted(temps, key=lambda s: (s == 0, s))]
+        self.vistos[iid] = out
         return out

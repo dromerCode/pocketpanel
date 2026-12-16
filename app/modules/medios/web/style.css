@@ -20,6 +20,12 @@
 .med-titulo { display: grid; gap: 2px; width: 100%; padding: 0; text-align: left; cursor: pointer; background: none; border: 0; color: inherit; font: inherit; }
 .med-titulo b { font-size: 13px; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .med-poster { width: 100%; aspect-ratio: 2 / 3; display: grid; place-items: center; object-fit: cover; margin-bottom: 4px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 24px; }
+.med-titulo { position: relative; }
+.med-sello { position: absolute; top: 6px; left: 6px; padding: 3px 7px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; }
+.med-ya { color: var(--accent); }
+.med-ep .med-ya { flex: none; }
+#med-seguidas:not(:empty) { margin-bottom: 20px; }
+.med-bajando .med-seguida { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; }
 .med-titulo:hover .med-poster, .med-titulo:focus-visible .med-poster { border-color: var(--accent); }
 @media (min-width: 900px) { .med-titulos { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
 .med-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }

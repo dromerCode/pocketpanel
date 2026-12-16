@@ -90,7 +90,7 @@ def ordenar(opciones: list[dict], prefiere_pack: bool = False) -> list[dict]:
         puesto = o.get("puesto", 0)
         if o["pack"] and not prefiere_pack and o.get("necesita_subs") is None:
             puesto += 1  # bajarse una temporada entera por unos subtítulos que a lo mejor no están, no
-        return (o["seeds"] == 0, o["calidad"] == "cam", puesto, pack, (o["seeds"] or POCOS) < POCOS,
+        return (bool(o.get("raro")), o["seeds"] == 0, o["calidad"] == "cam", puesto, pack, (o["seeds"] or POCOS) < POCOS,
                 ORDEN_CALIDAD.get(o["calidad"], 4), -(o["seeds"] or 0))
     return sorted(opciones, key=clave)
 

@@ -19,7 +19,7 @@ from pathlib import Path
 from ...ssh import SSHError
 from ...base.downloads.downloads import DownloadsError
 from .opensubtitles import SubsError, hash_video
-from .parsers import ANIME, EPISODIO
+from .parsers import ANIME, CAP, EPISODIO
 
 log = logging.getLogger("pocketpanel.medios")
 FILE = "descargas.json"
@@ -87,6 +87,8 @@ def episodio_de(nombre: str, temporada: int | None) -> tuple[int, int] | None:
     n = re.sub(r"[._]", " ", posixpath.basename(nombre))
     if m := EPISODIO.search(n):
         return int(m[1] or m[4]), int(m[2] or m[5])
+    if m := CAP.search(n):
+        return int(m[1]), int(m[2])
     if temporada and (m := ANIME.search(posixpath.splitext(n)[0] if "." in nombre else n)):
         return temporada, int(m[1])
     return None
@@ -188,6 +190,11 @@ class Post:
             "perfil": (x.get("perfil") or {}).get("id"), "original": (x.get("perfil") or {}).get("idioma_original"),
             "estado": "bajando", "cuando": 0, "intentos": 0, "videos": {}, "detalle": ""}
         self.guardar()
+
+    def bajando(self, iid: str) -> list[tuple[int | None, int | None]]:
+        """Lo que está en camino de un título: (temporada, episodio); sin episodio, la temporada entera."""
+        return [(x["temporada"], None if x["pack"] else x["episodio"]) for x in self.d.values()
+                if x["id"] == iid and x["estado"] == "bajando" and x["pack"] != "varias"]
 
     def vista(self, h: str) -> dict | None:
         """{"estado", "detalle"} de los subtítulos de una descarga. None: no se añadió desde aquí."""

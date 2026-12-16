@@ -29,6 +29,8 @@ def validate(m: dict) -> dict:
     h = m["carpeta_host"].strip()
     if h and (not h.startswith("/") or ".." in h.split("/")):
         raise ValueError("carpeta_host: tiene que ser una ruta absoluta del servidor, o vacía")
+    if m["jellyfin_db"].strip() and (not m["jellyfin_db"].strip().startswith("/") or "?" in m["jellyfin_db"]):
+        raise ValueError("jellyfin_db: tiene que ser una ruta absoluta del servidor, o vacía")
     for k in ("carpeta_peliculas", "carpeta_series"):
         if not m[k].strip() or "/" in m[k] or m[k].strip() in (".", ".."):
             raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras")
@@ -55,6 +57,9 @@ MODULE = Module(
               help="Para mirar los vídeos al terminar. Vacío: la misma ruta (qBittorrent sin Docker)"),
         field("carpeta_peliculas", "Subcarpeta de películas", default="Películas", group="Carpetas"),
         field("carpeta_series", "Subcarpeta de series", default="Series", group="Carpetas"),
+        field("jellyfin_db", "Base de datos de Jellyfin", group="Carpetas",
+              help="Opcional: la ruta de jellyfin.db en el servidor, para marcar lo que ya tienes aunque se llame de otra "
+                   "forma. Solo se lee (necesita sqlite3)"),
         field("idiomas", "Idiomas que te interesan", "list", default=["es", "lat", "ja"], group="Idiomas",
               options=[["es", "español (castellano)"], ["lat", "español (latino)"],
                        *([k, v] for k, v in NOMBRES.items() if k not in ("es", "lat"))],
@@ -64,6 +69,7 @@ MODULE = Module(
               group="Idiomas",
               help="Y añadirlos si hacen falta. Necesita ffprobe (paquete ffmpeg) en el servidor"),
         field("avisar_subs", "Avisar de los subtítulos de cada descarga", "bool", default=True, group="Avisos"),
+        field("avisar_series", "Avisar de los capítulos nuevos de las series que sigues", "bool", default=True, group="Avisos"),
         field("avisar", "Avisar cuando un proveedor cae o vuelve", "bool", default=True, group="Avisos"),
         field("categoria", "Categoría en qBittorrent", default="medios", required=True, group="Avanzado"),
         field("timeout", "Espera máxima por proveedor", "int", default=8, group="Avanzado", options=lista(5, 8, 12, 20, 30, u="s"),

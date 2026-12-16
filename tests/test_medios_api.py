@@ -283,12 +283,14 @@ async def test_suggest_folders():
 
     class Env:
         async def find(self, *w):
-            return qb
+            return qb if "qbittorrent" in w else types.SimpleNamespace(name="jellyfin", mounts={"/config": "/srv/jf"})
 
         async def sh(self, s):
+            if "jellyfin.db" in s:
+                return "" if "data/data" in s else "yes\n"
             assert "/srv/descargas" in s
             return "Anime\nPeliculas\nSeries\n"
     s = await suggest(Env())
     assert {k: v["value"] for k, v in s.items()} == {"carpeta_base": "/downloads", "carpeta_host": "/srv/descargas",
                                                      "carpeta_peliculas": "Peliculas",
-                                                     "carpeta_series": "Series"}
+                                                     "carpeta_series": "Series", "jellyfin_db": "/srv/jf/data/jellyfin.db"}
