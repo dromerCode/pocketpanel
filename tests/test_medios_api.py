@@ -2,6 +2,7 @@
 import time
 import types
 
+import anyio.from_thread
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -71,7 +72,9 @@ def panel(tmp_path, monkeypatch):
     ctx.docker.__dict__.update({k: getattr(d, k) for d in [Docker()] for k in (
         "containers", "inspect_container", "inspect_image", "pull", "create", "remove", "action", "stats")})
     c.addons, c.qbit, c.ctx = addons, ctx.downloads_qbit, ctx
-    return c
+    # Un solo bucle para todas las peticiones, como en el panel: si no, al acabar cada una se cancelan las tareas largas
+    with anyio.from_thread.start_blocking_portal(**c.async_backend) as c.portal:
+        yield c
 
 
 def con_torrentio(c, streams):
@@ -82,7 +85,7 @@ def con_torrentio(c, streams):
 
 
 def espera_tarea(c, tid):
-    for _ in range(100):
+    for _ in range(500):
         j = c.get(f"/api/medios/tareas/{tid}").json()
         if j["status"] != "running":
             return j
