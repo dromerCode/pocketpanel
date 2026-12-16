@@ -1,9 +1,8 @@
 """Medios: reconocer un título por su nombre, saber qué hay ya en el servidor y seguir series."""
-import json
+import shutil
 import subprocess
 import time
 
-import httpx
 import pytest
 
 from app.modules.medios.biblioteca import Biblioteca
@@ -14,7 +13,7 @@ from app.modules.medios.subtitulos import episodio_de
 from app.modules.medios.titulos import marcar_raros, normal, partir
 from app.ssh import SSHError
 from tests.medios_fakes import H1, H2, H3, Reloj, opts, stream
-from tests.test_medios_api import SERIE, bot, con_torrentio, panel  # noqa: F401 — fixture
+from tests.test_medios_api import bot, con_torrentio, panel  # noqa: F401 — fixture
 from tests.test_medios_perfiles import op, opciones
 
 
@@ -82,6 +81,7 @@ async def test_files(tmp_path):
     assert ssh.n == 2
 
 
+@pytest.mark.skipif(not shutil.which("sqlite3"), reason="sin sqlite3")
 async def test_jellyfin_knows_them_by_id(tmp_path):
     db = tmp_path / "jellyfin.db"
     subprocess.run(["sqlite3", db], check=True, text=True, input="""
