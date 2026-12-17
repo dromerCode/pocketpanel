@@ -165,7 +165,12 @@ def setup(ctx) -> APIRouter:
         else:
             antes = {}
             r = await anadir(qbit(), opts, x, parar=bool(quiere))
-        post.apuntar(x, quiere, auto, sustituye if sustituye != h else None, existia)
+        medio = post.d.get(sustituye) if sustituye != h else None
+        primero = medio.get("sustituye") if medio else None
+        post.apuntar(x, quiere, auto, (primero or sustituye) if sustituye != h else None, existia)
+        if primero:  # iba a sustituir a otro y tampoco ha arrancado: fuera, y este releva al primero
+            medio["sustituye"] = None
+            await gestor.quitar(sustituye, True)
         if antes:
             post.d[h].update({k: antes.get(k) for k in ("eps", "archivos")}, videos=antes["videos"])
             post.guardar()
@@ -208,8 +213,9 @@ def setup(ctx) -> APIRouter:
     async def atascados(iid: str) -> list[tuple[str, list]]:
         """Los que eligió una serie seguida y no avanzan, si aún no han terminado ningún episodio."""
         out = []
+        con_relevo = {x.get("sustituye") for x in post.d.values() if x["estado"] == "bajando"}  # ya se les ha puesto otro
         for h, x in list(post.d.items()):
-            if x["id"] == iid and x["estado"] == "bajando" and x.get("auto") and x.get("parado"):
+            if h not in con_relevo and x["id"] == iid and x["estado"] == "bajando" and x.get("auto") and x.get("parado"):
                 _, archivos = await qbit().archivos(h)
                 if not any(a["bajado"] and VIDEO.search(a["nombre"]) for a in archivos):
                     out.append((h, [tuple(e) for e in x.get("eps") or x["quiere"]]))

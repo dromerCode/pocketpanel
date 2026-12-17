@@ -83,6 +83,10 @@ class Gestor:
         self._vigilar(h, x, t)
         if (v := ts.get(x.get("sustituye"))) and t["state"] == "queuedDL" and not v["done"] and not v["paused"]:
             await self.qbit().set_paused(x["sustituye"], True)  # que le deje su hueco en la cola
+        if (v := ts.get(x.get("sustituye"))) and v["done"] and x.get("auto") and not t["done"]:
+            x["sustituye"] = None  # al final ha terminado el que parecía atascado: este sobra
+            await self.quitar(h, True)
+            return
         if (viejo := x.get("sustituye")) and x.get("elegido", True) and (t["done"] or t["progress"] > 0 and not ts.get(viejo, t)["done"]):
             # Uno que ya estaba entero no se quita hasta tener el nuevo entero también
             x["sustituye"] = None

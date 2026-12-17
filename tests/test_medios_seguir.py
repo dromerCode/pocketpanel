@@ -333,6 +333,39 @@ def test_one_that_stops_is_changed_for_another(casa):
     assert set(casa.bajando) == {"b"} and not list(casa.disco.rglob(cap(4)))
 
 
+def atasco(casa):
+    """El 6x04 se para y su relevo no encuentra a nadie."""
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    a = casa.ofrece("a", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)], 90)
+    b = casa.ofrece("b", "Mi.Serie.S06E04.1080p.B", ["b.S06E04.mkv"], [(6, 4)], 50)
+    casa.qb.mudos.add(b)
+    casa.seguir()
+    casa.pasa()
+    casa.qb.baja(a, 0.1)
+    casa.pasa(60)
+    casa.pasa(PARADO + 60)
+    assert set(casa.bajando) == {"a", "b"}
+    return a, b
+
+
+def test_the_replacement_is_stuck_too(casa):
+    atasco(casa)
+    c = casa.ofrece("c", "Mi.Serie.S06E04.720p", ["c.S06E04.mkv"], [(6, 4)], 9)
+    casa.pasa(SIN_METADATOS + 60)
+    assert set(casa.bajando) == {"a", "c"}  # fuera el relevo que no arrancó
+    casa.qb.baja(c, 0.1)
+    casa.pasa(60)
+    assert set(casa.bajando) == {"c"}  # y este releva al primero
+
+
+def test_the_first_one_finishes_after_all(casa):
+    a, _ = atasco(casa)
+    casa.qb.baja(a)
+    casa.pasa(60)
+    casa.pasa(60)
+    assert set(casa.bajando) == {"a"} and list(casa.disco.rglob(cap(4)))
+
+
 def test_nobody_has_it(casa):
     casa.tengo((6, 1), (6, 2), (6, 3))
     a = casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(4)], [(6, 4)], 90)
