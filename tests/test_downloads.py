@@ -45,7 +45,7 @@ async def test_qbit_lists_torrents_normalized():
     q, _ = qb()
     ts = await q.torrents()
     assert ts[0] == {"hash": H1, "name": "Dune.2024.1080p", "progress": 0.5, "state": "downloading", "paused": False,
-                     "done": False, "dl": 2_000_000, "up": 1000, "eta": 600, "size": 4_000_000_000}
+                     "done": False, "dl": 2_000_000, "up": 1000, "eta": 600, "size": 4_000_000_000, "activo": 0}
     assert ts[1]["paused"] is True and ts[1]["done"] is True and ts[1]["eta"] is None
     assert await q.transfer() == {"dl": 2_000_000, "up": 1000}
 

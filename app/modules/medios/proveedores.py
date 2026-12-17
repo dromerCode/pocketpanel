@@ -20,18 +20,22 @@ MAX = 30
 PLANTILLAS = [
     {"id": "torrentio", "nombre": "Torrentio", "formato": "torrentio", "base": "https://torrentio.strem.fun",
      "config": False, "notas": "Instancia pública. Incluye webs en castellano y latino."},
-    {"id": "peerflix", "nombre": "Peerflix", "formato": "peerflix", "base": "https://addon.peerflix.mov",
-     "config": False, "notas": "Instancia pública, especializada en castellano."},
+    {"id": "peerflix", "nombre": "Peerflix", "formato": "peerflix", "base": "https://peerflix.mov",
+     "config": False, "notas": "Instancia pública, especializada en castellano. Casi nada de anime."},
     {"id": "torrentclaw", "nombre": "TorrentClaw", "formato": "torrentclaw",
      "base": "https://torrentclaw.com/api/stremio", "config": False,
      "notas": "Instancia pública. Gratis da hasta 15 resultados por título."},
+    {"id": "meteor", "nombre": "Meteor", "formato": "meteor", "base": "https://meteorfortheweebs.midnightignite.me",
+     "config": False, "notas": "Instancia pública. Mucho anime, y dice qué audio y qué subtítulos trae cada uno."},
     {"id": "comet", "nombre": "Comet", "formato": "comet", "base": "https://comet.feels.legal",
      "config": False, "notas": "Instancia pública que da torrents sin debrid. Otras, como la de ElfHosted, no."},
+    {"id": "torrentsdb", "nombre": "TorrentsDB", "formato": "torrentio", "base": "https://torrentsdb.com",
+     "config": False, "notas": "Instancia pública. Sobre todo en inglés y ruso; poco en español."},
+    {"id": "magnetio", "nombre": "Magnetio", "formato": "magnetio", "base": "https://magnetio.peterdsp.dev",
+     "config": True, "notas": "Necesita la URL que te da su página de configuración."},
     {"id": "mediafusion", "nombre": "MediaFusion", "formato": "mediafusion",
      "base": "https://mediafusion.elfhosted.com", "config": True,
      "notas": "Sin configurar no da resultados: configúralo en su web y pega aquí la URL de su manifest."},
-    {"id": "magnetio", "nombre": "Magnetio", "formato": "magnetio", "base": "https://magnetio.peterdsp.dev",
-     "config": True, "notas": "Necesita la URL que te da su página de configuración."},
 ]
 CONFIG_RE = re.compile(r"^[A-Za-z0-9._~%!$&'()*+,;=:@|{}\"\[\]/-]{1,8000}\Z")
 
@@ -79,6 +83,9 @@ class Proveedores:
             self.lista = [p for p in d if isinstance(p, dict) and p.get("id") and p.get("base")]
         except (OSError, ValueError, TypeError):
             self.lista = []
+        for p in self.lista:  # ese servidor suyo dejó de contestar a las búsquedas; la copia de su web, sí
+            if p["base"] == "https://addon.peerflix.mov":
+                p["base"] = "https://peerflix.mov"
         self._cfg = {k[4:]: v for k, v in load_secrets(data_dir).get(MODULO, {}).items() if k.startswith("cfg:")}
 
     def guardar(self) -> None:

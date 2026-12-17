@@ -426,6 +426,43 @@ def test_a_pack_chosen_for_several_is_added_once(casa):
     assert casa.bajando == {"a": [cap(2), cap(3)]}
 
 
+def test_a_season_episode_by_episode_without_following(casa):
+    versiones(casa, 1, 2, 3)
+    cod = {n: {o["equipo"]: o["opcion"] for o in opciones(casa, n)["opciones"]} for n in (1, 2, 3)}
+    assert opciones(casa)["opciones"] == [] and opciones(casa)["faltan"] == [1, 2, 3, 4]
+    u, b = "/api/medios/temporada", {"id": IID, "temporada": 6}
+    r = casa.p.post(u, json={**b, "elegidas": [{"opcion": cod[n]["A"], "episodio": [6, n]} for n in (1, 3)]}).json()
+    assert r == {"ok": True, "fallos": []} and casa.s.d == {}
+    casa.pasa()
+    assert set(casa.bajando) == {"1", "3"}
+    assert casa.p.post(u, json={**b, "elegidas": [{"opcion": "nada", "episodio": [6, 1]}]}).status_code == 410
+
+
+def test_says_when_a_stuck_one_will_be_changed(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    a = casa.ofrece("a", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)])
+    casa.seguir()
+    casa.pasa()
+    casa.qb.baja(a, 0.1)
+    casa.pasa(60)
+
+    def cambia():
+        return next(d for v in casa.p.get("/api/medios/descargas").json()["titulos"] for d in v["descargas"])["cambia"]
+    assert cambia() is None
+    desde = casa.reloj.t
+    casa.pasa(600)
+    assert cambia() == desde + PARADO
+    # El panel se reinicia: no se empieza a contar de cero
+    casa.g._mov.clear()
+    casa.qb.ts[a]["activo"] = desde
+    casa.pasa(60)
+    assert cambia() == desde + PARADO
+    casa.qb.baja(a, 0.8)  # más de la mitad: se le da más tiempo
+    casa.pasa(60)
+    casa.pasa(PARADO + 60)
+    assert not casa.p.portal.call(casa.g.qbit().torrents)[0]["done"] and cambia() is not None
+
+
 def test_chosen_ones_are_checked(casa):
     casa.ofrece("a", "Mi.Serie.S06E01", [cap(1)], [(6, 1)])
     c = opciones(casa, 1)["opciones"][0]["opcion"]

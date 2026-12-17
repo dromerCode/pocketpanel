@@ -13,8 +13,9 @@ from ...base.downloads.downloads import DownloadsError
 from .subtitulos import MUESTRA, VIDEO, episodio_de
 
 log = logging.getLogger("pocketpanel.medios")
-PARADO = 6 * 3600         # sin bajar nada en este tiempo: está atascado
-SIN_METADATOS = 2 * 3600  # ni siquiera se sabe qué archivos trae: no hay nadie que lo tenga
+PARADO = 3600             # sin bajar nada en este tiempo: está atascado
+MEDIO = 6 * 3600          # lo mismo si ya lleva más de la mitad: cambiarlo es volver a empezar
+SIN_METADATOS = 1800      # ni siquiera se sabe qué archivos trae: no hay nadie que lo tenga
 METADATOS = ("metaDL", "forcedMetaDL")
 ESPERA = ("queuedDL", "checkingDL", "checkingResumeData", "allocating", "moving")
 TEXTO = re.compile(r"\.(srt|ass|ssa|sub|idx|sup|vtt)\Z", re.I)
@@ -95,15 +96,27 @@ class Gestor:
             self.biblio.olvidar()
             self.post.guardar()
 
+    def _limite(self, t: dict) -> int:
+        return SIN_METADATOS if t["state"] in METADATOS else MEDIO if t["progress"] > .5 else PARADO
+
+    def cambia(self, t: dict) -> float | None:
+        """Cuándo se dará por atascado uno que lleva un rato sin moverse."""
+        h = t["hash"].lower()
+        m = self._mov.get(h)
+        if not m or t["done"] or t["paused"] or t["state"] in ESPERA or t["progress"] != m[0] or self.clock() - m[1] < 300:
+            return None
+        return m[1] + self._limite(t)
+
     def _vigilar(self, h: str, x: dict, t: dict) -> None:
         antes, ahora = self._mov.get(h), self.clock()
-        metadatos = t["state"] in METADATOS
+        if not antes and 0 < t.get("activo", 0) < ahora:  # el panel se acaba de abrir: qBittorrent sabe desde cuándo no se mueve
+            antes = self._mov[h] = (t["progress"], t["activo"])
         if t["done"] or t["paused"] or t["state"] in ESPERA or not antes or t["progress"] != antes[0]:
             self._mov[h] = (t["progress"], ahora)
             if x.get("parado") and antes:
                 x["parado"] = False
                 self.post.guardar()
-        elif not x.get("parado") and ahora - antes[1] > (SIN_METADATOS if metadatos else PARADO):
+        elif not x.get("parado") and ahora - antes[1] > self._limite(t):
             x["parado"] = True
             self.post.guardar()
             if x.get("auto"):

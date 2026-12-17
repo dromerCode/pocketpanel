@@ -318,6 +318,36 @@ def setup(ctx) -> APIRouter:
     async def ver_seguidas():
         return {"series": seguidas.vista()}
 
+    def episodio_de_serie(t: dict, e) -> bool:
+        return (isinstance(e, list) and len(e) == 2 and all(type(n) is int for n in e)
+                and any(x["temporada"] == e[0] and y["episodio"] == e[1] for x in t["temporadas"] for y in x["episodios"]))
+
+    def leer_elegidas(t: dict, elegidas) -> dict[str, tuple[dict, list]]:
+        """[{"opcion": código, "episodio": [6, 3]}] → por torrent, porque el mismo pack puede estar elegido para varios."""
+        if not isinstance(elegidas, list):
+            raise HTTPException(400, "episodios no válidos")
+        out: dict[str, tuple[dict, list]] = {}
+        for y in elegidas:
+            x = opciones.get(y.get("opcion")) if isinstance(y, dict) and episodio_de_serie(t, y.get("episodio")) else None
+            if not x:
+                raise HTTPException(410, "alguna opción ha caducado: vuelve a elegir")
+            if x["titulo"]["id"] != t["id"] or x["temporada"] != y["episodio"][0]:
+                raise HTTPException(400, "esa opción es de otra cosa")
+            out.setdefault(x["opcion"]["hash"], (x, []))[1].append(tuple(y["episodio"]))
+        if out:
+            qbit()
+        return out
+
+    async def mandar_elegidas(iid: str, por_hash: dict) -> list[str]:
+        fallos = []
+        for x, eps in por_hash.values():
+            try:
+                await mandar(dict(x), eps if x["opcion"]["pack"] else None, iid in seguidas.d)
+                seguidas.hecho(iid, eps)
+            except DownloadsError as err:
+                fallos.append(f"{', '.join(etiqueta(*e) for e in eps)}: {err}")
+        return fallos
+
     @r.put("/seguidas/{iid}")
     @panel_only
     async def seguir(iid: str, request: Request):
@@ -338,33 +368,14 @@ def setup(ctx) -> APIRouter:
         como = b.get("como")
         if como is not None and not (isinstance(como, dict) and all(isinstance(como.get(k), str) and len(como[k]) <= 300 for k in ("equipo", "calidad", "nombre"))):
             raise HTTPException(400, "como no es válido")
-        hay_ep = {(x["temporada"], e["episodio"]) for x in t["temporadas"] for e in x["episodios"]}
-
-        def episodio_valido(e):
-            return isinstance(e, list) and len(e) == 2 and all(type(n) is int for n in e) and tuple(e) in hay_ep
-        omitidos, elegidas = b.get("omitidos") or [], b.get("elegidas") or []
-        if not isinstance(omitidos, list) or not all(map(episodio_valido, omitidos)) or not isinstance(elegidas, list):
+        omitidos = b.get("omitidos") or []
+        if not isinstance(omitidos, list) or not all(episodio_de_serie(t, e) for e in omitidos):
             raise HTTPException(400, "episodios no válidos")
-        por_hash: dict[str, tuple[dict, list]] = {}  # el mismo pack puede estar elegido para varios
-        for y in elegidas:
-            x = opciones.get(y.get("opcion")) if isinstance(y, dict) and episodio_valido(y.get("episodio")) else None
-            if not x:
-                raise HTTPException(410, "alguna opción ha caducado: vuelve a elegir")
-            if x["titulo"]["id"] != iid or x["temporada"] != y["episodio"][0]:
-                raise HTTPException(400, "esa opción es de otra cosa")
-            por_hash.setdefault(x["opcion"]["hash"], (x, []))[1].append(tuple(y["episodio"]))
-        if por_hash:
-            qbit()
+        por_hash = leer_elegidas(t, b.get("elegidas") or [])
         seguidas.seguir(t, list(set(temporadas)), nuevas, idioma, b.get("faltan") is True,
                         como and {k: como[k] for k in ("equipo", "calidad", "nombre")}, omitidos)
         seguidas.esperar(iid)
-        fallos = []
-        for x, eps in por_hash.values():
-            try:
-                await mandar(dict(x), eps if x["opcion"]["pack"] else None, True)
-                seguidas.hecho(iid, eps)
-            except DownloadsError as err:
-                fallos.append(f"{', '.join(etiqueta(*e) for e in eps)}: {err}")
+        fallos = await mandar_elegidas(iid, por_hash)
         seguidas.mirar_ya(iid)
         seguidas.empezar(seguidas.clock())  # lo demás, sin esperar a la próxima vuelta
         return {"ok": True, "fallos": fallos}
@@ -441,7 +452,8 @@ def setup(ctx) -> APIRouter:
 
     @r.post("/temporada")
     async def temporada_entera(request: Request):
-        """Lo que falte de una temporada, eligiendo la mejor opción de cada episodio. {"id", "temporada", "idioma"}."""
+        """Lo que falte de una temporada, eligiendo la mejor opción de cada episodio. {"id", "temporada", "idioma"}.
+        Con "elegidas" (como en /seguidas), solo esas: {"ok", "fallos"}."""
         b = await json_body(request)
         idiomas_de(b.get("idioma"))
         qbit()
@@ -450,6 +462,8 @@ def setup(ctx) -> APIRouter:
         eps = [e for e in temp["episodios"] if e["emitido"]] if temp else []
         if not eps:
             raise HTTPException(404, "esa temporada no existe o no se ha emitido")
+        if b.get("elegidas"):
+            return {"ok": True, "fallos": await mandar_elegidas(t["id"], leer_elegidas(t, b["elegidas"]))}
         if not provs.activos():
             raise HTTPException(409, "no hay ningún proveedor activo: elige de dónde buscar en Indexador → Proveedores")
         hay = await tengo(t)
@@ -477,6 +491,7 @@ def setup(ctx) -> APIRouter:
             eps = x.get("eps") or x.get("quiere") or ([[x["temporada"], x["episodio"]]] if x.get("episodio") is not None and not x.get("pack") else None)
             v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
                                    "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")),
+                                   "cambia": gestor.cambia(t) if x.get("auto") and not x.get("parado") else None,
                                    "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h),
                                    "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
         for s in seguidas.vista():

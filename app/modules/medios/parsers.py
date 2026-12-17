@@ -15,7 +15,7 @@ HASH40 = re.compile(r"^[0-9a-f]{40}\Z")
 MAX_TRACKERS = 20
 UNIDADES = {"B": 1, "KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
 
-SIZE = re.compile(r"(?:💾|📦)\s*([\d.,]+)\s*([KMGT]?B)\b", re.I)
+SIZE = re.compile(r"(?:💾|📦)\s*([\d.,]+)\s*([KMGT]?)i?B\b", re.I)
 SEEDS = re.compile(r"[👤👥]\s*(\d+)")
 FLAG = re.compile("[\U0001F1E6-\U0001F1FF]{2}")
 
@@ -71,7 +71,7 @@ CALIDAD_SUELTA = re.compile(r"\b(\d{3,4}p|4k|uhd|web|hdtv|bluray|x26[45])\b", re
 
 def bytes_de(num: str, unidad: str) -> int | None:
     try:
-        return int(float(num.replace(",", ".")) * UNIDADES[unidad.upper()])
+        return int(float(num.replace(",", ".")) * UNIDADES[unidad.upper() + "B"])
     except (ValueError, KeyError):
         return None
 
@@ -251,6 +251,14 @@ def torrentclaw(s: dict) -> dict:
             "subs": banderas(subs), "tamano_de": de, "consta": "TrueSpec Verified" in t and bool(banderas(audio))}
 
 
+def meteor(s: dict) -> dict:
+    """«📄 <nombre>\\n📺 1080p | webdl\\n🔊 eac3\\n🌐 <audio>\\n💬 <subtítulos>\\n💾 1.4 GiB 👥 74 seeders ⚙️ <grupo>»."""
+    t = _texto(s)
+    nombre, audio, subs = (re.search(p, t) for p in (r"📄\s*(.+)", r"🌐\s*(.+)", r"💬\s*(.+)"))
+    return {**_comun(s, t), "nombre": nombre[1].strip() if nombre else str(_hints(s).get("filename") or ""),
+            "idiomas": banderas(audio[1]) if audio else [], "subs": banderas(subs[1]) if subs else [], "tamano_de": "archivo"}
+
+
 def mediafusion(s: dict) -> dict:
     """Plantilla por defecto: «📺 WEB-DL 🎞️ …\\n📦 1.2 GB / 10 GB 👤 5\\n🌐 English + Spanish\\n🔗 <fuente>»."""
     t = _texto(s)
@@ -278,7 +286,7 @@ def generico(s: dict) -> dict:
 
 
 FORMATOS = {"torrentio": torrentio, "comet": comet, "peerflix": peerflix, "torrentclaw": torrentclaw,
-            "mediafusion": mediafusion, "magnetio": magnetio, "generico": generico}
+            "mediafusion": mediafusion, "meteor": meteor, "magnetio": magnetio, "generico": generico}
 
 
 def parsear(formato: str, data, tipo: str) -> tuple[list[dict], int]:

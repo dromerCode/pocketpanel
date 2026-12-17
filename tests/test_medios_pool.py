@@ -217,3 +217,14 @@ async def test_try_button_counts_useless_streams(tmp_path):
     provs, pool, _ = armar(tmp_path, addons)
     r = await pool.probar(alta(provs, "a"), "movie", "tt0063350")
     assert (r["ok"], r["streams"], r["con_hash"], r["inutiles"], r["idiomas"]) == (True, 2, 1, 1, ["es"])
+
+
+async def test_peerflix_moves_to_the_address_that_answers(tmp_path):
+    (tmp_path / "medios").mkdir()
+    (tmp_path / "medios" / "proveedores.json").write_text(json.dumps([
+        {"id": "peerflix", "nombre": "Peerflix", "formato": "peerflix", "base": "https://addon.peerflix.mov", "activo": True, "prioridad": 50,
+         "timeout": None}]))
+    provs, pool, _ = armar(tmp_path, Addons(peerflix=httpx.Response(404)))
+    assert provs.lista[0]["base"] == "https://peerflix.mov"
+    _, quien = await pool.buscar("series", "tt1:1:1")
+    assert quien[0]["error"] is None, quien  # 404: no tiene nada, no es que falle

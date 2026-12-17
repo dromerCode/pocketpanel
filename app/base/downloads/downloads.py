@@ -67,7 +67,8 @@ class QBit:
         return [{"hash": t["hash"], "name": t["name"], "progress": round(t.get("progress", 0), 4),
                  "state": t.get("state"), "paused": t.get("state") in PAUSED, "done": t.get("progress", 0) >= 1,
                  "dl": t.get("dlspeed", 0), "up": t.get("upspeed", 0),
-                 "eta": None if t.get("eta", NO_ETA) >= NO_ETA else t.get("eta"), "size": t.get("size")}
+                 "eta": None if t.get("eta", NO_ETA) >= NO_ETA else t.get("eta"), "size": t.get("size"),
+                 "activo": t.get("last_activity") or 0}
                 for t in r.json()]
 
     async def archivos(self, h: str) -> tuple[str, list[dict]]:

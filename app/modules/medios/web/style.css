@@ -31,13 +31,15 @@
 .med-inicio { padding: 0; background: none; border: 0; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
 .med-tarj { position: relative; }
 .med-mandos { position: absolute; top: 6px; right: 6px; display: flex; gap: 5px; opacity: 0; transition: opacity .12s; }
-.med-tarj:hover .med-mandos, .med-mandos:focus-within { opacity: 1; }
+.med-tarj:hover .med-mandos, .med-mandos:focus-within, .med-mandos.fijo { opacity: 1; }
 @media (hover: none) { .med-mandos { opacity: 1; } }
 .med-mandos[hidden], .med-mando[hidden], .med-sello[hidden] { display: none; }
 .med-mando { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 8px; background: rgb(16 17 19 / .85); color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
 .med-mando:hover, .med-mando:focus-visible { background: var(--accent); color: var(--accent-ink); }
 .med-pausa::before { content: ""; width: 10px; height: 12px; border: solid currentColor; border-width: 0 3px; }  /* ⏸ falta en algunas fuentes */
-.med-mando:disabled { opacity: .5; }
+.med-mando .spinner, .btn .spinner { display: inline-block; width: 14px; height: 14px; }
+.btn .spinner { margin-right: 6px; vertical-align: -2px; border-color: currentColor; border-top-color: transparent; }
+.med-bajando .spinner { flex: none; }
 .med-version { display: flex; align-items: center; gap: 12px; padding: 8px 0; cursor: pointer; }
 .med-version input, .med-fila > input { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
 .med-mas { justify-self: start; }

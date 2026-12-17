@@ -156,7 +156,12 @@ class Pool:
 
     async def streams(self, p: dict, tipo: str, vid: str) -> tuple[list[dict], int]:
         """Directo al proveedor: sin caché, tope ni cortacircuitos (para probar y medir)."""
-        data = await self._json(self.provs.url(p, f"stream/{tipo}/{vid}.json"), self.espera(p))
+        try:
+            data = await self._json(self.provs.url(p, f"stream/{tipo}/{vid}.json"), self.espera(p))
+        except Fallo as e:
+            if p["formato"] == "peerflix" and str(e) == "HTTP 404":  # son ficheros sueltos: el que no existe es que no tiene nada
+                return [], 0
+            raise
         try:
             return parsear(p["formato"], data, tipo)
         except ValueError as e:

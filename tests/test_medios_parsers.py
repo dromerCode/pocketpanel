@@ -72,6 +72,12 @@ def test_mediafusion_default_template():
     assert (o["idiomas"], o["seeds"], o["fuente"], o["calidad"]) == (["en", "es"], 7, "Una Web", "1080p")
 
 
+def test_meteor_separates_audio_and_subtitles():
+    o = uno("meteor", {"name": "[P2P] Meteor\n1080p", "description": "📄 X.S01E05.1080p.CR.WEB-DL.DUAL.H.264-Grupo.mkv\n📺 1080p | webdl | h264\n"
+                       "🔊 eac3 2.0\n🌐 🇯🇵 🇬🇧\n💬 🇬🇧 🇪🇸 🇫🇷\n💾 1.50 GiB   👥 74 seeders   ⚙️ Grupo", "behaviorHints": {}})
+    assert (o["idiomas"], o["subs"], o["seeds"], o["tamano"], o["pack"]) == (["ja", "en"], ["en", "es", "fr"], 74, int(1.5 * GB), None)
+
+
 def test_magnetio_flags_are_in_the_name():
     o = uno("magnetio", {"name": "⚡ Magnetio\n1080P 🇪🇸", "title": "Serie S01E01 1080p\nWEB · x265\n👥 12 💾 2.0 GB ⚙️ yts"})
     assert (o["idiomas"], o["seeds"], o["fuente"], o["tamano"]) == (["es"], 12, "yts", 2 * GB)
