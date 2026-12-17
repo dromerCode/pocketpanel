@@ -1,0 +1,6 @@
+# Tareas programadas de los scripts de clientes (crontab -e). El panel las reconoce por el nombre del script y puede
+# pausarlas, reanudarlas y cambiar la hora de la de cada noche: deja una línea por script, como aquí.
+# Ajusta la ruta si instalaste los scripts en otra carpeta.
+*/5 * * * * $HOME/bin/clientes/cf-ddns.sh >/dev/null 2>>$HOME/.local/state/clientes/cron.err
+*/5 * * * * $HOME/bin/clientes/vigilar-vm.sh >/dev/null 2>>$HOME/.local/state/clientes/cron.err
+0 2 * * * $HOME/bin/clientes/copia-vm.sh >/dev/null 2>>$HOME/.local/state/clientes/cron.err && $HOME/bin/clientes/actualizar.sh >/dev/null 2>>$HOME/.local/state/clientes/cron.err

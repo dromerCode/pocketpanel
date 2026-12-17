@@ -1,0 +1,16 @@
+# Proyectos de clientes (copia este archivo a proyectos.conf). Una línea por proyecto; los scripts leen todo de aquí.
+#
+# nombre    : identificador corto (contenedor, carpetas, servicios/<nombre>.yml)
+# repo      : usuario/repo en $GIT_URL (clientes.conf); se publica lo que haya en la rama main
+# tipo      : docker (se construye con su Dockerfile) | web (web estática servida con nginx)
+# puerto    : puerto interno de la máquina (único). En casa, Nginx Proxy Manager reenvía a <CASA_LAN_IP>:<puerto>
+# datos     : si | no  -> si = tiene carpeta data/<nombre> que se copia cada noche y se lleva en los relevos
+# ruta      : ruta que debe responder 200/30x para darlo por vivo
+# dominios  : separados por espacios; el primero es el principal (para las comprobaciones)
+#
+# Para añadir uno nuevo: desde el panel (Clientes › Proyecto nuevo), o añade la línea y ejecuta
+#   ~/bin/clientes/nuevo-proyecto.sh <nombre>
+#
+# nombre    | repo                     | tipo   | puerto | datos | ruta   | dominios
+# tienda    | usuario/tienda           | docker | 8081   | si    | /      | tienda.example.com www.tienda.example.com
+# folleto   | usuario/folleto          | web    | 8082   | no    | /      | folleto.example.org
