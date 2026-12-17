@@ -37,7 +37,8 @@ async function paso(espera, fn) {
     if (mio !== turno) return;
     alRefrescar = null;
     pinta(nodos);
-    for (const n of [nodos].flat()) if (n?.refresca) alRefrescar = n.refresca;
+    const vivos = [nodos].flat().filter((n) => n?.refresca);
+    if (vivos.length) alRefrescar = () => { for (const n of vivos) n.refresca(); };
     alRefrescar?.();
   } catch (e) {
     if (mio === turno && e.message !== "no autenticado") pinta(aviso(e.message, true), resultados.length ? volver() : null);
@@ -201,6 +202,18 @@ function seguir(t, hay) {
   return [btn, panel, rotulo];
 }
 
+/** Una opción en dos líneas: lo que sirve para decidir y, debajo, el nombre entero. */
+function resumen(o, ...mas) {
+  const [subs_, cls] = SUBS_ES[o.subs_es] || [];
+  return [el("span", { class: "med-marcas" }, el("span", { class: "badge med-cal" }, o.calidad || "calidad desconocida"),
+    el("span", { class: "small" }, [o.equipo, o.tamano ? `${fmtBytes(o.tamano)}${o.pack && o.tamano_de === "torrent" ? " el pack" : ""}` : null,
+      o.seeds == null ? null : `${o.seeds} ${o.seeds === 1 ? "seed" : "seeds"}`, o.audio.map(idioma).join(", ")].filter(Boolean).join(" · ")),
+    subs_ && o.subs_es !== "no_dice" ? el("span", { class: `badge ${cls}` }, subs_) : null),
+  el("span", { class: "muted small" }, [...mas, o.nombre].filter(Boolean).join(" · "))];
+}
+
+const sirve = (o) => !o.raro && o.seeds !== 0 && o.calidad !== "cam";
+
 const MAX_ELEGIR = 12;  // capítulos que se enseñan; si faltan más, los demás van con el mismo criterio
 
 /** Segundo paso de seguir: qué versión (grupo y calidad) y qué torrent de cada capítulo. `faltan`: [[temporada, episodio]].
@@ -234,8 +247,6 @@ async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, c
       .sort((a, b) => b.bien - a.bien || b.eps.size - a.eps.size || b.seeds - a.seeds);
   }
   const deFila = (f) => f.suya || f.ops?.find((o) => clave(o) === elegida) || f.ops?.[0] || null;
-  const datos = (o) => [o.calidad, o.tamano ? `${fmtBytes(o.tamano)}${o.pack && o.tamano_de === "torrent" ? " el pack" : ""}` : null, o.seeds == null ? null : `${o.seeds} ${o.seeds === 1 ? "seed" : "seeds"}`,
-    o.audio.length ? o.audio.map(idioma).join(", ") : null, SUBS_ES[o.subs_es]?.[0], o.pack ? "de un pack: solo este capítulo" : null].filter(Boolean).join(" · ");
 
   function pintaTodo() {
     if (panel.vuelta !== vuelta) return;
@@ -264,10 +275,10 @@ async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, c
       c.onchange = () => { f.si = c.checked; pintaTodo(); };
       return el("div", { class: `med-fila ${f.si ? "" : "no"}` }, c, el("b", { class: "mono" }, num(f.s, f.e)),
         el("div", { class: "med-prov-n" }, !o ? el("span", { class: "muted small" }, f.error || (f.ops ? `Aún no hay ninguno en tus idiomas${solo ? "" : ": se seguirá buscando"}` : "Mirando…"))
-          : [el("span", { class: "small" }, o.nombre), el("span", { class: "muted small" }, [elegida && clave(o) !== elegida && !f.suya ? "no está en esa versión" : null, datos(o)].filter(Boolean).join(" · "))]),
+          : resumen(o, elegida && clave(o) !== elegida && !f.suya ? "no está en esa versión" : null, o.pack ? "de un pack: solo este capítulo" : null)),
         f.ops?.length > 1 ? el("button", { class: "btn btn-sm", "aria-expanded": String(f.abierta), onclick: () => { f.abierta = !f.abierta; pintaTodo(); } }, f.abierta ? "Cerrar" : "Cambiar") : null,
         f.abierta ? el("ul", { class: "med-otras" }, f.ops.map((x) => el("li", {}, el("button", { class: x === o ? "on" : "", onclick: () => { f.suya = x; f.si = true; f.abierta = false; pintaTodo(); } },
-          el("span", { class: "small" }, x.nombre), el("span", { class: "muted small" }, [datos(x), x.proveedores.join(", ")].join(" · ")))))) : null);
+          resumen(x, x.pack ? "de un pack: solo este capítulo" : null))))) : null);
     })) : "",
     el("p", { class: "muted small" }, [quedan > 0 ? solo ? `Son los ${pide.length} primeros: los otros ${quedan}, después.` : `Los otros ${quedan} que faltan irán con el mismo criterio.` : null,
       solo || !vs.length ? null : elegida ? "Los que salgan serán de esta versión; si a las 24 horas no ha aparecido, la mejor que haya." : "De los que salgan se cogerá la mejor opción."].filter(Boolean).join(" ")),
@@ -291,7 +302,7 @@ async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, c
     for (let f; (f = cola.pop()) && panel.vuelta === vuelta;) {
       try {
         const q = new URLSearchParams({ tipo: "series", id: t.id, temporada: f.s, episodio: f.e, idioma: lang, limite: 50, esperar: true });
-        f.ops = (await api(`/api/medios/opciones?${q}`)).opciones.filter((o) => !o.raro && o.seeds !== 0 && o.calidad !== "cam");
+        f.ops = (await api(`/api/medios/opciones?${q}`)).opciones.filter(sirve);
       } catch (e) {
         f.error = e.message;
       }
@@ -368,6 +379,7 @@ function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporad
 
 /* ---------- Lo que se está descargando de un título ---------- */
 
+const deHash = (h) => titulos.flatMap((v) => v.descargas).find((d) => d.hash === h);
 const trae = (d, s, e) => (d.episodios ? d.episodios.some(([a, b]) => a === s && (e == null || b === e)) : d.pack === "varias" || d.temporada === s);
 /** Lo que se acaba de pedir y qBittorrent aún no refleja: se enseña ya, y se pregunta más a menudo hasta que lo haga. */
 const pidiendo = new Map();  // hash → {pausa: true | false} o {quita: true}, y `hasta` cuándo se espera
@@ -408,26 +420,90 @@ function queTrae(d) {
   return d.episodios.map(([s, e]) => num(s, e)).join(", ");
 }
 
-/** Las descargas de una película, una temporada o un episodio, con lo que se puede hacer con ellas. Se refresca solo. */
-function enCurso(t, s, e) {
-  const caja = el("div", {});
-  const quita = async (d, archivos, dicho) => { quitando = null; if (await pide([d], { quita: true, archivos })) toast(dicho); };
+/** Las descargas de una película, una temporada o un episodio, por orden de capítulo y con lo que se puede hacer con ellas. Se
+ *  refresca solo. En una temporada, cada una se puede cambiar por otra; en lo demás, las otras ya están debajo. */
+function enCurso(t, s, e, emitidos) {
+  const caja = el("div", { class: "med-suyas" }), entera = t.tipo === "series" && e == null;
   let quitando = null;  // la que está preguntando si se borran los archivos
-  caja.refresca = () => {
-    const ds = (deId(t.id)?.descargas || []).filter((d) => t.tipo === "movie" || trae(d, s, e));
-    caja.replaceChildren(...(ds.length ? [el("ul", { class: "med-bajando" }, ds.map((d) => el("li", { title: d.name },
-      el("div", { class: "med-pie" }, el("span", {}, el("b", {}, queTrae(d)), " ", el("span", { class: "muted small" },
-        d.done && !pidiendo.has(d.hash) ? "descargado" : `${comoVa(d)}${d.dl ? ` · ${fmtBytes(d.dl)}/s` : ""}`)),
-      pidiendo.has(d.hash) ? el("span", { class: "spinner", role: "status", "aria-label": PIDIENDO(pidiendo.get(d.hash)) }) : quitando === d.hash ? null : el("div", { class: "med-acciones" },
-        d.done || d.eligiendo ? null : el("button", { class: "btn btn-sm", onclick: () => pide([d], { pausa: !d.paused }) }, d.paused ? "Reanudar" : "Pausar"),
-        el("button", { class: "btn btn-sm", onclick: () => { quitando = d.hash; caja.refresca(); } }, "Quitar"))),
+  let cambio = null;    // la que se está cambiando: {hash, ops, error}
+  let pintado = "";
+  const quita = async (d, archivos, dicho) => { quitando = null; if (await pide([d], { quita: true, archivos })) toast(dicho); };
+  const releva = (d) => deId(t.id).descargas.some((x) => x.sustituye === d.hash);  // se quitará cuando esté el otro
+  const bien = (d) => d.done && ["bajados", "incluidos"].includes(d.subs?.estado);
+  const orden = (d) => (d.episodios ? d.episodios[0][0] * 1000 + d.episodios[0][1] : -1);
+  const completo = (d) => d.pack && d.pack !== "varias" && (!d.episodios || d.episodios.length >= emitidos);
+  const uno = (d) => d.episodios?.length === 1;
+
+  async function cambiar(d) {
+    if (cambio?.hash === d.hash) { cambio = null; return caja.refresca(); }
+    const mio = cambio = { hash: d.hash, ops: null, error: "" };
+    quitando = null;
+    caja.refresca();
+    try {
+      const q = new URLSearchParams({ tipo: "series", id: t.id, temporada: uno(d) ? d.episodios[0][0] : s, idioma: lengua, limite: 50, esperar: true });
+      if (uno(d)) q.set("episodio", d.episodios[0][1]);
+      mio.ops = (await api(`/api/medios/opciones?${q}`)).opciones.filter((o) => sirve(o) && o.hash !== d.hash);
+    } catch (err) {
+      mio.error = err.message;
+    }
+    return caja.refresca();
+  }
+
+  async function pon(d, o) {
+    cambio.poniendo = true;
+    caja.refresca();
+    try {
+      await api("/api/medios/anadir", { method: "POST", body: { opcion: o.opcion, cambiar: d.hash, ...(uno(d) ? o.pack ? { solo: "este" } : {} : { pack: true }) } });
+      toast(d.done ? "Descargando el nuevo. El que tienes se quita cuando termine" : "Cambiado");
+      cambio = null;
+    } catch (err) {
+      cambio.poniendo = false;
+      toast(err.message, true);
+    }
+    await descargas();
+    caja.refresca();
+  }
+
+  const otras = () => (cambio.poniendo ? el("p", { class: "muted small" }, "Cambiando…") : cambio.error ? aviso(cambio.error, true) : !cambio.ops ? aviso("Buscando otras opciones…")
+    : !cambio.ops.length ? aviso("No hay ninguna otra en tus idiomas.")
+      : el("ul", { class: "med-otras" }, cambio.ops.map((o) => el("li", {}, el("button", { onclick: () => pon(deId(t.id).descargas.find((d) => d.hash === cambio.hash), o) },
+        resumen(o, uno(deHash(cambio.hash) || {}) && o.pack ? "de un pack: solo este capítulo" : null))))));
+
+  function fila(d) {
+    const espera = pidiendo.get(d.hash), [equipo, calidad] = d.version;
+    return el("li", { title: d.name },
+      el("div", { class: "med-pie" },
+        el("div", { class: "med-prov-n" },
+          el("div", { class: "med-marcas" }, el("b", {}, queTrae(d)), el("span", { class: "badge med-cal" }, calidad || "calidad desconocida"),
+            el("span", { class: d.done && !espera ? "med-ya small" : "small" }, d.done && !espera ? "✓ descargado" : `${comoVa(d)}${d.dl ? ` · ${fmtBytes(d.dl)}/s` : ""}`),
+            bien(d) && !releva(d) ? el("span", { class: "badge ok" }, SUBS[d.subs.estado][0]) : null,
+            releva(d) ? el("span", { class: "badge warn" }, "se quita cuando esté el nuevo") : null),
+          el("span", { class: "muted small med-una" }, [d.size > 0 ? fmtBytes(d.size) : null, equipo, d.name].filter(Boolean).join(" · "))),
+        espera ? el("span", { class: "spinner", role: "status", "aria-label": PIDIENDO(espera) }) : quitando === d.hash ? null : el("div", { class: "med-acciones" },
+          d.done || d.eligiendo ? null : el("button", { class: "btn btn-sm", onclick: () => pide([d], { pausa: !d.paused }) }, d.paused ? "Reanudar" : "Pausar"),
+          entera && !d.eligiendo && !releva(d) && (uno(d) || completo(d)) ? el("button", { class: "btn btn-sm", "aria-expanded": String(cambio?.hash === d.hash), onclick: () => cambiar(d) }, cambio?.hash === d.hash ? "Cerrar" : "Cambiar") : null,
+          el("button", { class: "btn btn-sm", onclick: () => { quitando = d.hash; cambio = null; caja.refresca(); } }, "Quitar"))),
       d.done ? null : el("div", { class: "bar" }, el("i", { style: `width:${d.progress * 100}%` })),
       quitando === d.hash ? el("div", { class: "med-acciones" },
         el("button", { class: "btn btn-sm btn-danger", onclick: () => quita(d, true, "Quitado y borrado") }, d.done ? "Borrar también los archivos" : "Quitar y borrar lo bajado"),
         d.done ? el("button", { class: "btn btn-sm", onclick: () => quita(d, false, "Quitado de qBittorrent") }, "Solo quitar de qBittorrent") : null,
         el("button", { class: "btn btn-sm", onclick: () => { quitando = null; caja.refresca(); } }, "Cancelar")) : null,
-      d.parado && !d.paused ? el("span", { class: "muted small" }, d.auto ? "No avanza. Se está buscando otro para cambiarlo." : "No avanza. Puedes cambiarlo por otra opción de abajo.") : null,
-      subs(d))))] : []));
+      cambio?.hash === d.hash ? otras() : null,
+      d.parado && !d.paused ? el("span", { class: "muted small" }, d.auto ? "No avanza. Se está buscando otro para cambiarlo." : `No avanza. ${entera ? "Puedes cambiarlo por otro." : "Puedes cambiarlo por otra opción de abajo."}`) : null,
+      bien(d) ? null : subs(d));
+  }
+
+  caja.refresca = () => {
+    const ds = (deId(t.id)?.descargas || []).filter((d) => t.tipo === "movie" || trae(d, s, e)).sort((a, b) => orden(a) - orden(b));
+    if (cambio && !ds.some((d) => d.hash === cambio.hash)) cambio = null;
+    const ahora = JSON.stringify([ds, ds.map((d) => pidiendo.get(d.hash)), quitando, cambio]);
+    if (ahora === pintado) return;  // nada nuevo: no se mueve lo que se esté leyendo
+    pintado = ahora;
+    const alto = caja.querySelector(".med-otras")?.scrollTop;
+    const listos = ds.filter((d) => d.done).length;
+    caja.replaceChildren(...(ds.length ? [entera ? el("div", { class: "med-pie" }, el("h2", { class: "section-title" }, "Tus descargas"),
+      el("span", { class: "muted small" }, listos < ds.length ? `${listos} de ${ds.length} listas` : "")) : null, el("ul", { class: "med-bajando" }, ds.map(fila))].filter(Boolean) : []));
+    if (alto && caja.querySelector(".med-otras")) caja.querySelector(".med-otras").scrollTop = alto;
   };
   return caja;
 }
@@ -457,15 +533,18 @@ function tamano(o, peli) {
 function maneras(o, r, t) {
   const { temporada: s, episodio: e, faltan } = r, peli = t.tipo === "movie";
   const suya = (deId(t.id)?.descargas || []).find((d) => peli || e != null && d.episodios?.length === 1 && trae(d, s, e));
-  const solo = o.pack && !peli && e != null ? { solo: "este" } : null;
+  const ya = deHash(o.hash);  // esta misma: de un pack, aún se pueden pedir los capítulos que no se bajaron
+  if (ya && (!o.pack || peli)) return [];
+  const solo = o.pack && !peli && e != null && !(ya && trae(ya, s, e)) ? { solo: "este" } : null;
   const out = [];
-  if (suya && (!o.pack || solo)) out.push([suya.done ? "Cambiar el que tengo por este" : "Cambiar el que está bajando por este", { ...solo, cambiar: suya.hash }]);
+  if (!ya && suya && (!o.pack || solo)) out.push([suya.done ? "Cambiar el que tengo por este" : "Cambiar el que está bajando por este", { ...solo, cambiar: suya.hash }]);
   if (!o.pack) return [...out, [out.length ? "Tener los dos" : "Descargar", {}]];
   if (peli) return [...out, ["Bajar todas las películas del pack", { pack: true }]];
   if (solo && !out.length) out.push([`Solo el ${num(s, e)}`, solo]);
   const puede = faltan.filter((n) => !o.tramo || (n >= o.tramo[0] && n <= o.tramo[1]));
   const emitidos = e == null ? r.emitidos : 0;
   if (puede.length > (e != null ? 1 : 0) && puede.length !== emitidos) out.push([`Los ${puede.length} que me faltan`.replace("Los 1 que me faltan", "El que me falta"), { solo: "faltan" }]);
+  if (ya) return out;
   return [...out, [o.tramo ? `Del ${o.tramo[0]} al ${o.tramo[1]}` : o.pack === "varias" ? "Todas las temporadas" : "La temporada entera", { pack: true }]];
 }
 
@@ -494,13 +573,31 @@ function opcion(o, r, t, mios) {
     elige.hidden = !elige.hidden;
     return null;
   });
-  return el("li", {},
+  const sello = el("span", { class: "badge med-mio", hidden: true });
+  const li = el("li", {},
     el("div", { class: "med-nombre" }, o.nombre),
-    el("div", { class: "med-pie" }, el("div", { class: "med-marcas" },
+    el("div", { class: "med-pie" }, el("div", { class: "med-marcas" }, sello,
       el("span", { class: "badge" }, o.calidad === "cam" ? "grabada en cine" : o.calidad || "calidad desconocida"),
       o.pack ? el("span", { class: "badge warn" }, o.tramo ? `episodios ${o.tramo.join(" a ")}` : o.pack === "varias" ? (peli ? "varias películas" : "varias temporadas") : "temporada completa") : null,
       marcas(o, mios)), btn), elige,
     el("span", { class: "muted small mono" }, datos.join(" · ")));
+  /** Si es la que se tiene, o la que está bajando, que se vea. */
+  li.refresca = () => {
+    const d = deHash(o.hash);
+    li.classList.toggle("mia", !!d);
+    sello.hidden = !d;
+    btn.hidden = !!d && !maneras(o, r, t).length;
+    if (d) sello.textContent = `${d.done && !pidiendo.has(d.hash) ? "✓ Descargado" : `⬇ ${comoVa(d)}`}${o.pack && !peli ? `: ${queTrae(d)}` : ""}`;
+    else if (btn.title === "Añadido") { btn.disabled = false; btn.textContent = "↓"; btn.title = "Descargar"; }
+  };
+  return li;
+}
+
+/** La lista de opciones, que se refresca con las descargas. */
+function listaOpciones(r, t, mios) {
+  const ul = el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, r, t, mios)));
+  ul.refresca = () => { for (const li of ul.children) li.refresca(); };
+  return ul;
 }
 
 function quien(ps) {
@@ -594,10 +691,10 @@ function verOpciones(t, temporada, episodio, { limite = 5, todos = false } = {})
     return [
       el("div", { class: "med-cab" }, atras, el("b", {}, nombre(r.titulo) + que)),
       filtros(r, episodio, todos, otra),
-      enCurso(t, temporada, episodio),
+      enCurso(t, temporada, episodio, r.emitidos),
       r.tengo && !(deId(t.id)?.descargas || []).some((d) => t.tipo === "movie" || trae(d, temporada, episodio)) ? el("p", { class: "med-ya small" }, entera ? "✓ Ya tienes esta temporada." : t.tipo === "movie" ? "✓ Ya tienes esta película." : "✓ Ya tienes este capítulo.") : null,
       sueltos(r, t, todos),
-      r.opciones.length ? el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, r, t, mios)))
+      r.opciones.length ? listaOpciones(r, t, mios)
         : aviso(`No hay ${entera ? "ningún torrent con la temporada entera" : "ninguna opción"}${todos ? "" : ` ${idiomaPedido}`}${!packs && r.packs ? ", salvo temporadas completas" : ""}.${entera && r.faltan.length ? " Puedes bajarla capítulo a capítulo, de la misma versión:" : ""}`),
       r.total > r.opciones.length ? el("div", { class: "med-pie" }, aviso(`Las ${r.opciones.length} mejores de ${r.total}.`),
         limite < 50 ? el("button", { class: "btn btn-sm", onclick: () => otra({ limite: 50, todos }) }, "Ver más") : null) : null,

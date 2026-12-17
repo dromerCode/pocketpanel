@@ -574,6 +574,18 @@ def test_by_hand_changing_one_you_have_waits_for_the_new_one(casa):
     assert set(casa.bajando) == {"b"} and not list(casa.disco.rglob("a.*")) and list(casa.disco.rglob("b.*"))
 
 
+def test_the_one_you_have_comes_first(casa):
+    for i, h in enumerate("abcdef1"):
+        casa.ofrece(h, f"Mi.Serie.S06E04.1080p.{h}", [f"{h}.S06E04.mkv"], [(6, 4)], 900 - i)
+    ultima = casa.ofrece("2", "Mi.Serie.S06E04.480p", ["x.S06E04.mkv"], [(6, 4)], 2)
+    q = {"tipo": "series", "id": IID, "temporada": 6, "episodio": 4}
+    todas = casa.p.get("/api/medios/opciones", params={**q, "limite": 50}).json()["opciones"]
+    assert todas[-1]["hash"] == ultima
+    assert casa.p.post("/api/medios/anadir", json={"opcion": todas[-1]["opcion"]}).status_code == 200
+    ops = casa.p.get("/api/medios/opciones", params=q).json()["opciones"]
+    assert len(ops) == 5 and ops[0]["hash"] == ultima and ops[1]["hash"] == todas[0]["hash"]
+
+
 def test_the_old_one_gives_its_place_in_the_queue(casa):
     a = casa.ofrece("a", "Mi.Serie.S06E04.720p", ["a.S06E04.mkv"], [(6, 4)], 90)
     b = casa.ofrece("b", "Mi.Serie.S06E04.1080p", ["b.S06E04.mkv"], [(6, 4)], 80)

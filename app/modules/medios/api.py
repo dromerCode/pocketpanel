@@ -10,7 +10,7 @@ from ...apikeys import panel_only
 from ...core import json_body
 from ...jobs import Job
 from . import PRUEBA, PRUEBA_RE
-from .avisos import GB, QUIEN, Avisos, SinHueco, gb, ocupa
+from .avisos import FUERA, GB, QUIEN, Avisos, SinHueco, gb, ocupa
 from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
@@ -253,7 +253,7 @@ def setup(ctx) -> APIRouter:
         return {"opcion": opciones.guardar(o, t, temporada, episodio, perfil),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
                                      "proveedores", "fuente", "grupo", "necesita_subs", "audio", "subs_es", "tramo")},
-                "subs_por": o.get("subs_por"), "raro": o["raro"], "equipo": version(o)[0]}
+                "hash": o["hash"], "subs_por": o.get("subs_por"), "raro": o["raro"], "equipo": version(o)[0]}
 
     # ---------- buscar y descargar (también con una clave de API) ----------
 
@@ -319,7 +319,13 @@ def setup(ctx) -> APIRouter:
         if not packs and not entera and tipo == "series":
             todas, ven = ([o for o in x if not o["pack"]] for x in (todas, ven))
         otros = len(todas) - len(en_idiomas(todas, mios))
-        mejores = ordenar(ven, prefiere_pack=entera)[:max(1, min(limite, 50))]
+
+        def mia(o) -> bool:
+            x = post.d.get(o["hash"])
+            return bool(x) and x["id"] == id and x["estado"] not in FUERA and (
+                tipo == "movie" or entera or [temporada, episodio] in [list(e) for e in x.get("eps") or x.get("quiere") or []])
+        # La que ya se tiene, delante: así se ve aunque no esté entre las mejores
+        mejores = sorted(ordenar(ven, prefiere_pack=entera), key=lambda o: not mia(o))[:max(1, min(limite, 50))]
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
                 "episodio": episodio, "perfil": perfil, "total": len(ven), "packs": n_packs, "otros_idiomas": otros,
                 "idiomas": opts["idiomas"], "proveedores": quien,
@@ -532,7 +538,7 @@ def setup(ctx) -> APIRouter:
                                    "anio": x.get("anio"), "poster": poster(x), "siguiendo": None, "descargas": []})
             eps = x.get("eps") or x.get("quiere") or ([[x["temporada"], x["episodio"]]] if x.get("episodio") is not None and not x.get("pack") else None)
             v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
-                                   "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")),
+                                   "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")), "sustituye": x.get("sustituye"),
                                    "cambia": gestor.cambia(t) if x.get("auto") and not x.get("parado") else None,
                                    "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h),
                                    "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
