@@ -434,13 +434,14 @@ def test_the_chosen_torrents_and_then_the_same_version(casa):
     assert set(casa.bajando) == {"1", "c", "3"}  # el 1 de A, el 2 de B porque se ha pedido, el 3 solo (de A) y el 4 no
     for h in list(casa.qb.ts):
         casa.qb.baja(h)
-    # El que sale mañana: el primer día solo está el de otro grupo, y se espera
+    # El que sale mañana: primero solo está el de otro grupo, y con más calidad. No se cambia por el elegido, que tiene menos
     casa.ofrece("f", "[B] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 900)
     casa.pasa(DIA + HORA)
-    assert casa.buscando == ["6x05"] and set(casa.bajando) == {"1", "c", "3"}
+    assert casa.buscando == [] and set(casa.bajando) == {"1", "c", "3", "f"}
+    casa.qb.baja("f" * 40)
     casa.ofrece("5", "[A] Mi Serie - S06E05 [720p]", ["A5.S06E05.mkv"], [(6, 5)], 2)
     casa.pasa(HORA + 1)
-    assert set(casa.bajando) == {"1", "c", "3", "5"}
+    assert set(casa.bajando) == {"1", "c", "3", "f"}
 
 
 def test_if_that_version_never_comes_another_is_used(casa):
@@ -449,9 +450,49 @@ def test_if_that_version_never_comes_another_is_used(casa):
     casa.ofrece("e", "[B] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 900)
     casa.ofrece("d", "[C] Mi Serie - S06E05 [720p]", ["C5.S06E05.mkv"], [(6, 5)], 50)
     casa.pasa(DIA + HORA)
-    assert casa.bajando == {}
-    casa.pasa(DIA)
     assert set(casa.bajando) == {"d"}  # de otro grupo, pero de la calidad que se quería
+
+
+@pytest.mark.parametrize("como", [None, {"equipo": "A", "calidad": "1080p", "nombre": "[A] Mi Serie - S06E01 [1080p]"}])
+def test_the_first_one_out_and_then_a_better_one(casa, como):
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.hook.avisos.push_fin = True
+    casa.seguir(como=como)
+    a = casa.ofrece("a", "[C] Mi Serie - S06E05 [720p]", ["C5.S06E05.mkv"], [(6, 5)], 50)
+    assert casa.pasa(DIA + HORA) == ["⬇ Mi Serie 6x05 · descargando"] and set(casa.bajando) == {"a"}
+    casa.qb.baja(a)
+    assert casa.pasa(60) == ["✅ Mi Serie 6x05 · listo"]
+    malo = casa.ofrece("b", "[A] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 90)
+    casa.pasa(HORA + 1)
+    assert set(casa.bajando) == {"a", "b"}  # el que hay se queda hasta que el nuevo esté entero
+    casa.qb.baja(malo, 0.2)
+    casa.pasa(60)
+    assert set(casa.bajando) == {"a", "b"}
+    casa.pasa(PARADO + HORA)
+    assert set(casa.bajando) == {"a"}  # no avanza: fuera, y no se vuelve a probar con ese
+    b = casa.ofrece("d", "[A] Mi Serie - S06E05 v2 [1080p]", ["D5.S06E05.mkv"], [(6, 5)], 90)
+    casa.pasa(HORA + 1)
+    casa.qb.baja(b)
+    assert casa.pasa(60) == [] and set(casa.bajando) == {"d"} and not list(casa.disco.rglob("C5*"))  # sin otro aviso
+    casa.ofrece("e", "[A] Mi Serie - S06E05 [2160p]", ["E5.S06E05.mkv"], [(6, 5)], 900)
+    casa.pasa(DIA)
+    assert set(casa.bajando) == {"d"}
+
+
+def test_not_improved_after_a_week_nor_if_picked_by_hand(casa):
+    casa.ofrece("a", "[C] Mi Serie - S06E04 [720p]", ["C4.S06E04.mkv"], [(6, 4)], 50)
+    casa.ofrece("c", "[C] Mi Serie - S06E05 [720p]", ["C5.S06E05.mkv"], [(6, 5)], 50)
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    casa.seguir()
+    casa.pasa(DIA + HORA)
+    casa.g.post.d["c" * 40]["pedido"] = True
+    for h in "ac":
+        casa.qb.baja(h * 40)
+    casa.ofrece("b", "[B] Mi Serie - S06E04 [1080p]", ["B4.S06E04.mkv"], [(6, 4)], 90)
+    casa.ofrece("d", "[B] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 90)
+    casa.pasa(HORA)
+    casa.pasa(DIA)
+    assert set(casa.bajando) == {"a", "c"}
 
 
 def test_a_pack_chosen_for_several_is_added_once(casa):

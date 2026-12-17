@@ -281,7 +281,7 @@ async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, c
           resumen(x, x.pack ? "de un pack: solo este capítulo" : null))))) : null);
     })) : "",
     el("p", { class: "muted small" }, [quedan > 0 ? solo ? `Son los ${pide.length} primeros: los otros ${quedan}, después.` : `Los otros ${quedan} que faltan irán con el mismo criterio.` : null,
-      solo || !vs.length ? null : elegida ? "Los que salgan serán de esta versión; si a las 24 horas no ha aparecido, la mejor que haya." : "De los que salgan se cogerá la mejor opción."].filter(Boolean).join(" ")),
+      solo || !vs.length ? null : elegida ? "De los que salgan se baja el primero que haya. Si en una semana aparece el de esta versión, lo remplaza." : "De los que salgan se baja el primero que haya. Si en una semana aparece en 1080p, lo remplaza."].filter(Boolean).join(" ")),
     el("div", { class: "med-acciones" },
       el("button", { class: "btn btn-sm btn-primary", disabled: listas < filas.length || solo && !sueltas.length, onclick: (ev) => {
         panel.vuelta = null;
@@ -478,7 +478,7 @@ function enCurso(t, s, e, emitidos) {
           el("div", { class: "med-marcas" }, el("b", {}, queTrae(d)), el("span", { class: "badge med-cal" }, calidad || "calidad desconocida"),
             el("span", { class: d.done && !espera ? "med-ya small" : "small" }, d.done && !espera ? "✓ descargado" : `${comoVa(d)}${d.dl ? ` · ${fmtBytes(d.dl)}/s` : ""}`),
             bien(d) ? el("span", { class: "badge ok" }, SUBS[d.subs.estado][0]) : null,
-            viejo(d) ? el("span", { class: "badge" }, `reemplaza al ${viejo(d).version[1] || "que tienes"}`) : null),
+            viejo(d) ? el("span", { class: "badge" }, `remplaza al ${viejo(d).version[1] || "que tienes"}`) : null),
           el("span", { class: "muted small med-una" }, [d.size > 0 ? fmtBytes(d.size) : null, equipo, d.name].filter(Boolean).join(" · "))),
         espera ? el("span", { class: "spinner", role: "status", "aria-label": PIDIENDO(espera) }) : quitando === d.hash ? null : el("div", { class: "med-acciones" },
           d.done || d.eligiendo ? null : el("button", { class: "btn btn-sm", onclick: () => pide([d], { pausa: !d.paused }) }, d.paused ? "Reanudar" : "Pausar"),
@@ -539,7 +539,7 @@ function maneras(o, r, t) {
   if (ya && (!o.pack || peli)) return [];
   const solo = o.pack && !peli && e != null && !(ya && trae(ya, s, e)) ? { solo: "este" } : null;
   const out = [];
-  if (!ya && suya && (!o.pack || solo)) out.push([suya.done ? "Reemplazar descargado" : "Reemplazar el que baja", { ...solo, cambiar: suya.hash }]);
+  if (!ya && suya && (!o.pack || solo)) out.push(["¿Remplazar?", { ...solo, cambiar: suya.hash }]);
   if (!o.pack) return out.length ? out : [["Descargar", {}]];
   if (peli) return [...out, ["Bajar todas las películas del pack", { pack: true }]];
   if (solo && !out.length) out.push([`Solo el ${num(s, e)}`, solo]);
@@ -568,7 +568,7 @@ function opcion(o, r, t, mios) {
       toast(e.message, true);
     }
   }
-  let seguro = null;  // el botón está preguntando si se reemplaza: vuelve solo a como estaba
+  let seguro = null;  // el botón está preguntando si se remplaza: vuelve solo a como estaba
   const pregunta = (txt) => {
     clearTimeout(seguro);
     seguro = txt ? setTimeout(() => pregunta(null), 6000) : null;
@@ -583,8 +583,11 @@ function opcion(o, r, t, mios) {
       if (!seguro) return pregunta(ms[0][0]);
       pregunta(null);
     }
-    if (ms.length === 1 && !(peli && o.pack)) return anade(ms[0][1]);
-    elige.replaceChildren(...ms.map(([txt, cuerpo], i) => el("button", { class: `btn btn-sm ${i ? "" : "btn-primary"}`, onclick: () => anade(cuerpo) }, txt)));
+    // Si lo que hay viene en un pack con más capítulos, no se puede quitar solo ese: se avisa de que quedarán los dos
+    const pack = episodio != null && !ms.some(([, c]) => c.cambiar) ? (deId(t.id)?.descargas || []).find((d) => d.hash !== o.hash && d.pack && trae(d, r.temporada, episodio)) : null;
+    if (ms.length === 1 && !(peli && o.pack) && !pack) return anade(ms[0][1]);
+    if (pack && ms[0][0] === "Descargar") ms[0][0] = "Descargar igualmente";
+    elige.replaceChildren(pack ? el("p", { class: "small med-ojo" }, `Este capítulo ya lo tienes dentro de un pack${pack.episodios ? ` de ${cap(pack.episodios.length)}` : ""}. El pack no se puede remplazar por uno suelto: tendrás los dos.`) : "", ...ms.map(([txt, cuerpo], i) => el("button", { class: `btn btn-sm ${i ? "" : "btn-primary"}`, onclick: () => anade(cuerpo) }, txt)));
     elige.hidden = !elige.hidden;
     return null;
   });

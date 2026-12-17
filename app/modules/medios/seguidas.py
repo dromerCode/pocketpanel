@@ -3,6 +3,8 @@
 - Qué temporadas, y si también las que salgan nuevas, se elige al seguirla. También si se quiere lo que ya ha salido o solo
   lo que salga desde entonces.
 - Lo que ya se tiene o está en camino no se pide. Lo que se tuvo y se ha borrado, tampoco: se supone que ya se ha visto.
+- Se baja lo primero que salga, aunque no sea de la versión elegida; si en una semana aparece esa, u otra de más calidad, lo
+  remplaza. Lo elegido a mano no se toca.
 - Si un torrent elegido no sirve o se atasca, se busca otro. Si en 30 días no hay ninguno, se avisa y se deja."""
 import asyncio
 import json
@@ -16,6 +18,7 @@ log = logging.getLogger("pocketpanel.medios")
 HORA, DIA = 3600, 86400
 MAX = 100
 RENDIRSE = 30 * DIA
+MEJORAR = 7 * DIA
 MAX_MALOS = 100
 
 
@@ -35,9 +38,9 @@ class Seguidas:
     """`titulo(id)` da la serie con sus episodios; `tengo(t)`, los que ya están o vienen de camino; `atascados(id)`, los que
     se eligieron solos y no avanzan: [(hash, [(temporada, episodio)])]. `poner(t, temporada, episodios, **más)` manda la mejor
     opción del primero, con los demás que traiga, y devuelve {"nombre", "episodios"}, o None si no hay ninguna que valga."""
-    def __init__(self, data_dir: str, titulo, tengo, atascados, poner, clock=time.time):
+    def __init__(self, data_dir: str, titulo, tengo, atascados, poner, mejorables=None, clock=time.time):
         self.path = Path(data_dir) / "medios" / "seguidas.json"
-        self.titulo, self.tengo, self.atascados, self.poner, self.clock = titulo, tengo, atascados, poner, clock
+        self.titulo, self.tengo, self.atascados, self.poner, self.mejorables, self.clock = titulo, tengo, atascados, poner, mejorables, clock
         self.avisos: list[str] = []
         self.tarea: asyncio.Task | None = None
         try:
@@ -175,6 +178,12 @@ class Seguidas:
                 s["malos"] = [*s["malos"], h][-MAX_MALOS:]
             else:
                 edades.append(RENDIRSE)
+        salio = {(a, b): c for a, b, c in self._episodios(t, s["temporadas"])}
+        for h, ep, tiene in await self.mejorables(iid, s.get("como")) if self.mejorables else []:
+            edad = ahora - (salio.get(ep) or 0)
+            if edad < MEJORAR and not await self.poner(t, ep[0], [ep[1]], idioma=s["idioma"], edad=edad, malos=s["malos"], sustituye=h,
+                                                       como=s.get("como"), mejora=tiene):
+                edades.append(edad)
         if esperan or edades:
             return HORA if min(edades) < 3 * DIA else DIA / 2
         return min(DIA / 2, max(HORA, s["proximo"]["cuando"] - ahora + HORA)) if s["proximo"] else DIA / 2

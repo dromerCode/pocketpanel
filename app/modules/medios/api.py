@@ -29,6 +29,8 @@ from .tmdb import Tmdb, TmdbError
 
 MAX_TAREAS = 20
 VARIOS = 3  # si faltan tantos episodios de una temporada, mejor un pack
+NIVEL = {"480p": 1, "720p": 2, "1080p": 3, "2160p": 4}
+META = "1080p"  # hasta dónde se mejora solo lo de una serie seguida sin versión elegida
 MAX_EPISODIOS = 40  # de una temporada, al mirar cuántos tienen subtítulos
 
 
@@ -58,7 +60,7 @@ def setup(ctx) -> APIRouter:
     post = Post(opts, ctx.cfg.data_dir, lambda: ctx.downloads_qbit, ctx.ssh, subs)
     biblio = Biblioteca(opts, ctx.ssh, a_medias=lambda: gestor.a_medias())
     seguidas = Seguidas(ctx.cfg.data_dir, lambda iid: cine.titulo("series", iid), lambda t: tengo_seguro(t), lambda i: atascados(i),
-                        lambda *a, **k: poner(*a, **k))
+                        lambda *a, **k: poner(*a, **k), lambda *a: mejorables(*a))
     gestor = Gestor(opts, post, lambda: ctx.downloads_qbit, biblio, seguidas.devolver, seguidas.mirar_ya)
     avisos = Avisos(opts, ctx.cfg.data_dir, post, ctx.telegram, push_fin=not ctx.cfg.notify_downloads)
     opciones = Opciones()
@@ -199,10 +201,11 @@ def setup(ctx) -> APIRouter:
         return r
 
     async def poner(t: dict, temporada: int, episodios: list[int], idioma: str = "", edad: float = 9e9, malos=(),
-                    sustituye: str | None = None, dudosas: bool = False, como: dict | None = None) -> dict | None:
+                    sustituye: str | None = None, dudosas: bool = False, como: dict | None = None, mejora: tuple | None = None) -> dict | None:
         """Elige sin preguntar la mejor opción del primero de esos episodios y la manda. Si es un pack, se bajan de él solo los
-        que se piden. `dudosas`: valen también las que no dicen en qué idioma están. `como`: la versión elegida al seguirla; el
-        primer día se espera a esa y después vale otra, mejor de su misma calidad. None: no hay ninguna que valga."""
+        que se piden. `dudosas`: valen también las que no dicen en qué idioma están. `como`: la versión elegida al seguirla;
+        si aún no está, vale otra, mejor de su misma calidad. `mejora`: (equipo, calidad) de lo que ya se tiene, y entonces solo
+        vale algo mejor (`mejorables`). None: no hay ninguna que valga."""
         if not ctx.downloads_qbit or not provs.activos():
             return None
         try:
@@ -218,9 +221,12 @@ def setup(ctx) -> APIRouter:
         if como:
             suya = [o for o in valen if version(o) == (como["equipo"], como["calidad"])]
             o = max(suya, key=lambda o: parecido(o["nombre"], como["nombre"]), default=None)
-            if not o and edad < 86400:
-                return None
             valen.sort(key=lambda o: o["calidad"] != como["calidad"])
+        if mejora:
+            tiene, quiere = NIVEL.get(mejora[1], 0), NIVEL.get(como["calidad"] if como else META, 0)
+            o = o if o and not o["pack"] and NIVEL.get(o["calidad"], 0) >= tiene else None
+            valen = [x for x in valen if tiene and not x["pack"] and tiene < NIVEL.get(x["calidad"], 0) <= quiere]
+            valen.sort(key=lambda x: -NIVEL[x["calidad"]])
         o = o or next((o for o in valen if (o["audio"] or dudosas) and (not seguro or o["subs_es"] in ("si", None))), None)
         if not o:
             return None
@@ -230,6 +236,9 @@ def setup(ctx) -> APIRouter:
             suyos += [n for n in episodios[1:] if ini <= n <= fin]
         await mandar({"opcion": o, "titulo": t, "temporada": temporada, "episodio": ep, "perfil": perfil},
                      [(temporada, n) for n in suyos] if o["pack"] else None, True, sustituye)
+        if mejora:
+            post.d[o["hash"]]["mejora"] = True
+            post.guardar()
         return {"nombre": o["nombre"], "episodios": suyos, "necesita_subs": o["necesita_subs"]}
 
     async def atascados(iid: str) -> list[tuple[str, list]]:
@@ -241,6 +250,20 @@ def setup(ctx) -> APIRouter:
                 _, archivos = await qbit().archivos(h)
                 if not any(a["bajado"] and VIDEO.search(a["nombre"]) for a in archivos):
                     out.append((h, [tuple(e) for e in x.get("eps") or x["quiere"]]))
+        return out
+
+    async def mejorables(iid: str, como: dict | None) -> list[tuple[str, tuple, tuple]]:
+        """De una serie seguida, los capítulos sueltos que se eligieron solos y no son de la versión elegida (o, sin ella, no
+        llegan a META): [(hash, (temporada, episodio), (equipo, calidad))]."""
+        out, hay = [], {t["hash"].lower() for t in await qbit().torrents()} if ctx.downloads_qbit else set()
+        con_relevo = {x.get("sustituye") for x in post.d.values() if x["estado"] == "bajando"}
+        for h, x in post.d.items():
+            if (h not in hay or x["id"] != iid or not x.get("auto") or x.get("pedido") or x.get("sustituye") or h in con_relevo
+                    or x["estado"] in FUERA or x["pack"] or len(x.get("eps") or []) != 1):
+                continue
+            v = version({"nombre": x["nombre"], "calidad": calidad(x["nombre"]), "fuente": ""})
+            if v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < NIVEL[META]:
+                out.append((h, tuple(x["eps"][0]), v))
         return out
 
     def qbit():

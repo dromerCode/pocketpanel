@@ -83,9 +83,13 @@ class Gestor:
         if "bytes" not in x and x.get("elegido", True) and t["state"] not in METADATOS and t.get("size"):
             x["bytes"] = t["size"]
         self._vigilar(h, x, t)
+        if x.get("mejora") and x.get("parado") and (v := ts.get(x.get("sustituye"))) and v["done"]:
+            await self.quitar(h, True)  # una mejora que no avanza: se queda lo que había y se prueba con otra
+            self.al_fallar(x["id"], [], h)
+            return
         if (v := ts.get(x.get("sustituye"))) and t["state"] == "queuedDL" and not v["done"] and not v["paused"]:
             await self.qbit().set_paused(x["sustituye"], True)  # que le deje su hueco en la cola
-        if (v := ts.get(x.get("sustituye"))) and v["done"] and x.get("auto") and not t["done"]:
+        if (v := ts.get(x.get("sustituye"))) and v["done"] and x.get("auto") and not t["done"] and not x.get("mejora"):
             x["sustituye"] = None  # al final ha terminado el que parecía atascado: este sobra
             await self.quitar(h, True)
             return

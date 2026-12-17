@@ -147,6 +147,9 @@ class Avisos:
         nuevas = [(h, x) for h, x in self.post.d.items() if x.get("avisa", x["estado"] == "bajando" and not x.get("terminado"))]
         for h, x in nuevas:
             g = next((g for g in self.grupos if g["id"] == x["id"] and g["de"] == x.get("de")), None)
+            if not g and x.get("mejora"):  # ya se dijo que el capítulo estaba: que mejore no se cuenta
+                x["avisa"] = False
+                continue
             if not g:
                 g = {"id": x["id"], "de": x.get("de"), "hashes": [], "msgs": {}, "texto": "", "hechos": 0}
                 self.grupos.append(g)
