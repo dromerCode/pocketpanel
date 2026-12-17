@@ -1,0 +1,45 @@
+# Configuración de los scripts de clientes. Copia este archivo a clientes.conf (junto a los scripts) y rellénalo.
+# Se carga con «source»: es bash. Aquí NO van secretos: solo dónde están (cada uno en su archivo, con chmod 600).
+# Otra ruta: export CLIENTES_CONF=/ruta/a/clientes.conf
+
+# ---------------------------------------------------------------- VM (producción)
+VM_IP="203.0.113.10"            # IP pública de la VM: los dominios de clientes apuntan aquí (nube naranja)
+VM_USER="ubuntu"                # usuario SSH de la VM (entra sin contraseña, con docker y sudo sin contraseña)
+VM_DIR="/srv/apps"              # BASE en la VM: compose, proxy, proyectos, data, env
+
+# ---------------------------------------------------------------- casa (relevo y pruebas)
+CASA_LAN_IP="10.0.0.2"          # IP de este servidor en tu red: Nginx Proxy Manager reenvía aquí
+CASA_DIR="$HOME/.local/share/clientes"               # BASE en casa (relevo)
+PRUEBAS_DIR="$HOME/.local/share/clientes-pruebas"    # BASE de las pruebas (En desarrollo)
+NPM_API="http://127.0.0.1:81/api"                    # API de Nginx Proxy Manager en casa
+
+# ---------------------------------------------------------------- Cloudflare (DNS y certificados de origen)
+CF_TOKEN_FILE="$HOME/.config/cf-token"    # token de API: DNS (editar) y SSL y certificados (editar) en tus zonas
+# Registro TXT que marca que los clientes están servidos desde casa (valor "on"); en una zona tuya
+FLAG_ZONE="example.com"
+FLAG_NAME="_failover.example.com"
+# Registros que apuntan SIEMPRE a casa (nube gris), «nombre|zona»; los mantiene cf-ddns.sh. Puede quedar vacío.
+HOME_RECORDS=( )
+# HOME_RECORDS=( "nube.example.com|example.com" "fotos.example.com|example.com" )
+# ¿La VM solo deja entrar a Cloudflare con reglas de iptables comentadas «cloudflare»? Con «si», la copia de cada
+# noche avisa si Cloudflare cambia sus rangos de IP (habría que actualizar el cortafuegos de la VM).
+VIGILAR_IPS_CLOUDFLARE="no"
+
+# ---------------------------------------------------------------- copias (restic, en casa)
+BACKUP_DIR="/srv/copias/clientes-vm"           # última copia descargada de la VM (lista para un relevo)
+RESTIC_REPO="/srv/copias/restic-clientes"      # historial de copias (mejor en otro disco)
+RESTIC_PASS="$HOME/.config/restic-clientes-pass"   # contraseña del repositorio restic
+RESTIC_KEEP="--keep-daily 7 --keep-weekly 8 --keep-monthly 12"
+
+# ---------------------------------------------------------------- proyectos
+GIT_URL="https://github.com"                   # de dónde se clonan: $GIT_URL/<usuario>/<repo>.git (rama main)
+ENV_SRC="$HOME/.config/clientes/env"           # <nombre>.env de cada proyecto (no van en git)
+ENV_P_SRC="$HOME/.config/clientes/env-pruebas" # <nombre>.env de cada prueba
+DATA_OWNER="1000:1000"                         # dueño de data/<nombre> en la VM (el usuario de los contenedores)
+ORIGIN_CERTS="$HOME/.config/clientes/origin-npm"   # certificados de origen de casa (los sube a NPM)
+
+# ---------------------------------------------------------------- avisos y estado
+NTFY_FILE="$HOME/.config/ntfy-topic"           # tema de ntfy para avisos al móvil (sin archivo: sin avisos)
+NTFY_URL="https://ntfy.sh"                     # o tu propio servidor ntfy
+AVISO_TITULO="Servidor clientes"
+STATE_DIR="$HOME/.local/state/clientes"        # registro, marcas de relevo y mantenimiento, latidos
