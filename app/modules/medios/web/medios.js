@@ -147,8 +147,9 @@ function seguir(t, hay) {
   async function manda(opts, dicho) {
     for (const b of panel.querySelectorAll("button")) b.disabled = true;
     try {
-      await api(`/api/medios/seguidas/${t.id}`, opts);
-      toast(dicho);
+      const x = await api(`/api/medios/seguidas/${t.id}`, opts);
+      if (x.fallos?.length) toast(`No se ha podido añadir ${x.fallos.join(". ")}`, true);
+      else toast(dicho);
       await descargas();
       panel.hidden = true;
       btn.setAttribute("aria-expanded", "false");
@@ -163,7 +164,8 @@ function seguir(t, hay) {
     const s = sigue(), tengo = hay();
     const normales = t.temporadas.filter((x) => x.temporada);
     const marcadas = new Set(s ? s.temporadas : normales.slice(-1).map((x) => x.temporada));
-    const faltan = (x) => x.episodios.filter((e) => e.emitido && !(tengo[x.temporada] || []).includes(e.episodio)).length;
+    const sinTener = (x) => x.episodios.filter((e) => e.emitido && !(tengo[x.temporada] || []).includes(e.episodio));
+    const faltan = (x) => sinTener(x).length;
     const nuevas = el("input", { type: "checkbox" });
     nuevas.checked = s ? s.nuevas : false;
     const lang = el("select", { "aria-label": "Idioma" }, [["", "el mejor de mis idiomas"], ...idiomas.map(([v, n]) => [v, n])].map(([v, n]) => el("option", { value: v }, n)));
@@ -172,11 +174,14 @@ function seguir(t, hay) {
     const pinta_ = () => {
       const n = t.temporadas.filter((x) => marcadas.has(x.temporada)).reduce((a, x) => a + faltan(x), 0);
       const nada = !marcadas.size && !nuevas.checked;
-      const pide = (f) => manda({ method: "PUT", body: { temporadas: [...marcadas], nuevas: nuevas.checked, idioma: lang.value, faltan: f } },
-        f && n ? `Buscando ${cap(n)}. Los que salgan, también` : "Lo que salga se descargará solo");
+      const sigue_ = (f) => elegirVersion(t, {
+        panel, atras: pon, faltan: f ? t.temporadas.filter((x) => marcadas.has(x.temporada)).flatMap((x) => sinTener(x).map((e) => [x.temporada, e.episodio])) : [],
+        muestra: t.temporadas.filter((x) => marcadas.has(x.temporada) || !marcadas.size && x.temporada).flatMap((x) => x.episodios.filter((e) => e.emitido).map((e) => [x.temporada, e.episodio])).at(-1),
+        idioma: lang.value, como: s?.como,
+        seguir: (mas, dicho) => manda({ method: "PUT", body: { temporadas: [...marcadas], nuevas: nuevas.checked, idioma: lang.value, faltan: f, ...mas } }, dicho) });
       pie.replaceChildren(...[
-        n ? el("button", { class: "btn btn-sm btn-primary", onclick: () => pide(true) }, `Bajar ${n === 1 ? "el que falta" : `los ${n} que faltan`} y lo que salga`) : null,
-        el("button", { class: `btn btn-sm ${n ? "" : "btn-primary"}`, disabled: nada, onclick: () => pide(false) }, n ? "Solo lo que salga desde ahora" : s ? "Guardar" : "Seguir"),
+        n ? el("button", { class: "btn btn-sm btn-primary", onclick: () => sigue_(true) }, `Elegir torrents de ${n === 1 ? "el que falta" : `los ${n} que faltan`}`) : null,
+        el("button", { class: `btn btn-sm ${n ? "" : "btn-primary"}`, disabled: nada, onclick: () => sigue_(false) }, n ? "Solo lo que salga desde ahora" : "Elegir versión"),
         s ? el("button", { class: "btn btn-sm", onclick: () => manda({ method: "DELETE" }, `Ya no sigues ${t.titulo}. Lo descargado no se toca`) }, "Dejar de seguir") : null].filter(Boolean));
     };
     nuevas.onchange = pinta_;
@@ -195,6 +200,104 @@ function seguir(t, hay) {
   }
   rotulo();
   return [btn, panel, rotulo];
+}
+
+const MAX_ELEGIR = 12;  // capítulos que se enseñan; si faltan más, los demás van con el mismo criterio
+
+/** Segundo paso de seguir: qué versión (grupo y calidad) y qué torrent de cada capítulo. `faltan`: [[temporada, episodio]].
+ *  Sin ninguno, solo la versión de los que salgan, mirando lo que hay del último emitido (`muestra`). */
+async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, como, seguir: manda }) {
+  const pide = faltan.slice(0, MAX_ELEGIR), mira = pide.length ? pide : muestra ? [muestra] : [];
+  if (!mira.length) return manda({ como: null }, "Lo que salga se descargará solo");
+  const vuelta = {};  // si se sale de aquí mientras llegan las respuestas, no se pinta
+  panel.vuelta = vuelta;
+  const filas = mira.map(([s, e]) => ({ s, e, ops: null, error: "", suya: null, si: true, abierta: false }));
+  const clave = (o) => `${o.equipo}|${o.calidad || ""}`;
+  const rotulo = (o) => `${o.equipo || "Sin grupo"} · ${o.calidad || "calidad desconocida"}`;
+  const bajadas = (deId(t.id)?.descargas || []).map((d) => d.version.join("|"));
+  const veces = (k) => bajadas.filter((x) => x === k).length;
+  let elegida = como ? `${como.equipo}|${como.calidad}` : null, tocada = !!como, todas = false;
+
+  /** Las versiones que hay, la que más capítulos cubre delante. */
+  function versiones() {
+    const vs = new Map();
+    for (const f of filas) for (const o of f.ops || []) {
+      const k = clave(o);
+      if (!vs.has(k)) vs.set(k, { k, o, eps: new Map() });
+      const v = vs.get(k);
+      if (!v.eps.has(f)) v.eps.set(f, o);
+    }
+    const cuenta = (v, vale) => [...v.eps.values()].filter(vale).length;
+    const subs = (v) => cuenta(v, (o) => o.subs_es === "si");
+    // Delante, la que se entiende (audio o subtítulos en español) en al menos la mitad de los capítulos
+    const bien = (v) => { const n = cuenta(v, (o) => o.subs_es === "si" || o.audio.some((a) => a === "es" || a === "lat")); return n * 2 >= filas.length ? n : 0; };
+    return [...vs.values()].map((v) => ({ ...v, subs: subs(v), bien: bien(v), seeds: Math.min(...[...v.eps.values()].map((o) => o.seeds ?? 0)) }))
+      .sort((a, b) => b.bien - a.bien || b.eps.size - a.eps.size || b.seeds - a.seeds);
+  }
+  const deFila = (f) => f.suya || f.ops?.find((o) => clave(o) === elegida) || f.ops?.[0] || null;
+  const datos = (o) => [o.calidad, o.tamano ? `${fmtBytes(o.tamano)}${o.pack && o.tamano_de === "torrent" ? " el pack" : ""}` : null, o.seeds == null ? null : `${o.seeds} ${o.seeds === 1 ? "seed" : "seeds"}`,
+    o.audio.length ? o.audio.map(idioma).join(", ") : null, SUBS_ES[o.subs_es]?.[0], o.pack ? "de un pack: solo este capítulo" : null].filter(Boolean).join(" · ");
+
+  function pintaTodo() {
+    if (panel.vuelta !== vuelta) return;
+    const listas = filas.filter((f) => f.ops || f.error).length, vs = versiones();
+    if (!tocada && vs.length) elegida = [...vs].sort((a, b) => veces(b.k) - veces(a.k))[0].k;  // la que más se haya bajado de esta serie; si ninguna, la primera
+    const radio = (k, cuerpo) => {
+      const i = el("input", { type: "radio", name: "med-version" });
+      i.checked = k === elegida;
+      i.onchange = () => { elegida = k; tocada = true; for (const f of filas) f.suya = null; pintaTodo(); };
+      return el("label", { class: "med-version" }, i, el("span", { class: "med-prov-n" }, cuerpo));
+    };
+    const ver_ = todas ? vs : vs.filter((v, i) => i < 5 || v.k === elegida);
+    const sueltas = filas.filter((f) => f.si && deFila(f));
+    const quedan = faltan.length - pide.length;
+    const alto = panel.querySelector(".med-elegir")?.scrollTop;
+    panel.replaceChildren(el("div", { class: "med-pie" }, el("b", {}, "¿Qué versión quieres?"),
+      listas < filas.length ? el("span", { class: "muted small" }, `Mirando ${listas} de ${filas.length}…`) : null),
+    ...ver_.map((v) => radio(v.k, [el("b", {}, rotulo(v.o)), el("span", { class: "muted small" }, [
+      filas.length > 1 ? `${v.eps.size} de ${filas.length} capítulos` : null, `desde ${v.seeds} ${v.seeds === 1 ? "seed" : "seeds"}`,
+      v.subs === v.eps.size ? "✓ subs en español" : v.subs ? `subs en español en ${v.subs}` : null, v.o.audio.map(idioma).join(", ") || null].filter(Boolean).join(" · "))])),
+    vs.length > ver_.length ? el("button", { class: "btn btn-sm med-mas", onclick: () => { todas = true; pintaTodo(); } }, `Ver las ${vs.length}`) : "",
+    vs.length ? radio("", [el("b", {}, "La mejor en cada momento"), el("span", { class: "muted small" }, "Sin atarse a un grupo ni a una calidad")]) : "",
+    pide.length ? el("div", { class: "med-elegir" }, filas.map((f) => {
+      const o = deFila(f), c = el("input", { type: "checkbox", "aria-label": `Descargar ${num(f.s, f.e)}` });
+      c.checked = f.si;
+      c.onchange = () => { f.si = c.checked; pintaTodo(); };
+      return el("div", { class: `med-fila ${f.si ? "" : "no"}` }, c, el("b", { class: "mono" }, num(f.s, f.e)),
+        el("div", { class: "med-prov-n" }, !o ? el("span", { class: "muted small" }, f.error || (f.ops ? "Aún no hay ninguno en tus idiomas: se seguirá buscando" : "Mirando…"))
+          : [el("span", { class: "small" }, o.nombre), el("span", { class: "muted small" }, [elegida && clave(o) !== elegida && !f.suya ? "no está en esa versión" : null, datos(o)].filter(Boolean).join(" · "))]),
+        f.ops?.length > 1 ? el("button", { class: "btn btn-sm", "aria-expanded": String(f.abierta), onclick: () => { f.abierta = !f.abierta; pintaTodo(); } }, f.abierta ? "Cerrar" : "Cambiar") : null,
+        f.abierta ? el("ul", { class: "med-otras" }, f.ops.map((x) => el("li", {}, el("button", { class: x === o ? "on" : "", onclick: () => { f.suya = x; f.si = true; f.abierta = false; pintaTodo(); } },
+          el("span", { class: "small" }, x.nombre), el("span", { class: "muted small" }, [datos(x), x.proveedores.join(", ")].join(" · ")))))) : null);
+    })) : "",
+    el("p", { class: "muted small" }, [quedan > 0 ? `Los otros ${quedan} que faltan irán con el mismo criterio.` : null,
+      !vs.length ? null : elegida ? "Los que salgan serán de esta versión; si a las 24 horas no ha aparecido, la mejor que haya." : "De los que salgan se cogerá la mejor opción."].filter(Boolean).join(" ")),
+    el("div", { class: "med-acciones" },
+      el("button", { class: "btn btn-sm btn-primary", disabled: listas < filas.length, onclick: () => {
+        panel.vuelta = null;
+        const v = vs.find((x) => x.k === elegida), m = filas.findLast((f) => f.suya && clave(f.suya) === elegida)?.suya || v?.o;
+        manda({ como: m ? { equipo: m.equipo, calidad: m.calidad || "", nombre: m.nombre } : null,
+          ...(pide.length ? { elegidas: sueltas.map((f) => ({ opcion: deFila(f).opcion, episodio: [f.s, f.e] })), omitidos: filas.filter((f) => !f.si).map((f) => [f.s, f.e]) } : {}) },
+        sueltas.length && pide.length ? `${cap(sueltas.length)} en qBittorrent. Los que salgan, solos` : "Lo que salga se descargará solo");
+      } }, pide.length && sueltas.length ? `Descargar ${sueltas.length} y seguir` : "Seguir"),
+      el("button", { class: "btn btn-sm", onclick: () => { panel.vuelta = null; atras(); } }, "← Atrás")));
+    if (alto) panel.querySelector(".med-elegir").scrollTop = alto;
+  }
+
+  pintaTodo();
+  const cola = [...filas].reverse();  // de dos en dos, para no agotar el límite de los proveedores
+  await Promise.all([0, 1].map(async () => {
+    for (let f; (f = cola.pop()) && panel.vuelta === vuelta;) {
+      try {
+        const q = new URLSearchParams({ tipo: "series", id: t.id, temporada: f.s, episodio: f.e, idioma: lang, limite: 50, esperar: true });
+        f.ops = (await api(`/api/medios/opciones?${q}`)).opciones.filter((o) => !o.raro && o.seeds !== 0 && o.calidad !== "cam");
+      } catch (e) {
+        f.error = e.message;
+      }
+      pintaTodo();
+    }
+  }));
+  return null;
 }
 
 let idiomas = [];  // [["es", "Español"], …] de los ajustes; lo dice /descargas
@@ -493,6 +596,23 @@ function subs(d) {
     } }, "Volver a mirar") : null);
 }
 
+/** Pausar, reanudar o cancelar todo lo que esté bajando de un título. */
+async function enTodas(k, method) {
+  const c = tarjetas.get(k), bajan = (titulos.find((v) => (v.id || v.descargas[0]?.hash) === k)?.descargas || []).filter((d) => !d.done);
+  const pausa = !bajan.every((d) => d.paused);
+  c.pausa.disabled = c.quita.disabled = true;
+  try {
+    for (const d of bajan) {
+      await (method === "PUT" ? api(`/api/medios/descargas/${d.hash}`, { method, body: { pausa } }) : api(`/api/medios/descargas/${d.hash}?archivos=true`, { method }));
+    }
+    if (method === "DELETE") toast("Descarga cancelada");
+  } catch (e) {
+    toast(e.message, true);
+  }
+  c.pausa.disabled = c.quita.disabled = false;
+  await descargas();
+}
+
 /** Una tarjeta por título: lo que baja, lo que se sigue y lo ya bajado. Se conserva entre refrescos para que no parpadee. */
 const tarjetas = new Map();
 
@@ -506,14 +626,29 @@ function tarjeta(v) {
       ver("buscar");
       abrir({ id: v.id, tipo: v.tipo, titulo: v.titulo, anio: v.anio });
     } }, el("span", { class: "med-cartel" }, cartel(v), bar), sello, el("b", {}, v.titulo), sub);
-    tarjetas.set(k, { nodo: el("li", {}, btn), sello, sub, barra, bar });
+    const mando = (onclick) => el("button", { class: "med-mando", onclick });
+    const quita = mando(() => enTodas(k, "DELETE")), pausa = mando(() => enTodas(k, "PUT"));
+    quita.textContent = "✕";
+    const mandos = el("div", { class: "med-mandos" }, quita, pausa);
+    tarjetas.set(k, { nodo: el("li", { class: "med-tarj" }, btn, mandos), sello, sub, barra, bar, mandos, quita, pausa });
   }
   const c = tarjetas.get(k), bajan = v.descargas.filter((d) => !d.done), s = v.siguiendo;
   const peso = bajan.reduce((a, d) => a + (d.size > 0 ? d.size : 1), 0);
   const pct = bajan.reduce((a, d) => a + d.progress * (d.size > 0 ? d.size : 1), 0) / (peso || 1) * 100;
   c.bar.hidden = !bajan.length;
   c.barra.style.width = `${pct}%`;
-  c.sello.textContent = bajan.length ? `${Math.floor(pct)}%` : s ? "Siguiendo" : "✓";
+  c.sello.hidden = !bajan.length;
+  c.sello.textContent = `${Math.floor(pct)}%`;
+  // En la esquina, pausar; y solo con todo en pausa, seguir o cancelar
+  const parada = bajan.length > 0 && bajan.every((d) => d.paused);
+  c.mandos.hidden = !bajan.length;
+  c.quita.hidden = !parada;
+  c.pausa.textContent = parada ? "▶" : "";
+  c.pausa.classList.toggle("med-pausa", !parada);
+  for (const [b, txt] of [[c.pausa, parada ? "Reanudar" : "Pausar"], [c.quita, "Cancelar y borrar lo bajado"]]) {
+    b.title = txt;
+    b.setAttribute("aria-label", `${txt}: ${v.titulo}`);
+  }
   const eps = bajan.reduce((a, d) => a + (d.episodios?.length || 0), 0);
   const dl = bajan.reduce((a, d) => a + (d.dl || 0), 0);
   c.sub.textContent = bajan.length
@@ -576,6 +711,17 @@ function apartados() {
   }
 }
 
+/** La página principal: sin búsqueda y con lo más visto. */
+function inicio() {
+  clearTimeout(tecleo);
+  $("med-q").value = "";
+  tipo = "todo";
+  for (const x of $("med-tipo").children) x.classList.toggle("active", x.dataset.tipo === tipo);
+  ver("buscar");
+  verPopulares();
+  document.querySelector("#view-medios .scroll").scrollTop = 0;
+}
+
 function pedir(q) {
   $("med-q").value = q;
   ver("buscar");
@@ -585,6 +731,9 @@ function pedir(q) {
 export function init() {
   montar($("med-provs"), $("med-subs"));
   apartados();
+  $("med-inicio").onclick = inicio;
+  // En el móvil no cabe el título: hace lo mismo volver a tocar la pestaña estando ya en ella
+  document.querySelector('.tabbar a[data-tab="medios"]')?.addEventListener("click", () => { if (!$("view-medios").hidden) inicio(); });
   $("med-cols").after(tmdb());
   $("med-ver").onclick = (e) => { const b = e.target.closest("[data-ver]"); if (b) ver(b.dataset.ver); };
   $("med-q").oninput = () => {  // se busca mientras se escribe

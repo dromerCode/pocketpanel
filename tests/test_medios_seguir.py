@@ -9,8 +9,9 @@ import pytest
 
 from app.base.downloads.downloads import DownloadsError
 from app.modules.medios.gestor import PARADO, SIN_METADATOS, episodios_en
-from app.modules.medios.parsers import episodios_de, es_pack
+from app.modules.medios.parsers import episodios_de, es_pack, version
 from app.modules.medios.seguidas import DIA, HORA
+from app.modules.medios.subtitulos import episodio_de
 from tests.medios_fakes import MB, Reloj, stream
 from tests.test_medios_api import bot, con_torrentio, panel  # noqa: F401 — fixture
 from tests.test_medios_biblioteca import SSH, video
@@ -27,6 +28,22 @@ IID = "tt7654321"
 def test_episodes_in_a_name(nombre, esperado):
     assert episodios_de(nombre) == esperado
     assert es_pack(nombre) == ("temporada" if not esperado or esperado[2] > esperado[1] else None)
+
+
+@pytest.mark.parametrize("nombre, fuente, esperado", [
+    ("[Grupo] X - S01E08 [1080p] [WEB-DL]", "NyaaSi", "Grupo"), ("【字幕组】X [08][1080p]", "NyaaSi", "字幕组"),
+    ("The.X.S06E05.1080p.10bit.x265.HEVC-PSA.mkv", "EZTV", "PSA"), ("the.x.s06e02.1080p.web.h264-cakes[EZTVx.to].mkv", "", "cakes"),
+    ("X S06E05 1080p WEB-DL", "", ""), ("X [HDTV 720p][Cap.604]", "Lobo", "Lobo"), ("[1080p] X S01E01", "", "")])
+def test_who_made_it(nombre, fuente, esperado):
+    assert version({"nombre": nombre, "fuente": fuente, "calidad": "1080p"}) == (esperado, "1080p")
+
+
+@pytest.mark.parametrize("nombre, pack, ep", [
+    ("[云] X! [08][简体双语][1080p]", None, (1, 8)), ("【喵】★10月新番★[X][01][1080p]", None, (1, 1)), ("[G] X [01-12][1080p]", "temporada", (1, 1)),
+    ("[G] X [720][x264]", "temporada", None), ("[G] X - 03 Uncensored (WEB-DL 1280x720)", None, (1, 3)), ("X - EP03 [1080p]", None, (1, 3)),
+    ("X E01-E06 WEB-DL 1080p", "temporada", (1, 1))])
+def test_number_between_brackets(nombre, pack, ep):
+    assert es_pack(nombre) == pack and episodio_de(nombre, 1) == ep
 
 
 def test_the_range_is_not_lost_when_merging():
@@ -359,6 +376,64 @@ def test_qbittorrent_down_is_retried(casa):
     casa.qb.caido = False
     casa.pasa(HORA)
     assert set(casa.bajando) == {"a"}
+
+
+# --- elegir la versión --------------------------------------------------------------------------------------------
+
+def versiones(casa, *eps):
+    """Dos grupos en cada episodio; B tiene más seeds, que es lo que se elegiría solo."""
+    for n in eps:
+        casa.ofrece(f"{n}", f"[A] Mi Serie - S06E{n:02d} [720p]", [f"A{n}.S06E{n:02d}.mkv"], [(6, n)], 9)
+        casa.ofrece("abcdef"[n], f"[B] Mi Serie - S06E{n:02d} [1080p]", [f"B{n}.S06E{n:02d}.mkv"], [(6, n)], 500)
+
+
+COMO = {"equipo": "A", "calidad": "720p", "nombre": "[A] Mi Serie - S06E01 [720p]"}
+
+
+def test_the_chosen_torrents_and_then_the_same_version(casa):
+    versiones(casa, 1, 2, 3, 4)
+    cod = {n: {o["equipo"]: o["opcion"] for o in opciones(casa, n)["opciones"]} for n in (1, 2)}
+    casa.seguir(como=COMO, omitidos=[[6, 4]], elegidas=[{"opcion": cod[1]["A"], "episodio": [6, 1]}, {"opcion": cod[2]["B"], "episodio": [6, 2]}])
+    casa.pasa()
+    assert set(casa.bajando) == {"1", "c", "3"}  # el 1 de A, el 2 de B porque se ha pedido, el 3 solo (de A) y el 4 no
+    for h in list(casa.qb.ts):
+        casa.qb.baja(h)
+    # El que sale mañana: el primer día solo está el de otro grupo, y se espera
+    casa.ofrece("f", "[B] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 900)
+    casa.pasa(DIA + HORA)
+    assert casa.buscando == ["6x05"] and set(casa.bajando) == {"1", "c", "3"}
+    casa.ofrece("5", "[A] Mi Serie - S06E05 [720p]", ["A5.S06E05.mkv"], [(6, 5)], 2)
+    casa.pasa(HORA + 1)
+    assert set(casa.bajando) == {"1", "c", "3", "5"}
+
+
+def test_if_that_version_never_comes_another_is_used(casa):
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir(como=COMO)
+    casa.ofrece("e", "[B] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 900)
+    casa.ofrece("d", "[C] Mi Serie - S06E05 [720p]", ["C5.S06E05.mkv"], [(6, 5)], 50)
+    casa.pasa(DIA + HORA)
+    assert casa.bajando == {}
+    casa.pasa(DIA)
+    assert set(casa.bajando) == {"d"}  # de otro grupo, pero de la calidad que se quería
+
+
+def test_a_pack_chosen_for_several_is_added_once(casa):
+    casa.ofrece("a", "[A] Mi Serie - S06 [720p]", [cap(n) for n in (1, 2, 3, 4)], [(6, n) for n in (1, 2, 3, 4)])
+    cod = {n: opciones(casa, n)["opciones"][0]["opcion"] for n in (2, 3)}
+    casa.seguir(omitidos=[[6, 1], [6, 4]], elegidas=[{"opcion": c, "episodio": [6, n]} for n, c in cod.items()])
+    casa.pasa()
+    assert casa.bajando == {"a": [cap(2), cap(3)]}
+
+
+def test_chosen_ones_are_checked(casa):
+    casa.ofrece("a", "Mi.Serie.S06E01", [cap(1)], [(6, 1)])
+    c = opciones(casa, 1)["opciones"][0]["opcion"]
+    casa.seguir(estado=410, elegidas=[{"opcion": "nada", "episodio": [6, 1]}])
+    casa.seguir(estado=400, elegidas=[{"opcion": c, "episodio": [5, 1]}])
+    casa.seguir(estado=400, omitidos=[[6, 99]])
+    casa.seguir(estado=400, como={"equipo": 1})
+    assert casa.s.d == {}
 
 
 @pytest.mark.parametrize("roto", ["ssh", "disco"])

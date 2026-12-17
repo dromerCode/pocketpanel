@@ -51,16 +51,27 @@ class Seguidas:
         tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
         os.replace(tmp, self.path)
 
-    def seguir(self, t: dict, temporadas: list[int], nuevas: bool, idioma: str, faltan: bool) -> None:
-        """`faltan`: también lo que ya ha salido y no se tiene. Si no, lo que haya salido se da por hecho."""
+    def seguir(self, t: dict, temporadas: list[int], nuevas: bool, idioma: str, faltan: bool, como: dict | None = None,
+               omitidos: list | None = None) -> None:
+        """`faltan`: también lo que ya ha salido y no se tiene, menos los `omitidos`. Si no, lo que haya salido se da por hecho.
+        `como`: la versión que se quiere, {"equipo", "calidad", "nombre" de uno de muestra}."""
         ahora, viejo = self.clock(), self.d.get(t["id"], {})
         salidos = [] if faltan else [etiqueta(a, b) for a, b, c in self._episodios(t, temporadas) if c and c <= ahora]
         s = {"titulo": t["titulo"], "poster": t.get("poster"), "idioma": idioma, "temporadas": sorted(temporadas), "nuevas": nuevas,
-             "hasta": max((x["temporada"] for x in t["temporadas"]), default=0), "malos": [], "intentos": {}, "buscando": [],
-             "hechos": [] if faltan else sorted({*viejo.get("hechos", []), *salidos}), "cuando": 0}
+             "hasta": max((x["temporada"] for x in t["temporadas"]), default=0), "malos": [], "intentos": {}, "buscando": [], "como": como,
+             "hechos": [etiqueta(a, b) for a, b in omitidos or []] if faltan else sorted({*viejo.get("hechos", []), *salidos}), "cuando": 0}
         s["proximo"] = self._proximo(t, s)
         self.d[t["id"]] = s
         self.guardar()
+
+    def esperar(self, iid: str) -> None:
+        """Que no se busque solo mientras se mandan los que se han elegido a mano."""
+        self.d[iid]["cuando"] = self.clock() + HORA
+
+    def hecho(self, iid: str, eps: list[tuple[int, int]]) -> None:
+        if s := self.d.get(iid):
+            s["hechos"] = sorted({*s["hechos"], *(etiqueta(a, b) for a, b in eps)})
+            self.guardar()
 
     def dejar(self, iid: str) -> bool:
         if self.d.pop(iid, None) is None:
@@ -89,7 +100,7 @@ class Seguidas:
         return {"episodio": etiqueta(x[1], x[2]), "cuando": x[0]} if x else None
 
     def vista(self) -> list[dict]:
-        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando")}}
+        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando", "como")}}
                        for k, s in self.d.items()), key=lambda s: ((s["proximo"] or {}).get("cuando") or 9e12, s["titulo"]))
 
     async def tick(self, now: float) -> list[str]:
@@ -140,7 +151,7 @@ class Seguidas:
                 b, edad = xs[0]
                 if self.d.get(iid) is not s:
                     return HORA
-                r = await self.poner(t, a, [n for n, _ in xs], idioma=s["idioma"], edad=edad, malos=s["malos"])
+                r = await self.poner(t, a, [n for n, _ in xs], idioma=s["idioma"], edad=edad, malos=s["malos"], como=s.get("como"))
                 if r:
                     suyos = [etiqueta(a, n) for n in r["episodios"]]
                     s["hechos"] += suyos
@@ -162,7 +173,7 @@ class Seguidas:
         s["buscando"] = esperan
         for h, eps in await self.atascados(iid):
             a = eps[0][0]
-            r = await self.poner(t, a, [n for x, n in eps if x == a], idioma=s["idioma"], edad=RENDIRSE, malos=[*s["malos"], h], sustituye=h)
+            r = await self.poner(t, a, [n for x, n in eps if x == a], idioma=s["idioma"], edad=RENDIRSE, malos=[*s["malos"], h], sustituye=h, como=s.get("como"))
             if r:
                 s["malos"] = [*s["malos"], h][-MAX_MALOS:]
                 self.avisos.append(f"{t['titulo']} {', '.join(etiqueta(a, n) for n in r['episodios'])}: estaba parado, lo cambio por {r['nombre']}")

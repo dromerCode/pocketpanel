@@ -53,10 +53,20 @@ TEMPORADAS = re.compile(r"\bs(\d{1,2})\s*-\s*s?(\d{1,2})\b|\b(?:seasons?|tempora
 SUELTO = re.compile(r"\.(mkv|mp4|avi|m4v|ts)$", re.I)                   # el torrent es un solo archivo
 # «[Cap.601]» y «[Cap.601_608]», como lo escriben las webs españolas
 CAP = re.compile(r"\bcap[ ._]*(\d{1,2})(\d\d)(?:[ ._-]+(?:cap[ ._]*)?\d{0,2}(\d\d))?(?!\d)", re.I)
-ANIME = re.compile(r"\s-\s(\d{2,4})(v\d)?(?=\s*(\(|\[|$))")            # «[Grupo] Título - 01 (1080p)»
+# «[Grupo] Título - 01 (1080p)», «… - 03 Uncensored»
+ANIME = re.compile(r"\s-\s(\d{2,4})(v\d)?(?=\s*(\(|\[|$)|\s+(uncensored|repack|end|fin|web|bd|raw|multi|\d{3,4}p)\b)", re.I)
+EP = re.compile(r"\bep?\s?(\d{2,3})(?:\s*-\s*(?:ep?\s?)?(\d{2,3}))?(?![\dpi])", re.I)     # «EP03», «E01-E06»
+# «[Grupo] Título [08][1080p]» y «[01-12]»: así los numeran los grupos asiáticos. 264, 720… no son episodios
+CORCHETE = re.compile(r"[\[【](?!264|265|480|576|720)(\d{2,3})(?:\s?-\s?(\d{2,3}))?(?:\s?(?:v\d|end|fin))?[\]】]", re.I)
+DELANTE = re.compile(r"\s*[\[【]([^\]】]{1,40})[\]】]")
+DETRAS = re.compile(r"-\s?([A-Za-z][A-Za-z0-9]{1,19})\s*(?:[\[(][^\])]*[\])]\s*)*\Z")
+NO_GRUPO = {"dl", "rip", "ray", "hd", "lat", "dual", "dub", "sub", "subs", "multi", "castellano"}
 COLECCION = re.compile(r"(?<!criterion )\bcollection\b|\b(colecci[oó]n|(tri|quadri|tetra|duo)log(y|[ií]a)|antholog(y|[ií]a)|"
                        r"filmograph?[iíy]a?|\d+[ -]*(movies|films|pel[ií]culas))\b", re.I)
 SERIE_ENTERA = re.compile(r"\b(complete[ ._-]*series|serie[ ._-]*completa|all[ ._-]*seasons)\b", re.I)
+
+
+CALIDAD_SUELTA = re.compile(r"\b(\d{3,4}p|4k|uhd|web|hdtv|bluray|x26[45])\b", re.I)
 
 
 def bytes_de(num: str, unidad: str) -> int | None:
@@ -109,6 +119,35 @@ def episodios_de(nombre: str) -> tuple[int, int, int] | None:
     return None
 
 
+def sueltos_de(nombre: str) -> tuple[int, int] | None:
+    """(primero, último) cuando solo se dice el número, sin la temporada: lo habitual en el anime."""
+    n = re.sub(r"[._]", " ", nombre or "")
+    if m := ANIME.search(n):
+        return int(m[1]), int(m[1])
+    if m := CORCHETE.search(n) or EP.search(n):
+        return int(m[1]), max(int(m[1]), int(m[2] or 0))
+    return None
+
+
+def version(o: dict) -> tuple[str, str]:
+    """(quién lo ha hecho, calidad): lo que hace que dos episodios sean «de la misma versión». El grupo va delante, entre
+    corchetes, o detrás de un guion; las webs españolas no lo ponen, y entonces vale la web."""
+    n = SUELTO.sub("", o["nombre"]).strip()
+    m = DELANTE.match(n)
+    if m and not CALIDAD_SUELTA.search(m[1]) and not m[1].strip().isdigit():
+        return m[1].strip(), o["calidad"] or ""
+    m = DETRAS.search(n)
+    if m and m[1].lower() not in NO_GRUPO:
+        return m[1], o["calidad"] or ""
+    return (o["fuente"] if CAP.search(n) else ""), o["calidad"] or ""
+
+
+def parecido(a: str, b: str) -> float:
+    """De 0 a 1, cuánto se parecen dos nombres sin contar los números: distingue «UNCENSORED» de «BILI» en un mismo grupo."""
+    x, y = ({p for p in re.findall(r"\w+", n.lower().replace("_", " ")) if not re.search(r"\d", p)} for n in (a, b))
+    return len(x & y) / (len(x | y) or 1)
+
+
 def es_pack(nombre: str) -> str | None:
     """Solo para series. Un nombre que no dice episodio es un pack: es como se anuncian las temporadas enteras."""
     n = re.sub(r"[._]", " ", nombre or "")
@@ -117,7 +156,9 @@ def es_pack(nombre: str) -> str | None:
         return "varias"
     if x := episodios_de(nombre):
         return "temporada" if x[2] > x[1] else None
-    return None if SUELTO.search(nombre or "") or ANIME.search(n) else "temporada"
+    if x := sueltos_de(nombre):
+        return "temporada" if x[1] > x[0] else None
+    return None if SUELTO.search(nombre or "") else "temporada"
 
 
 def es_coleccion(nombre: str) -> str | None:
@@ -266,7 +307,7 @@ def parsear(formato: str, data, tipo: str) -> tuple[list[dict], int]:
             idiomas = [k for k in idiomas if k != "es"]  # «Sub Esp»: la bandera 🇪🇸 es por los subtítulos
         if "lat" in del_nombre and "es" not in del_nombre:
             idiomas = [k for k in idiomas if k != "es"]  # «Español Latino»: la bandera 🇪🇸 es por «Español»
-        tramo = episodios_de(nombre) if tipo == "series" else None
+        tramo = (episodios_de(nombre) or (0, *(sueltos_de(nombre) or (0, 0)))) if tipo == "series" else None
         out.append({"hash": h, "nombre": nombre, "archivo": o["archivo"][:300], "tamano": o["tamano"],
                     "tamano_de": o["tamano_de"], "seeds": o["seeds"], "fuente": o["fuente"][:80],
                     "calidad": calidad(nombre, o["archivo"], str(s.get("name") or "")),

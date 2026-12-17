@@ -15,7 +15,7 @@ from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
 from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir, carpeta
 from .gestor import Gestor
 from .opensubtitles import OpenSubtitles, SubsError
-from .parsers import FORMATOS
+from .parsers import FORMATOS, calidad, parecido, version
 from .perfiles import ESPANOL, decidir, en_idiomas, marcar, por_pais
 from .pool import Pool, ordenar, ordenar_solo
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
@@ -170,9 +170,10 @@ def setup(ctx) -> APIRouter:
         return r
 
     async def poner(t: dict, temporada: int, episodios: list[int], idioma: str = "", edad: float = 9e9, malos=(),
-                    sustituye: str | None = None, dudosas: bool = False) -> dict | None:
+                    sustituye: str | None = None, dudosas: bool = False, como: dict | None = None) -> dict | None:
         """Elige sin preguntar la mejor opción del primero de esos episodios y la manda. Si es un pack, se bajan de él solo los
-        que se piden. `dudosas`: valen también las que no dicen en qué idioma están. None: no hay ninguna que valga."""
+        que se piden. `dudosas`: valen también las que no dicen en qué idioma están. `como`: la versión elegida al seguirla; el
+        primer día se espera a esa y después vale otra, mejor de su misma calidad. None: no hay ninguna que valga."""
         if not ctx.downloads_qbit or not provs.activos():
             return None
         try:
@@ -183,8 +184,15 @@ def setup(ctx) -> APIRouter:
         seguro = perfil["id"] == "vos" and edad < 86400  # el primer día, solo si consta que trae subtítulos
         ep = episodios[0]
         todas, _ = await preguntar("series", f"{t['id']}:{temporada}:{ep}", t, perfil, esperar=True)
-        o = next((o for o in ordenar_solo(en_idiomas(todas, mios), len(episodios) >= VARIOS)
-                  if o["hash"] not in malos and (o["audio"] or dudosas) and (not seguro or o["subs_es"] in ("si", None))), None)
+        valen = [o for o in ordenar_solo(en_idiomas(todas, mios), len(episodios) >= VARIOS) if o["hash"] not in malos]
+        o = None
+        if como:
+            suya = [o for o in valen if version(o) == (como["equipo"], como["calidad"])]
+            o = max(suya, key=lambda o: parecido(o["nombre"], como["nombre"]), default=None)
+            if not o and edad < 86400:
+                return None
+            valen.sort(key=lambda o: o["calidad"] != como["calidad"])
+        o = o or next((o for o in valen if (o["audio"] or dudosas) and (not seguro or o["subs_es"] in ("si", None))), None)
         if not o:
             return None
         suyos = [ep]
@@ -215,7 +223,7 @@ def setup(ctx) -> APIRouter:
         return {"opcion": opciones.guardar(o, t, temporada, episodio, perfil),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
                                      "proveedores", "fuente", "grupo", "necesita_subs", "audio", "subs_es", "tramo")},
-                "subs_por": o.get("subs_por")}
+                "subs_por": o.get("subs_por"), "raro": o["raro"], "equipo": version(o)[0]}
 
     # ---------- buscar y descargar (también con una clave de API) ----------
 
@@ -249,10 +257,12 @@ def setup(ctx) -> APIRouter:
 
     @r.get("/opciones")
     async def ver_opciones(tipo: str, id: str, temporada: int | None = None, episodio: int | None = None,
-                           limite: int = 5, idioma: str = "", todos: bool = False, packs: bool = True):
+                           limite: int = 5, idioma: str = "", todos: bool = False, packs: bool = True,
+                           esperar: bool = False):
         """Película: tipo e id. Episodio: además, temporada y episodio. Temporada entera: sin episodio.
         idioma: solo las que se oyen en ese (uno de los de los ajustes). todos: también las de otros idiomas.
-        packs: al pedir un episodio, si salen también las temporadas completas."""
+        packs: al pedir un episodio, si salen también las temporadas completas. esperar: si un proveedor está en su límite por
+        minuto, se espera a que se pueda en vez de ir sin él."""
         mios = idiomas_de(idioma)
         t = await titulo_de(tipo, id)
         vid, entera = id, False
@@ -270,7 +280,7 @@ def setup(ctx) -> APIRouter:
         if not provs.activos():
             raise HTTPException(409, "no hay ningún proveedor activo: elige de dónde buscar en Indexador → Proveedores")
         perfil = await perfil_de(t, idioma)
-        todas, quien = await preguntar(tipo, vid, t, perfil)
+        todas, quien = await preguntar(tipo, vid, t, perfil, esperar)
         if entera:
             emitidos = sum(e["emitido"] for e in temp["episodios"])  # «E01-03» no es la temporada, salvo que no haya más
             todas = [o for o in todas if o["pack"] and (not o["tramo"] or o["tramo"][1] - o["tramo"][0] + 1 >= emitidos)]
@@ -311,7 +321,9 @@ def setup(ctx) -> APIRouter:
     @r.put("/seguidas/{iid}")
     @panel_only
     async def seguir(iid: str, request: Request):
-        """{"temporadas": [6], "nuevas": también las que salgan, "faltan": también lo ya emitido que no se tiene, "idioma"}."""
+        """{"temporadas": [6], "nuevas": también las que salgan, "faltan": también lo ya emitido que no se tiene, "idioma",
+        "como": la versión, {"equipo", "calidad", "nombre"}, "elegidas": [{"opcion": código, "episodio": [6, 3]}] para
+        mandarlas ya, "omitidos": [[6, 4]]}. Lo que falte y no vaya en elegidas ni en omitidos se busca solo."""
         b = await json_body(request)
         temporadas, nuevas, idioma = b.get("temporadas"), b.get("nuevas") is True, b.get("idioma") or ""
         idiomas_de(idioma)
@@ -323,9 +335,39 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, "elige al menos una temporada")
         if iid not in seguidas.d and len(seguidas.d) >= MAX_SEGUIDAS:
             raise HTTPException(400, f"ya sigues {MAX_SEGUIDAS} series")
-        seguidas.seguir(t, list(set(temporadas)), nuevas, idioma, b.get("faltan") is True)
-        seguidas.empezar(seguidas.clock())  # sin esperar a la próxima vuelta
-        return {"ok": True}
+        como = b.get("como")
+        if como is not None and not (isinstance(como, dict) and all(isinstance(como.get(k), str) and len(como[k]) <= 300 for k in ("equipo", "calidad", "nombre"))):
+            raise HTTPException(400, "como no es válido")
+        hay_ep = {(x["temporada"], e["episodio"]) for x in t["temporadas"] for e in x["episodios"]}
+
+        def episodio_valido(e):
+            return isinstance(e, list) and len(e) == 2 and all(type(n) is int for n in e) and tuple(e) in hay_ep
+        omitidos, elegidas = b.get("omitidos") or [], b.get("elegidas") or []
+        if not isinstance(omitidos, list) or not all(map(episodio_valido, omitidos)) or not isinstance(elegidas, list):
+            raise HTTPException(400, "episodios no válidos")
+        por_hash: dict[str, tuple[dict, list]] = {}  # el mismo pack puede estar elegido para varios
+        for y in elegidas:
+            x = opciones.get(y.get("opcion")) if isinstance(y, dict) and episodio_valido(y.get("episodio")) else None
+            if not x:
+                raise HTTPException(410, "alguna opción ha caducado: vuelve a elegir")
+            if x["titulo"]["id"] != iid or x["temporada"] != y["episodio"][0]:
+                raise HTTPException(400, "esa opción es de otra cosa")
+            por_hash.setdefault(x["opcion"]["hash"], (x, []))[1].append(tuple(y["episodio"]))
+        if por_hash:
+            qbit()
+        seguidas.seguir(t, list(set(temporadas)), nuevas, idioma, b.get("faltan") is True,
+                        como and {k: como[k] for k in ("equipo", "calidad", "nombre")}, omitidos)
+        seguidas.esperar(iid)
+        fallos = []
+        for x, eps in por_hash.values():
+            try:
+                await mandar(dict(x), eps if x["opcion"]["pack"] else None, True)
+                seguidas.hecho(iid, eps)
+            except DownloadsError as err:
+                fallos.append(f"{', '.join(etiqueta(*e) for e in eps)}: {err}")
+        seguidas.mirar_ya(iid)
+        seguidas.empezar(seguidas.clock())  # lo demás, sin esperar a la próxima vuelta
+        return {"ok": True, "fallos": fallos}
 
     @r.delete("/seguidas/{iid}")
     @panel_only
@@ -435,10 +477,11 @@ def setup(ctx) -> APIRouter:
             eps = x.get("eps") or x.get("quiere") or ([[x["temporada"], x["episodio"]]] if x.get("episodio") is not None and not x.get("pack") else None)
             v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
                                    "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")),
-                                   "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h)})
+                                   "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h),
+                                   "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
         for s in seguidas.vista():
             v = out.setdefault(s["id"], {"id": s["id"], "tipo": "series", "titulo": s["titulo"], "anio": None, "poster": poster(s), "descargas": []})
-            v["siguiendo"] = {c: s[c] for c in ("idioma", "temporadas", "nuevas", "proximo", "buscando")}
+            v["siguiendo"] = {c: s[c] for c in ("idioma", "temporadas", "nuevas", "proximo", "buscando", "como")}
         # Primero lo que baja, luego lo que se sigue, luego lo demás (lo último añadido, antes)
         return {"idiomas": opts["idiomas"], "titulos": sorted(out.values(), key=lambda v: 0 if any(not d["done"] for d in v["descargas"]) else 1 if v["siguiendo"] else 2)}
 

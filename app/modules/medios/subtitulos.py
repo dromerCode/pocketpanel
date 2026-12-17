@@ -19,7 +19,7 @@ from pathlib import Path
 from ...ssh import SSHError
 from ...base.downloads.downloads import DownloadsError
 from .opensubtitles import SubsError, hash_video
-from .parsers import ANIME, episodios_de
+from .parsers import episodios_de, sueltos_de
 
 log = logging.getLogger("pocketpanel.medios")
 FILE = "descargas.json"
@@ -87,8 +87,8 @@ def episodio_de(nombre: str, temporada: int | None) -> tuple[int, int] | None:
     n = re.sub(r"[._]", " ", VIDEO.sub("", posixpath.basename(nombre)))
     if x := episodios_de(n):
         return x[:2]
-    if temporada and (m := ANIME.search(n)):
-        return temporada, int(m[1])
+    if temporada and (x := sueltos_de(n)):
+        return temporada, x[0]
     return None
 
 
