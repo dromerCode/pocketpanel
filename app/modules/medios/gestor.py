@@ -80,6 +80,8 @@ class Gestor:
             if await self._elegir(h, x):
                 return
         self._vigilar(h, x, t)
+        if (v := ts.get(x.get("sustituye"))) and t["state"] == "queuedDL" and not v["done"] and not v["paused"]:
+            await self.qbit().set_paused(x["sustituye"], True)  # que le deje su hueco en la cola
         if (viejo := x.get("sustituye")) and x.get("elegido", True) and (t["done"] or t["progress"] > 0 and not ts.get(viejo, t)["done"]):
             # Uno que ya estaba entero no se quita hasta tener el nuevo entero también
             x["sustituye"] = None
@@ -123,6 +125,7 @@ class Gestor:
         if not hay and x.get("auto"):
             if not x.get("existia"):
                 await self.qbit().quitar(h, True)
+            await self._vuelve(x)
             x.update(estado="descartado", elegido=True, sustituye=None)
             self.post.guardar()
             self.al_fallar(x["id"], faltan, h)
@@ -144,6 +147,12 @@ class Gestor:
             self.al_fallar(x["id"], faltan, h)
         return False
 
+    async def _vuelve(self, x: dict) -> None:
+        """El que iba a sustituir a otro se ha quitado: el de antes sigue, si se le había parado."""
+        if viejo := x.get("sustituye"):
+            if any(t["hash"].lower() == viejo and t["paused"] and not t["done"] for t in await self.qbit().torrents()):
+                await self.qbit().set_paused(viejo, False)
+
     async def a_medias(self) -> set[str]:
         """Las rutas, dentro de la carpeta de descargas, de lo que aún no está entero."""
         out = set()
@@ -160,8 +169,6 @@ class Gestor:
         if con_archivos and x:
             async def rutas(k):
                 carpeta, archivos = await self.qbit().archivos(k)
-                if k == h and x["tipo"] == "series" and not x.get("eps"):  # de antes de apuntarlos
-                    x["eps"] = sorted(set(episodios_en(archivos, x).values()))
                 return {posixpath.join(carpeta, a["nombre"]) for a in archivos}
             mias = await rutas(h)
             vivos = {t["hash"].lower() for t in await self.qbit().torrents()}
@@ -172,7 +179,7 @@ class Gestor:
         await self.qbit().quitar(h, con_archivos)
         self._mov.pop(h, None)
         if x:
-            eps = [tuple(e) for e in x.get("eps") or ([[x["temporada"], x["episodio"]]] if x["episodio"] is not None else [])]
+            await self._vuelve(x)
             x.update(estado="quitado", elegido=True, sustituye=None, parado=False)
             self.post.guardar()
-            self.biblio.olvidar(x["id"] if con_archivos else None, eps)
+            self.biblio.olvidar()

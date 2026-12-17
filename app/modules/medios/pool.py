@@ -66,7 +66,7 @@ def fusionar(listas: list[list[dict]], nombres: list[str]) -> list[dict]:
             y["archivo"] = y["archivo"] or o["archivo"]
             # Uno dice el nombre del archivo y otro el del torrent: si alguno ve un pack, lo es
             if o["pack"] and not y["pack"]:
-                y["pack"], y["nombre"] = o["pack"], o["nombre"]
+                y["pack"], y["nombre"], y["tramo"] = o["pack"], o["nombre"], o.get("tramo")
             elif o["pack"] == "varias":
                 y["pack"] = "varias"
     for h, (o, quien) in consta.items():

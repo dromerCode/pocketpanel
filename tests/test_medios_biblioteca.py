@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from app.modules.medios.biblioteca import Biblioteca
+from app.modules.medios.biblioteca import Biblioteca, sin_fantasmas
 from app.modules.medios.perfiles import marcar
 from app.modules.medios.pool import ordenar
 from app.modules.medios.subtitulos import episodio_de
@@ -84,13 +84,22 @@ async def test_files(tmp_path):
 async def test_jellyfin_knows_them_by_id(tmp_path):
     db = tmp_path / "jellyfin.db"
     subprocess.run(["sqlite3", db], check=True, text=True, input="""
-        create table BaseItems(Id, Type, Name, OriginalTitle, ProductionYear, ParentIndexNumber, IndexNumber, SeriesId, IsVirtualItem);
+        create table BaseItems(Id, Type, Name, OriginalTitle, ProductionYear, ParentIndexNumber, IndexNumber, SeriesId, IsVirtualItem, Path);
         create table BaseItemProviders(ItemId, ProviderId, ProviderValue);
-        insert into BaseItems values ('p','X.Movies.Movie','La Película',null,2009,null,null,null,0), ('s','X.TV.Series','Mía','Mine',2020,null,null,null,0),
-          ('e1','X.TV.Episode','a',null,null,null,3,'s',0), ('e2','X.TV.Episode','b',null,null,2,1,'s',0), ('e3','X.TV.Episode','c',null,null,2,2,'s',1);
+        insert into BaseItems values ('p','X.Movies.Movie','La Película',null,2009,null,null,null,0,null), ('s','X.TV.Series','Mía','Mine',2020,null,null,null,0,null),
+          ('e1','X.TV.Episode','a',null,null,null,3,'s',0,null), ('e2','X.TV.Episode','b',null,null,2,1,'s',0,null), ('e3','X.TV.Episode','c',null,null,2,2,'s',1,null);
         insert into BaseItemProviders values ('p','Imdb','tt0000001'), ('s','Imdb','tt0000002'), ('s','Tmdb','9');""")
     b = Biblioteca(opts(carpeta_host=str(tmp_path / "nada"), jellyfin_db=str(db)), SSH())
     assert await b.de(PELI) is True and await b.de(SER) == {(1, 3), (2, 1)}
+
+
+def test_jellyfin_lists_what_is_gone_or_half_downloaded():
+    filas = [{"r": r} for r in ("/Media/Series/X/1.mkv", "/Media/Series/X/2.mkv", "/Media/Series/X/3.mkv", "/Media/Y.mkv", "/otro/Z.mkv", None)]
+    todas = {"Series/X/1.mkv", "Series/X/2.mkv", "Y.mkv"}
+    assert [x["r"] for x in sin_fantasmas(filas, todas, todas - {"Series/X/2.mkv"})] == ["/Media/Series/X/1.mkv", "/Media/Y.mkv", "/otro/Z.mkv", None]
+    assert sin_fantasmas(filas, set(), set()) == filas  # sus carpetas son otras
+    muchas = [{"r": f"/otra/{i}.mkv"} for i in range(9)]
+    assert sin_fantasmas(muchas, {"3.mkv"}, {"3.mkv"}) == muchas  # una coincidencia suelta no dice nada
 
 
 @pytest.mark.parametrize("db", ["", "/no/existe.db"])

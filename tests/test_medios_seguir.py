@@ -29,6 +29,15 @@ def test_episodes_in_a_name(nombre, esperado):
     assert es_pack(nombre) == ("temporada" if not esperado or esperado[2] > esperado[1] else None)
 
 
+def test_the_range_is_not_lost_when_merging():
+    from app.modules.medios.parsers import parsear
+    from app.modules.medios.pool import fusionar
+    uno, otro = (parsear("torrentio", {"streams": [stream(nombre=n)]}, "series")[0] for n in ("X.S06E03.mkv", "X.S06E01-02-03"))
+    for listas in ([uno, otro], [otro, uno]):
+        o = fusionar(listas, ["a", "b"])[0]
+        assert (o["pack"], o["tramo"], o["nombre"]) == ("temporada", [1, 3], "X.S06E01-02-03")
+
+
 def test_a_pack_numbered_another_way():
     fs = [{"nombre": f"[G] X - {n}.mkv"} for n in (28, 29, 30)]
     x = {"temporada": 2, "pista": ["[G] X - 29.mkv", 2, 1]}
@@ -415,6 +424,21 @@ def test_by_hand_changing_one_you_have_waits_for_the_new_one(casa):
     casa.qb.baja(b)
     casa.pasa()
     assert set(casa.bajando) == {"b"} and not list(casa.disco.rglob("a.*")) and list(casa.disco.rglob("b.*"))
+
+
+def test_the_old_one_gives_its_place_in_the_queue(casa):
+    a = casa.ofrece("a", "Mi.Serie.S06E04.720p", ["a.S06E04.mkv"], [(6, 4)], 90)
+    b = casa.ofrece("b", "Mi.Serie.S06E04.1080p", ["b.S06E04.mkv"], [(6, 4)], 80)
+    ops = {o["calidad"]: o["opcion"] for o in opciones(casa, 4)["opciones"]}
+    casa.p.post("/api/medios/anadir", json={"opcion": ops["720p"]})
+    casa.pasa()
+    casa.qb.baja(a, 0.3)
+    casa.p.post("/api/medios/anadir", json={"opcion": ops["1080p"], "cambiar": a})
+    casa.qb.ts[b]["state"] = "queuedDL"
+    casa.pasa()
+    assert casa.qb.ts[a]["paused"] and set(casa.bajando) == {"a", "b"}
+    assert casa.p.delete(f"/api/medios/descargas/{b}?archivos=true").status_code == 200  # se arrepiente: sigue el de antes
+    assert not casa.qb.ts[a]["paused"] and set(casa.bajando) == {"a"}
 
 
 def test_the_same_file_in_two_torrents_is_not_deleted(casa):

@@ -236,7 +236,7 @@ function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporad
     for (const f of filas) {
       const mios = new Set(hay[f.n] || []);
       for (const e of f.s.episodios) {
-        const ds = (v?.descargas || []).filter((d) => !d.done && trae(d, f.n, e.episodio));
+        const ds = (v?.descargas || []).filter((d) => !d.done && trae(d, f.n, e.episodio)).sort((a, b) => b.progress - a.progress);
         if (ds.length) mios.delete(e.episodio);
         const [txt, ok] = ds.length ? [comoVa(ds[0]), true] : mios.has(e.episodio) ? ["✓", true]
           : !e.emitido ? [e.fecha ? `sale el ${dia(new Date(e.fecha) / 1000)}` : "sin emitir", false]
