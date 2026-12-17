@@ -12,6 +12,7 @@ from app.modules.stocks import engine as E
 from app.modules.stocks import indicators as I
 from app.modules.stocks import portfolio as P
 from app.modules.stocks.pngchart import price_chart
+from app.telegram import Telegram
 from app.modules.stocks.yahoo import Yahoo, YahooError, YahooNoData, unit
 from tests.test_modules import ReadyDeps
 
@@ -260,8 +261,7 @@ class FakeHTTP:
 
 def test_alerts_only_on_change(tmp_path):
     http = FakeHTTP()
-    st = P.Stocks({"max_positions": 3, "telegram_chat": "42"}, str(tmp_path), {"telegram_token": "T"},
-                  yahoo=FakeYahoo({"AAA": rising()}), http=http)
+    st = P.Stocks({"max_positions": 3}, str(tmp_path), Telegram("T", "42", http), yahoo=FakeYahoo({"AAA": rising()}))
     asyncio.run(st.add_watch("AAA", low=1, high=2))
     assert asyncio.run(st.check_changes()) == []  # la primera vez solo se apunta
     assert asyncio.run(st.check_changes()) == []
@@ -274,9 +274,11 @@ def test_alerts_only_on_change(tmp_path):
 
 def test_no_telegram_no_messages(tmp_path):
     http = FakeHTTP()
-    st = P.Stocks({}, str(tmp_path), {}, yahoo=FakeYahoo({"AAA": rising()}), http=http)
-    asyncio.run(st.add_watch("AAA"))
-    assert asyncio.run(st.digest()) == 1 and http.sent == []
+    for opts, bot in (({}, None), ({}, Telegram("T", "", http)), ({"telegram": False}, Telegram("T", "42", http))):
+        st = P.Stocks(opts, str(tmp_path), bot, yahoo=FakeYahoo({"AAA": rising()}))
+        if not st.store.watchlist()["watchlist"]:
+            asyncio.run(st.add_watch("AAA"))
+        assert asyncio.run(st.digest()) == 1 and http.sent == []
 
 
 def test_png_chart():

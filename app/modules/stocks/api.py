@@ -2,12 +2,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ... import auth
 from ...core import json_body
-from ...secrets import load_secrets
 from .portfolio import RANGES, Stocks, StocksError, ticker_of
 
 
 def setup(ctx) -> APIRouter:
-    st = Stocks(ctx.cfg.mod("stocks"), ctx.cfg.data_dir, load_secrets(ctx.cfg.data_dir).get("stocks", {}), tz=ctx.tz)
+    st = Stocks(ctx.cfg.mod("stocks"), ctx.cfg.data_dir, ctx.telegram, tz=ctx.tz)
     ctx.hooks.append(st)
     ctx.stocks = st
     r = APIRouter(prefix="/api/stocks", dependencies=[Depends(auth.require_auth)])
@@ -89,8 +88,8 @@ def setup(ctx) -> APIRouter:
 
     @r.post("/digest")
     async def digest():
-        if not (st.token and str(st.opts.get("telegram_chat") or "").strip()):
-            raise HTTPException(400, "configura Telegram (token y chat) en Módulos → Bolsa")
+        if not st.telegram:
+            raise HTTPException(400, "Telegram está sin conectar (Ajustes generales → Conexiones) o apagado en los ajustes de Bolsa")
         return {"sent": await st.digest()}
 
     return r

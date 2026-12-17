@@ -12,8 +12,8 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocke
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import auth, modules
-from .apikeys import ANY, CORE, ApiKeys, scope as key_scope
+from . import auth, connections, modules
+from .apikeys import ANY, CORE, MANAGE, ApiKeys, scope as key_scope
 from .catalog import CATALOG, GENERAL, secret_keys
 from .config import Config, ConfigError, saved_values, settings
 from .config_writer import apply_changes
@@ -33,6 +33,7 @@ from .ssh import SSH, SSHError
 from .assets import IMMUTABLE, Assets, GzipJSON
 from .systemd import Systemd, SystemdError, logs_command
 from .smart import EVERY, DiskHealth, SmartError
+from .telegram import Telegram
 from .tailscale import SCRIPT as TS_SCRIPT, parse_status as ts_status
 from .processes import ProcessError, Processes
 from .system import SystemSampler
@@ -76,6 +77,9 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     ctx.history = HistoryDB(f"{cfg.data_dir}/history.db")
     ctx.deps = deps or Deps(cfg.data_dir)
     ctx.npm = NPMAccount(cfg.data_dir)
+    tg = cfg.conn("telegram")
+    ctx.telegram = Telegram(tg.get("token"), tg["chat"])
+    ctx.lifecycle.append(ctx.telegram)
     ctx.deps.prune([m for m in modules.MODULES if cfg.enabled(m)])
     routers = modules.load(ctx)
     ctx.health = DiskHealth(ctx.ssh, cfg.data_dir, ctx.tz)
@@ -117,7 +121,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.cfg, app.state.ctx = cfg, ctx
-    app.state.apikeys = apikeys = ApiKeys(cfg.data_dir)
+    app.state.apikeys = apikeys = ApiKeys(cfg.data_dir, base=modules.BASE)
     authed = [Depends(auth.require_auth)]       # la cookie o una clave de API que valga para esa ruta
     session = [Depends(auth.require_session)]   # solo la cookie: nunca con una clave de API
 
@@ -155,8 +159,9 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     @app.get("/api/me", dependencies=authed)
     async def me():
         enabled = [m for m in modules.MODULES if loaded(m)]
-        return {"name": cfg.name, "modules": enabled, "ui": [m for m in enabled if modules.web_dir(m)],
-                "deps_pending": ctx.deps_pending, **{k: v for k, v in ctx.info.items() if k in enabled}}
+        mounted = [*modules.BASE, *enabled]
+        return {"name": cfg.name, "modules": enabled, "ui": [m for m in mounted if modules.web_dir(m)],
+                "deps_pending": ctx.deps_pending, **{k: v for k, v in ctx.info.items() if k in mounted}}
 
     @app.get("/api/system", dependencies=authed)
     @key_scope(CORE)
@@ -392,12 +397,16 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
                 "deps": ctx.deps.view(name)}
 
     @app.get("/api/modules", dependencies=authed)
-    async def list_modules():
+    @key_scope(MANAGE)
+    async def list_modules(request: Request):
+        if request.state.api_key:  # a un agente, cuáles hay y cuáles están activos; cómo están configurados, no
+            return {"modules": [{"name": n, "title": m.title, "desc": m.desc, "enabled": cfg.enabled(n),
+                                 "loaded": loaded(n)} for n, m in modules.REGISTRY.items()]}
         general = {f["key"]: getattr(cfg, f["key"]) for f in GENERAL}
         return {"general": {"fields": GENERAL, "values": general},
                 "modules": [_module_view(m) for m in modules.MODULES]}
 
-    def _save(**kw) -> dict:
+    def _save(before=None, **kw) -> dict:
         why = ctx.busy()
         if why:
             raise HTTPException(409, f"ahora no: {why}; prueba en un rato")
@@ -405,14 +414,20 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
             apply_changes(cfg.config_path, {"PANEL_DATA": cfg.data_dir}, **kw)
         except ConfigError as e:
             raise HTTPException(400, str(e))
+        if before:  # las claves, cuando ya se sabe que lo demás vale
+            before()
         restart()
         return {"restart": True}
 
-    @app.put("/api/modules/{name}", dependencies=session)
+    @app.put("/api/modules/{name}", dependencies=authed)
+    @key_scope(MANAGE)
     async def save_module(name: str, request: Request):
         if name not in CATALOG:
             raise HTTPException(404, "módulo desconocido")
         b = await json_body(request)
+        if request.state.api_key and (set(b) != {"enabled"} or not isinstance(b["enabled"], bool)):
+            raise HTTPException(403, "con una clave de API solo se puede activar o desactivar ({\"enabled\": true}): las "
+                                     "opciones de un módulo se cambian desde el panel")
         values = b.get("values") or {}
         if not isinstance(values, dict):
             raise HTTPException(400, "values no válido")
@@ -473,14 +488,15 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         """Lo que puede llevar una clave: el estado del servidor y los módulos activos que se dejan, con lo que cada
         uno quiera avisar al dárselo (ctx.key_notes)."""
         out = [{"name": CORE, "icon": "◉", "title": "Estado del servidor",
-                "desc": "Leer CPU, memoria, discos, contenedores, servicios e historial"}]
+                "desc": "Leer CPU, memoria, discos, contenedores, servicios e historial, y usar "
+                        + ", ".join(p.title for p in modules.BASE.values() if p.api_keys)}]
         return out + [{"name": m, "icon": modules.REGISTRY[m].icon, "title": modules.REGISTRY[m].title,
                        "desc": modules.REGISTRY[m].desc, **ctx.key_notes.get(m, {})} for m in modules.MODULES
                       if loaded(m) and modules.REGISTRY[m].api_keys]
 
     @app.get("/api/keys", dependencies=session)
     async def list_keys():
-        return {"keys": apikeys.list(), "scopes": key_scopes()}
+        return {"keys": apikeys.list(), "scopes": key_scopes(), "titles": {n: m.title for n, m in modules.PARTS.items()}}
 
     @app.post("/api/keys", dependencies=session)
     async def create_key(request: Request):
@@ -488,7 +504,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         allowed = {s["name"] for s in key_scopes()}  # solo lo que está activo ahora
         try:
             entry, key = apikeys.create(b.get("name"), b.get("modules"), b.get("write", False),
-                                        b.get("anywhere", False), allowed)
+                                        b.get("anywhere", False), allowed, b.get("all", False))
         except ValueError as e:
             raise HTTPException(400, str(e))
         except OSError as e:
@@ -513,9 +529,10 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         k = request.state.api_key
         if k is None:
             return {"via": "panel", "server": cfg.name}
-        mods = [m for m in k["modules"] if m == CORE or loaded(m)]
+        mods = [CORE] if k.get("all") or CORE in k["modules"] else []
+        mods += [m for m, p in modules.PARTS.items() if p.api_keys and (m in modules.BASE or loaded(m)) and apikeys.covers(k, m)]
         notes = {m: ctx.key_notes[m]["note"] for m in mods if ctx.key_notes.get(m, {}).get("note")}
-        return {"via": "api_key", "server": cfg.name, "name": k["name"], "modules": mods, "write": k["write"],
+        return {"via": "api_key", "server": cfg.name, "name": k["name"], "modules": mods, "write": k["write"], "all": k.get("all") is True,
                 "anywhere": k["anywhere"], "notes": notes}
 
     @app.websocket("/ws/unit-logs/{scope}/{unit}")
@@ -558,10 +575,11 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         for t in tasks:
             t.cancel()
 
+    app.include_router(connections.setup(ctx, _save))
     for r in routers:
         app.include_router(r)
     # La interfaz, con versión en la URL y comprimida (assets.py); lo de sin versión queda para sw.js, iconos…
-    mod_dirs = {n: d for n in modules.MODULES if loaded(n) and (d := modules.web_dir(n))}
+    mod_dirs = {n: d for n in modules.PARTS if (n in modules.BASE or loaded(n)) and (d := modules.web_dir(n))}
     assets = Assets(cfg.web_dir, mod_dirs)
 
     @app.get("/", include_in_schema=False)

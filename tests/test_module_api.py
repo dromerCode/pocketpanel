@@ -110,8 +110,8 @@ def test_sites_api(tmp_path):
 
 
 def test_downloads_api_reports_each_service(tmp_path):
-    c, _, _ = make(tmp_path, "modules:\n  downloads: {enabled: true, qbittorrent_url: 'http://127.0.0.1:1',"
-                             " sonarr_url: 'http://127.0.0.1:1'}\n")
+    c, _, _ = make(tmp_path, "connections:\n  qbittorrent: {url: 'http://127.0.0.1:1'}\n"
+                             "  sonarr: {url: 'http://127.0.0.1:1'}\n")
     r = c.get("/api/downloads").json()
     assert r["qbit"]["ok"] is False and "no responde" in r["qbit"]["error"]
     assert [a["kind"] for a in r["arr"]] == ["sonarr"] and r["arr"][0]["ok"] is False
@@ -119,33 +119,34 @@ def test_downloads_api_reports_each_service(tmp_path):
     assert c.post(f"/api/downloads/torrents/{'a' * 40}/explode").status_code == 404
 
 
-def test_downloads_secrets_are_masked(tmp_path):
-    c, _, _ = make(tmp_path)
-    assert c.put("/api/modules/downloads", json={"enabled": True, "values": {
-        "qbittorrent_url": "http://qb", "qbittorrent_pass": "pw", "sonarr_key": "k"}}).status_code == 200
-    mods = {m["name"]: m for m in c.get("/api/modules").json()["modules"]}
-    v = mods["downloads"]["values"]
-    assert v["qbittorrent_pass"] == {"set": True} and v["sonarr_key"] == {"set": True} and v["radarr_key"] == {"set": False}
-
-
 def test_downloads_summary(tmp_path):
-    c, _, _ = make(tmp_path, "modules:\n  downloads: {enabled: true, qbittorrent_url: 'http://qb'}\n")
+    c, _, _ = make(tmp_path, "connections:\n  qbittorrent: {url: 'http://qb'}\n")
 
     class Q:
         async def torrents(self):
-            return [{"hash": "a" * 40, "name": "x", "done": False, "paused": False, "dl": 10},
-                    {"hash": "b" * 40, "name": "y", "done": False, "paused": True, "dl": 0},
-                    {"hash": "c" * 40, "name": "z", "done": True, "paused": False, "dl": 0}]
+            return ts
 
         async def transfer(self):
             return {"dl": 10, "up": 5}
 
+    def t(name, progress, dl=0, paused=False):
+        return {"hash": "a" * 40, "name": name, "progress": progress, "done": progress >= 1, "paused": paused, "dl": dl, "eta": 60}
+
     c.app.state.ctx.downloads_qbit = Q()
-    assert c.get("/api/downloads/summary").json() == {"active": 1, "paused": 1, "dl": 10, "up": 5, "error": None}
+    ts = [t("parada", .99), t("lenta", .2, 90), t("x", .5, 10), t("y", .9, paused=True), t("z", 1)]
+    s = c.get("/api/downloads/summary").json()
+    assert s == {"active": 3, "paused": 1, "dl": 10, "up": 5, "error": None, "can_pause": True, "can_resume": True,
+                 "now": {"name": "x", "progress": .5, "eta": 60, "paused": False}}  # baja y es la más avanzada
+    ts = [t("y", .9, paused=True)]
+    s = c.get("/api/downloads/summary").json()
+    assert s["now"]["name"] == "y" and s["now"]["paused"] and not s["can_pause"] and s["can_resume"]
+    ts = []
+    s = c.get("/api/downloads/summary").json()
+    assert s["now"] is None and not s["can_pause"] and not s["can_resume"]
 
 
 def test_ntfy_api(tmp_path):
-    c, _, _ = make(tmp_path, "modules:\n  ntfy: {enabled: true, server: 'http://127.0.0.1:9'}\n")
+    c, _, _ = make(tmp_path, "connections:\n  ntfy: {server: 'http://127.0.0.1:9'}\n")
     assert c.get("/api/ntfy").json() == {"server": "http://127.0.0.1:9", "topics": [], "messages": [], "error": None,
                                          "checked": None}
     assert c.post("/api/ntfy/topics", json={"topic": "con espacio"}).status_code == 400

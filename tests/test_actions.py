@@ -1,7 +1,7 @@
 import os
 import time
 
-from app.modules.actions.actions import action_command, load_actions
+from app.base.actions.actions import action_command, load_actions
 from app.modules.asistente.uploads import clean_old, safe_name
 
 
