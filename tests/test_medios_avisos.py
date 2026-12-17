@@ -144,6 +144,35 @@ def test_limit(tmp_path):
     assert b.a.queda("8") is None and b.a.reservar("8", "e", 900 * GB)
 
 
+def test_unknown_sizes_one_at_a_time(tmp_path):
+    b = Banco(tmp_path)
+    b.a.reservar("8", "a", 0)
+    with pytest.raises(SinHueco, match="espera un poco"):
+        b.a.reservar("8", "b", 0)
+    b.a.reservar("8", "c", 2 * GB)  # una que sí lo dice, vale
+    assert b.a.sin_medir() == 2 * GB
+    b.post.d["a"] = {"estado": "bajando", "de": "8", "bytes": 3 * GB}
+    b.post.d["c"] = {"estado": "bajando", "de": "8"}
+    b.a._medir()
+    b.a.reservar("8", "b", 0)
+    assert b.a.queda("8") == 20 * GB and b.a.sin_medir() == 2 * GB
+
+
+async def test_not_lost_if_restarted_while_telegram_is_down(tmp_path):
+    b = Banco(tmp_path)
+    b.baja("a", 1)
+    await b.tick()
+    b.post.d["a"]["terminado"] = True
+    b.tg.fallo = TelegramError(0, "no responde")
+    await b.tick()
+    b.a, b.tg.fallo = b.nuevo(), None
+    await b.tick()
+    assert b.tg.ve() == ["✅ <b>A &amp; B</b> 6x01 · listo"]
+    b.a = b.nuevo()
+    await b.tick()
+    assert len(b.tg.sonados) == 2
+
+
 def test_size_of_part_of_a_pack():
     t = {"tipo": "series", "temporadas": [{"temporada": 1, "episodios": [{"emitido": True}] * 10 + [{"emitido": False}]}]}
     x = {"titulo": t, "temporada": 1, "opcion": {"pack": "temporada", "tamano": 10 * GB, "tamano_de": "torrent", "tramo": None}}

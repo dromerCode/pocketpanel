@@ -818,5 +818,7 @@ export function show(args = []) {
 
 export function hide() {
   clearInterval(timer);
+  clearTimeout(prisa);
+  clearTimeout(tecleo);
   timer = null;
 }

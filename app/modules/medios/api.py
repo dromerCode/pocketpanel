@@ -160,7 +160,7 @@ def setup(ctx) -> APIRouter:
         if not (de := QUIEN.get()):
             return await a_qbit(x, quiere, auto, sustituye)
         n = ocupa(x, quiere)
-        if opts["telegram_libre"] and (libre := await qbit().libre()) is not None and libre - n < opts["telegram_libre"] * GB:
+        if opts["telegram_libre"] and (libre := await qbit().libre()) is not None and libre - avisos.sin_medir() - n < opts["telegram_libre"] * GB:
             raise SinHueco("en el servidor queda poco sitio: ahora mismo no se puede descargar nada más")
         uso = avisos.reservar(de["id"], x["opcion"]["hash"], n)
         try:
@@ -179,6 +179,9 @@ def setup(ctx) -> APIRouter:
             existia = any(t["hash"].lower() == h for t in await qbit().torrents())
         if existia:  # ya está, con otros episodios: se le piden estos también
             antes = post.d.get(h) or {}
+            if de := QUIEN.get():  # un invitado no toca lo de los demás, ni pide dos veces lo mismo
+                if antes.get("de") != de["id"] or {tuple(e) for e in quiere} <= {tuple(e) for e in antes.get("eps") or antes.get("quiere") or []}:
+                    raise DownloadsError("ese torrent ya está en el servidor: elige otra opción")
             x["opcion"] = {**x["opcion"], "nombre": antes.get("nombre") or x["opcion"]["nombre"]}
             r = {"ok": True, "nombre": x["opcion"]["nombre"], "carpeta": carpeta(opts, x["titulo"], x["temporada"])}
         else:
@@ -436,8 +439,11 @@ def setup(ctx) -> APIRouter:
     @r.post("/anadir")
     async def anadir_opcion(request: Request):
         """{"opcion": código, "pack": true si ya se ha confirmado que baja entero, "solo": de un pack, "este" episodio o los que
-        "faltan" de la temporada, "cambiar": el hash de la descarga a la que sustituye}."""
-        return await pedir_opcion(await json_body(request))
+        "faltan" de la temporada, "cambiar": el hash de la descarga a la que sustituye (solo desde el panel: la quita)}."""
+        b = await json_body(request)
+        if b.get("cambiar") is not None and getattr(request.state, "api_key", None):
+            raise HTTPException(403, "una clave no puede quitar descargas: cámbiala desde el panel")
+        return await pedir_opcion(b)
 
     async def pedir_opcion(b: dict) -> dict:
         x = opciones.get(b.get("opcion"))

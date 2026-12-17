@@ -24,6 +24,7 @@ def rewrite(path: Path, data_dir: str, what: str, change) -> None:
     except OSError:
         bak = Path(data_dir) / bak.name
         bak.write_text(text)
+    bak.chmod(path.stat().st_mode & 0o777)  # la copia no la lee nadie que no pudiera leer el original
     with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero
         fh.write(buf.getvalue())
     log.info("config.yml: actualizado al formato nuevo (copia en %s)", bak)
@@ -64,7 +65,7 @@ def base_parts(path: Path, raw: dict, data_dir: str) -> dict:
         top["updates_at"] = old["updates"]["check_at"]
     top = {k: v for k, v in top.items() if k not in raw}
     given = raw.get("connections") if isinstance(raw.get("connections"), dict) else {}
-    conns = {**conns, **given}
+    conns = {**conns, **{k: {**conns.get(k, {}), **v} if isinstance(v, dict) else v for k, v in given.items()}}
     out = {**raw, **top, "modules": {k: v for k, v in mods.items() if k not in WERE_MODULES}}
     if conns:
         out["connections"] = conns

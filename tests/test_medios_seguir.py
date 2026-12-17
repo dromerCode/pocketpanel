@@ -177,7 +177,10 @@ class Casa:
                 if x.tarea:
                     await x.tarea
             self.qb.conecta()
-        return self.hook.avisos.tick(avisos + await self.s.tick(-1) + await self.g.tick(self.reloj.t))
+        avisos += await self.s.tick(-1) + await self.g.tick(self.reloj.t)
+        if self.g.tarea:
+            await self.g.tarea  # si no, sigue mientras el test cambia cosas desde su hilo
+        return self.hook.avisos.tick(avisos)
 
     def pasa(self, segundos=0):
         return self.p.portal.call(self._pasa, segundos)
@@ -616,3 +619,28 @@ def test_a_key_cannot_follow_nor_remove(panel):  # noqa: F811
     c = bot(panel)
     assert c.get("/api/medios/seguidas").status_code == 200 and c.put(f"/api/medios/seguidas/{IID}", json={}).status_code == 403
     assert c.delete(f"/api/medios/seguidas/{IID}").status_code == 403 and c.delete(f"/api/medios/descargas/{'a' * 40}").status_code == 403
+
+
+def test_a_guest_does_not_take_over_what_is_there(casa):
+    casa.qb.libre = lambda: _nada()
+    a = casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(n) for n in (1, 2, 3, 4)], [(6, n) for n in (1, 2, 3, 4)])
+    def pide(quien, n):
+        async def f():
+            contesta = casa.p.ctx.telegram.contesta
+            d = await contesta({"id": quien, "nombre": "Ana"}, None, f"o|series|{IID}|6|{n}")
+            boton = next(b["boton"] for f in d["botones"] for b in f if b["boton"].startswith("a|"))
+            return (await contesta({"id": quien, "nombre": "Ana"}, None, boton))["texto"]
+        return casa.p.portal.call(f)
+    assert "Añadido" in pide("8", 1)
+    antes = dict(casa.g.post.d[a])
+    assert "ya está en el servidor" in pide("9", 2) and "ya está en el servidor" in pide("8", 1)
+    assert casa.g.post.d[a] == antes and len(casa.hook.avisos.usos["8"]) == 1 and not casa.hook.avisos.usos["9"]
+    assert "Añadido" in pide("8", 2)  # otro capítulo de su mismo pack, sí
+
+
+async def _nada():
+    return None
+
+
+def test_a_key_cannot_replace_a_download(casa):
+    assert bot(casa.p).post("/api/medios/anadir", json={"opcion": "x", "cambiar": "a" * 40}).status_code == 403

@@ -58,13 +58,15 @@ class Avisos:
         try:
             d = json.loads(self.path.read_text())
             self.grupos, self.usos = list(d["grupos"]), dict(d["usos"])
+            for g, *resto in d.get("cola", []):  # lo que no llegó a salir, con su grupo si sigue abierto
+                self.cola.append((next((x for x in self.grupos if x == g), g), *resto))
         except (OSError, ValueError, KeyError, TypeError):
             self.grupos, self.usos = [], {}
 
     def guardar(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"grupos": self.grupos, "usos": self.usos}, ensure_ascii=False))
+        tmp.write_text(json.dumps({"grupos": self.grupos, "usos": self.usos, "cola": list(self.cola)}, ensure_ascii=False))
         os.replace(tmp, self.path)
 
     # ---------- lo que puede bajar cada uno ----------
@@ -80,6 +82,8 @@ class Avisos:
     def reservar(self, quien: str, h: str, n: int) -> dict:
         """Lo apunta antes de mandarlo, para que dos a la vez no se cuelen. El tamaño de verdad se pone al saberlo."""
         queda = self.queda(quien)
+        if queda is not None and not n and any(not u["bytes"] and not u.get("medido") for u in self._suyos(quien)):
+            raise SinHueco("no dice cuánto ocupa, y de la anterior aún no se sabe: espera un poco o elige otra")
         if queda is not None and (n > queda or not queda):
             tope, libre, cuando = self.opts["telegram_gb"] * GB, queda, None
             for u in sorted(self._suyos(quien), key=lambda u: u["cuando"]):
@@ -98,16 +102,22 @@ class Avisos:
         self.usos[quien] = [u for u in self.usos.get(quien, []) if u is not uso]
         self.guardar()
 
+    def sin_medir(self) -> int:
+        """Lo reservado que qBittorrent aún no cuenta como ocupado."""
+        return sum(u["bytes"] for us in self.usos.values() for u in us if not u.get("medido"))
+
     def _medir(self) -> bool:
-        cambia = False
+        antes = json.dumps(self.usos)
         for quien, us in self.usos.items():
-            for u in {u["hash"]: u for u in us}.values():  # si lo ha pedido dos veces, la ficha es la de la última
+            ultimos = {u["hash"]: u for u in us}
+            for u in us:
                 x = self.post.d.get(u["hash"])
-                if not x or x.get("de") != quien:
-                    continue
-                n = 0 if x["estado"] in FUERA and not hecho(x) else x.get("bytes", u["bytes"])
-                cambia, u["bytes"] = cambia or n != u["bytes"], n
-        return cambia
+                if ultimos[u["hash"]] is not u or (not x or x.get("de") != quien) and u["cuando"] < self.clock() - 600:
+                    u["medido"] = True  # lo ha vuelto a pedir, o ya no hay ficha: se queda en lo que se sabía
+                elif x and x.get("de") == quien:
+                    fuera = x["estado"] in FUERA and not hecho(x)
+                    u["bytes"], u["medido"] = 0 if fuera else x.get("bytes", u["bytes"]), fuera or hecho(x) or "bytes" in x
+        return json.dumps(self.usos) != antes
 
     # ---------- los mensajes ----------
 
@@ -184,7 +194,7 @@ class Avisos:
             except Exception as e:  # noqa: BLE001 — uno raro no para a los demás
                 log.warning("aviso: %s", type(e).__name__)
             self.cola.popleft()
-        self.guardar()
+            self.guardar()
 
     async def _uno(self, g: dict | None, chat: str, texto: str, que: str) -> None:
         cuerpo = {"chat_id": chat, "text": texto[:4000], "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
