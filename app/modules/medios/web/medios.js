@@ -428,7 +428,8 @@ function enCurso(t, s, e, emitidos) {
   let cambio = null;    // la que se está cambiando: {hash, ops, error}
   let pintado = "";
   const quita = async (d, archivos, dicho) => { quitando = null; if (await pide([d], { quita: true, archivos })) toast(dicho); };
-  const releva = (d) => deId(t.id).descargas.some((x) => x.sustituye === d.hash);  // se quitará cuando esté el otro
+  const releva = (d) => deId(t.id).descargas.some((x) => x.sustituye === d.hash);  // se quitará cuando esté el otro: solo se enseña el nuevo
+  const viejo = (d) => d.sustituye && deHash(d.sustituye);
   const bien = (d) => d.done && ["bajados", "incluidos"].includes(d.subs?.estado);
   const orden = (d) => (d.episodios ? d.episodios[0][0] * 1000 + d.episodios[0][1] : -1);
   const completo = (d) => d.pack && d.pack !== "varias" && (!d.episodios || d.episodios.length >= emitidos);
@@ -476,12 +477,12 @@ function enCurso(t, s, e, emitidos) {
         el("div", { class: "med-prov-n" },
           el("div", { class: "med-marcas" }, el("b", {}, queTrae(d)), el("span", { class: "badge med-cal" }, calidad || "calidad desconocida"),
             el("span", { class: d.done && !espera ? "med-ya small" : "small" }, d.done && !espera ? "✓ descargado" : `${comoVa(d)}${d.dl ? ` · ${fmtBytes(d.dl)}/s` : ""}`),
-            bien(d) && !releva(d) ? el("span", { class: "badge ok" }, SUBS[d.subs.estado][0]) : null,
-            releva(d) ? el("span", { class: "badge warn" }, "se quita cuando esté el nuevo") : null),
+            bien(d) ? el("span", { class: "badge ok" }, SUBS[d.subs.estado][0]) : null,
+            viejo(d) ? el("span", { class: "badge" }, `reemplaza al ${viejo(d).version[1] || "que tienes"}`) : null),
           el("span", { class: "muted small med-una" }, [d.size > 0 ? fmtBytes(d.size) : null, equipo, d.name].filter(Boolean).join(" · "))),
         espera ? el("span", { class: "spinner", role: "status", "aria-label": PIDIENDO(espera) }) : quitando === d.hash ? null : el("div", { class: "med-acciones" },
           d.done || d.eligiendo ? null : el("button", { class: "btn btn-sm", onclick: () => pide([d], { pausa: !d.paused }) }, d.paused ? "Reanudar" : "Pausar"),
-          entera && !d.eligiendo && !releva(d) && (uno(d) || completo(d)) ? el("button", { class: "btn btn-sm", "aria-expanded": String(cambio?.hash === d.hash), onclick: () => cambiar(d) }, cambio?.hash === d.hash ? "Cerrar" : "Cambiar") : null,
+          entera && !d.eligiendo && (uno(d) || completo(d)) ? el("button", { class: "btn btn-sm", "aria-expanded": String(cambio?.hash === d.hash), onclick: () => cambiar(d) }, cambio?.hash === d.hash ? "Cerrar" : "Cambiar") : null,
           el("button", { class: "btn btn-sm", onclick: () => { quitando = d.hash; cambio = null; caja.refresca(); } }, "Quitar"))),
       d.done ? null : el("div", { class: "bar" }, el("i", { style: `width:${d.progress * 100}%` })),
       quitando === d.hash ? el("div", { class: "med-acciones" },
@@ -494,7 +495,7 @@ function enCurso(t, s, e, emitidos) {
   }
 
   caja.refresca = () => {
-    const ds = (deId(t.id)?.descargas || []).filter((d) => t.tipo === "movie" || trae(d, s, e)).sort((a, b) => orden(a) - orden(b));
+    const ds = (deId(t.id)?.descargas || []).filter((d) => (t.tipo === "movie" || trae(d, s, e)) && !releva(d)).sort((a, b) => orden(a) - orden(b));
     if (cambio && !ds.some((d) => d.hash === cambio.hash)) cambio = null;
     const ahora = JSON.stringify([ds, ds.map((d) => pidiendo.get(d.hash)), quitando, cambio]);
     if (ahora === pintado) return;  // nada nuevo: no se mueve lo que se esté leyendo
@@ -532,13 +533,14 @@ function tamano(o, peli) {
 /** Qué se puede hacer con una opción: [[texto, lo que se manda], …]. Con una sola, no se pregunta. */
 function maneras(o, r, t) {
   const { temporada: s, episodio: e, faltan } = r, peli = t.tipo === "movie";
-  const suya = (deId(t.id)?.descargas || []).find((d) => peli || e != null && d.episodios?.length === 1 && trae(d, s, e));
+  const suyas = deId(t.id)?.descargas || [];
+  const suya = suyas.filter((d) => !suyas.some((x) => x.sustituye === d.hash)).find((d) => peli || e != null && d.episodios?.length === 1 && trae(d, s, e));
   const ya = deHash(o.hash);  // esta misma: de un pack, aún se pueden pedir los capítulos que no se bajaron
   if (ya && (!o.pack || peli)) return [];
   const solo = o.pack && !peli && e != null && !(ya && trae(ya, s, e)) ? { solo: "este" } : null;
   const out = [];
-  if (!ya && suya && (!o.pack || solo)) out.push([suya.done ? "Cambiar el que tengo por este" : "Cambiar el que está bajando por este", { ...solo, cambiar: suya.hash }]);
-  if (!o.pack) return [...out, [out.length ? "Tener los dos" : "Descargar", {}]];
+  if (!ya && suya && (!o.pack || solo)) out.push([suya.done ? "Reemplazar descargado" : "Reemplazar el que baja", { ...solo, cambiar: suya.hash }]);
+  if (!o.pack) return out.length ? out : [["Descargar", {}]];
   if (peli) return [...out, ["Bajar todas las películas del pack", { pack: true }]];
   if (solo && !out.length) out.push([`Solo el ${num(s, e)}`, solo]);
   const puede = faltan.filter((n) => !o.tramo || (n >= o.tramo[0] && n <= o.tramo[1]));
@@ -566,8 +568,21 @@ function opcion(o, r, t, mios) {
       toast(e.message, true);
     }
   }
+  let seguro = null;  // el botón está preguntando si se reemplaza: vuelve solo a como estaba
+  const pregunta = (txt) => {
+    clearTimeout(seguro);
+    seguro = txt ? setTimeout(() => pregunta(null), 6000) : null;
+    btn.classList.toggle("med-cuadrado", !txt);
+    btn.textContent = txt || "↓";
+    btn.title = txt || "Descargar";
+    btn.setAttribute("aria-label", btn.title);
+  };
   const btn = cuadrado("↓", "Descargar", () => {
     const ms = maneras(o, r, t);
+    if (ms.length === 1 && ms[0][1].cambiar) {
+      if (!seguro) return pregunta(ms[0][0]);
+      pregunta(null);
+    }
     if (ms.length === 1 && !(peli && o.pack)) return anade(ms[0][1]);
     elige.replaceChildren(...ms.map(([txt, cuerpo], i) => el("button", { class: `btn btn-sm ${i ? "" : "btn-primary"}`, onclick: () => anade(cuerpo) }, txt)));
     elige.hidden = !elige.hidden;
