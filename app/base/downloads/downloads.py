@@ -97,6 +97,14 @@ class QBit:
             raise DownloadsError("hash no válido")
         await self._post("torrents/delete", {"hashes": h, "deleteFiles": "true" if archivos else "false"})
 
+    async def mover(self, h: str, carpeta: str) -> None:
+        """Lleva un torrent, con sus archivos, a otra carpeta (tal como la ve qBittorrent)."""
+        await self._post("torrents/setLocation", {"hashes": h, "location": carpeta})
+
+    async def renombrar(self, h: str, viejo: str, nuevo: str) -> None:
+        """Un archivo de un torrent, con la ruta dentro de él. Se sigue compartiendo. Tarda un momento en verse."""
+        await self._post("torrents/renameFile", {"hash": h, "oldPath": viejo, "newPath": nuevo})
+
     async def transfer(self) -> dict:
         r = await self._req("GET", "transfer/info")
         if r.status_code != 200:

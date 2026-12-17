@@ -128,7 +128,7 @@ class Biblioteca:
             fuera = set()  # mejor creer que se tiene algo que bajarlo otra vez
         self._todas = set(out.splitlines())
         self._enteras = self._todas - fuera
-        de_archivos(ind, sorted(self._enteras), {normal(self.opts[k]) for k in ("carpeta_peliculas", "carpeta_series")})
+        de_archivos(ind, sorted(self._enteras), {normal(self.opts[k]) for k in ("carpeta_peliculas", "carpeta_series", "carpeta_anime", "carpeta_anime_pelis")})
 
     async def indices(self) -> tuple[Indice, Indice]:
         """(lo que dice Jellyfin, lo que hay en la carpeta). Si un sitio falla, lo que se sepa por el otro."""

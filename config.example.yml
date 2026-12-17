@@ -115,5 +115,6 @@ modules:
     jellyfin_db: ""            # opcional: ruta de jellyfin.db, para marcar lo que ya tienes (solo se lee)
     carpeta_peliculas: Películas
     carpeta_series: Series
+    carpeta_anime: ""      # p. ej. Anime, para no mezclarlo con las series
     categoria: medios
     idiomas: [es, lat, ja]     # solo salen las descargas que se oyen en uno de estos (castellano, latino, japonés…)

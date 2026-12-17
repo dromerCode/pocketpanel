@@ -121,6 +121,34 @@ function abrir(t) {
   });
 }
 
+/** En qué carpeta se guarda un título, si el anime va aparte. Se sabe por sus etiquetas, y se puede cambiar. `c`: la de /titulo
+ *  o /opciones; se actualiza aquí, para que valga al volver. */
+function dondeVa(t, c) {
+  if (!c) return null;
+  const caja = el("div", { class: "med-donde" });
+  let moviendo = false;
+  async function pon(anime) {
+    if (moviendo || c.anime === anime) return;
+    moviendo = true;
+    pinta_();
+    try {
+      const r = await api(`/api/medios/carpeta/${t.tipo}/${t.id}`, { method: "PUT", body: { anime } });
+      Object.assign(c, r.carpeta);
+      toast(r.movidas ? `Irá a ${c.nombres[+anime]}. Lo que tenías se está moviendo` : `Irá a ${c.nombres[+anime]}`);
+    } catch (e) {
+      toast(e.message, true);
+    }
+    moviendo = false;
+    pinta_();
+  }
+  const pinta_ = () => caja.replaceChildren(
+    el("span", { class: `small ${c.anime == null ? "med-ojo" : "muted"}` }, c.anime == null ? "No está claro si es anime. Elige la carpeta:" : "Se guarda en"),
+    el("div", { class: "seg", role: "group", "aria-label": "Carpeta" }, c.nombres.map((n, i) => el("button", { class: `seg-btn ${c.anime === !!i ? "active" : ""}`,
+      "aria-pressed": String(c.anime === !!i), disabled: moviendo, onclick: () => pon(!!i) }, n))));
+  pinta_();
+  return caja;
+}
+
 /* ---------- Elegir qué se sigue ---------- */
 
 const num = (s, e) => `${s}x${String(e).padStart(2, "0")}`;
@@ -374,7 +402,7 @@ function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporad
     hechas = ahora;
     estados();
   };
-  return [cab, panel, el("div", { class: "med-temps" }, filas.map((f) => f.nodo))];
+  return [cab, dondeVa(t, t.carpeta), panel, el("div", { class: "med-temps" }, filas.map((f) => f.nodo))];
 }
 
 /* ---------- Lo que se está descargando de un título ---------- */
@@ -708,6 +736,7 @@ function verOpciones(t, temporada, episodio, { limite = 5, todos = false } = {})
     const idiomaPedido = lengua ? `en ${lengua === "es" ? "español" : idioma(lengua)}` : "en tus idiomas";
     return [
       el("div", { class: "med-cab" }, atras, el("b", {}, nombre(r.titulo) + que)),
+      dondeVa(t, t.carpeta || r.carpeta),
       filtros(r, episodio, todos, otra),
       enCurso(t, temporada, episodio, r.emitidos),
       r.tengo && !(deId(t.id)?.descargas || []).some((d) => t.tipo === "movie" || trae(d, temporada, episodio)) ? el("p", { class: "med-ya small" }, entera ? "✓ Ya tienes esta temporada." : t.tipo === "movie" ? "✓ Ya tienes esta película." : "✓ Ya tienes este capítulo.") : null,

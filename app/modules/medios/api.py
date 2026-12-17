@@ -1,5 +1,7 @@
 import asyncio
+import posixpath
 import secrets
+import shlex
 from types import SimpleNamespace
 
 import httpx
@@ -9,12 +11,13 @@ from ... import auth
 from ...apikeys import panel_only
 from ...core import json_body
 from ...jobs import Job
+from ...ssh import SSHError
 from . import PRUEBA, PRUEBA_RE
 from .avisos import FUERA, GB, QUIEN, Avisos, SinHueco, gb, ocupa, portada
 from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
-from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir, carpeta
+from .descargas import SIN_QBIT, Carpetas, DownloadsError, Opciones, anadir, carpeta, parece_anime, subcarpetas
 from .gestor import Gestor
 from .opensubtitles import OpenSubtitles, SubsError
 from .parsers import FORMATOS, calidad, parecido, version
@@ -23,7 +26,7 @@ from .pool import Pool, ordenar, ordenar_solo
 from .bot import ORDENES, Bot
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
 from .seguidas import MAX as MAX_SEGUIDAS, Seguidas, etiqueta
-from .subtitulos import VIDEO, Post
+from .subtitulos import VIDEO, Post, PostError
 from .titulos import marcar_raros, partir
 from .tmdb import Tmdb, TmdbError
 
@@ -63,7 +66,7 @@ def setup(ctx) -> APIRouter:
                         lambda *a, **k: poner(*a, **k), lambda *a: mejorables(*a))
     gestor = Gestor(opts, post, lambda: ctx.downloads_qbit, biblio, seguidas.devolver, seguidas.mirar_ya)
     avisos = Avisos(opts, ctx.cfg.data_dir, post, ctx.telegram, push_fin=not ctx.cfg.notify_downloads)
-    opciones = Opciones()
+    opciones, carpetas = Opciones(), Carpetas(ctx.cfg.data_dir)
     tareas: dict[str, Job] = {}
     vivas: set[asyncio.Task] = set()  # asyncio solo guarda referencias débiles a las tareas
     ctx.medios = pool
@@ -104,16 +107,34 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, "ese idioma no está entre los de los ajustes del Indexador")
         return uno
 
-    async def perfil_de(t: dict, pedido: str = "") -> dict:
-        """Si un título interesa doblado o en versión original, por su idioma y por el que se pide. El idioma lo dice
-        TMDB si hay clave y, si no, se deduce del país."""
+    async def info_de(t: dict) -> dict | None:
+        """El idioma original y si es anime. Lo dice TMDB si hay clave y, si no, se deduce del país."""
         info = None
         if tmdb.clave:
             try:
                 info = await tmdb.original(t["tipo"], t["id"])
             except TmdbError:
                 pass
-        info = info or por_pais(t)
+        return info or por_pais(t)
+
+    async def carpeta_de(t: dict) -> dict | None:
+        """En cuál va un título: {"anime": None si no está claro, "nombres": [la normal, la de anime]}. None: no se separan."""
+        nombres = subcarpetas(opts, t["tipo"])
+        if not nombres[1]:
+            return None
+        return {"anime": carpetas.d[t["id"]] if t["id"] in carpetas.d else parece_anime(t, await info_de(t)), "nombres": nombres}
+
+    async def con_carpeta(t: dict, pedida=None) -> None:
+        """Antes de bajar algo que se pide a mano: si no está claro dónde va, hace falta que lo diga (`pedida`)."""
+        if not (c := await carpeta_de(t)) or c["anime"] is not None:
+            return
+        if pedida not in ("normal", "anime"):
+            raise HTTPException(409, f"no está claro si «{t['titulo']}» es anime: elige antes la carpeta, {' o '.join(c['nombres'])}")
+        carpetas.poner(t["id"], pedida == "anime")
+
+    async def perfil_de(t: dict, pedido: str = "") -> dict:
+        """Si un título interesa doblado o en versión original, por su idioma y por el que se pide."""
+        info = await info_de(t)
         auto, motivo = decidir(info, opts["idiomas"])
         return {"id": ("doblaje" if pedido in ESPANOL else "vos") if pedido else auto, "motivo": motivo,
                 "idioma_original": info["idioma"] if info else None, "anime": bool(info and info["anime"])}
@@ -177,6 +198,7 @@ def setup(ctx) -> APIRouter:
     async def a_qbit(x: dict, quiere: list | None, auto: bool, sustituye: str | None) -> dict:
         """A qBittorrent. `quiere`: de un pack, solo esos [(temporada, episodio)]: lo termina gestor.py. DownloadsError."""
         h, existia = x["opcion"]["hash"], False
+        x["anime"] = bool((await carpeta_de(x["titulo"]) or {}).get("anime"))
         if quiere:
             existia = any(t["hash"].lower() == h for t in await qbit().torrents())
         if existia:  # ya está, con otros episodios: se le piden estos también
@@ -185,18 +207,21 @@ def setup(ctx) -> APIRouter:
                 if antes.get("de") != de["id"] or {tuple(e) for e in quiere} <= {tuple(e) for e in antes.get("eps") or antes.get("quiere") or []}:
                     raise DownloadsError("ese torrent ya está en el servidor: elige otra opción")
             x["opcion"] = {**x["opcion"], "nombre": antes.get("nombre") or x["opcion"]["nombre"]}
-            r = {"ok": True, "nombre": x["opcion"]["nombre"], "carpeta": carpeta(opts, x["titulo"], x["temporada"])}
+            r = {"ok": True, "nombre": x["opcion"]["nombre"], "carpeta": carpeta(opts, x["titulo"], x["temporada"], x["anime"])}
         else:
             antes = {}
             r = await anadir(qbit(), opts, x, parar=bool(quiere))
         medio = post.d.get(sustituye) if sustituye != h else None
         primero = medio.get("sustituye") if medio else None
         post.apuntar(x, quiere, auto, (primero or sustituye) if sustituye != h else None, existia)
+        if opts["plantilla"].strip() and x["titulo"]["tipo"] == "series":
+            post.d[h]["nombrar"] = True  # al terminar, gestor.py
+            post.guardar()
         if primero:  # iba a sustituir a otro y tampoco ha arrancado: fuera, y este releva al primero
             medio["sustituye"] = None
             await gestor.quitar(sustituye, True)
         if antes:
-            post.d[h].update({k: antes.get(k) for k in ("eps", "archivos")}, videos=antes["videos"])
+            post.d[h].update({k: antes.get(k) for k in ("eps", "archivos", "antes")}, videos=antes["videos"])
             post.guardar()
         return r
 
@@ -306,7 +331,46 @@ def setup(ctx) -> APIRouter:
 
     @r.get("/titulo/{tipo}/{iid}")
     async def titulo(tipo: str, iid: str):
-        return await titulo_de(tipo, iid)
+        t = await titulo_de(tipo, iid)
+        return {**t, "carpeta": await carpeta_de(t)}
+
+    @r.put("/carpeta/{tipo}/{iid}")
+    @panel_only
+    async def elegir_carpeta(tipo: str, iid: str, request: Request):
+        """{"anime": true | false}. Lo que ya se haya bajado de ese título se lleva también."""
+        anime = (await json_body(request)).get("anime")
+        t = await titulo_de(tipo, iid)
+        if not isinstance(anime, bool) or not subcarpetas(opts, tipo)[1]:
+            raise HTTPException(400, "no válido")
+        carpetas.poner(iid, anime)
+        movidas = 0
+        if ctx.downloads_qbit:
+            try:
+                movidas = await llevar(t, anime)
+            except (DownloadsError, PostError, SSHError) as e:
+                raise HTTPException(502, f"lo próximo irá a esa carpeta, pero no se ha podido mover lo que ya hay: {e}")
+        return {"carpeta": await carpeta_de(t), "movidas": movidas}
+
+    async def llevar(t: dict, anime: bool) -> int:
+        de, a, n = carpeta(opts, t, None, not anime), carpeta(opts, t, None, anime), 0
+        vivos = {x["hash"].lower() for x in await qbit().torrents()}
+        for h, x in list(post.d.items()):
+            if x["id"] != t["id"] or h not in vivos:
+                continue
+            donde, archivos = await qbit().archivos(h)
+            donde = posixpath.normpath(donde)
+            if donde != de and not donde.startswith(de + "/"):
+                continue  # ya está, o lo ha puesto alguien en otro sitio
+            nueva = a + donde[len(de):]
+            if archivos and await post.ocupadas([posixpath.join(nueva, y["nombre"]) for y in archivos]):  # qBittorrent los pisaría
+                raise PostError("en la otra carpeta ya hay archivos que se llaman igual")
+            if subs := list(zip(post.anadidos(x, donde), post.anadidos(x, nueva))):  # qBittorrent no sabe de estos
+                await ctx.ssh.run("; ".join(
+                    f"mkdir -p -- {shlex.quote(posixpath.dirname(y))}; mv -n -- {shlex.quote(v)} {shlex.quote(y)}" for v, y in subs))
+            await qbit().mover(h, nueva)
+            n += 1
+        biblio.olvidar()
+        return n
 
     @r.get("/opciones")
     async def ver_opciones(tipo: str, id: str, temporada: int | None = None, episodio: int | None = None,
@@ -350,7 +414,7 @@ def setup(ctx) -> APIRouter:
         # La que ya se tiene, delante: así se ve aunque no esté entre las mejores
         mejores = sorted(ordenar(ven, prefiere_pack=entera), key=lambda o: not mia(o))[:max(1, min(limite, 50))]
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
-                "episodio": episodio, "perfil": perfil, "total": len(ven), "packs": n_packs, "otros_idiomas": otros,
+                "episodio": episodio, "perfil": perfil, "carpeta": await carpeta_de(t), "total": len(ven), "packs": n_packs, "otros_idiomas": otros,
                 "idiomas": opts["idiomas"], "proveedores": quien,
                 "tengo": await ya_esta(t, temporada, episodio), "faltan": await que_falta(t, temporada),
                 "emitidos": next((sum(e["emitido"] for e in s["episodios"]) for s in t.get("temporadas", []) if s["temporada"] == temporada), 0),
@@ -412,7 +476,7 @@ def setup(ctx) -> APIRouter:
     @panel_only
     async def seguir(iid: str, request: Request):
         """{"temporadas": [6], "nuevas": también las que salgan, "faltan": también lo ya emitido que no se tiene, "idioma",
-        "como": la versión, {"equipo", "calidad", "nombre"}, "elegidas": [{"opcion": código, "episodio": [6, 3]}] para
+        "carpeta": "normal" o "anime", si no está claro cuál es, "como": la versión, {"equipo", "calidad", "nombre"}, "elegidas": [{"opcion": código, "episodio": [6, 3]}] para
         mandarlas ya, "omitidos": [[6, 4]]}. Lo que falte y no vaya en elegidas ni en omitidos se busca solo."""
         b = await json_body(request)
         temporadas, nuevas, idioma = b.get("temporadas"), b.get("nuevas") is True, b.get("idioma") or ""
@@ -432,6 +496,7 @@ def setup(ctx) -> APIRouter:
         if not isinstance(omitidos, list) or not all(episodio_de_serie(t, e) for e in omitidos):
             raise HTTPException(400, "episodios no válidos")
         por_hash = leer_elegidas(t, b.get("elegidas") or [])
+        await con_carpeta(t, b.get("carpeta"))
         seguidas.seguir(t, list(set(temporadas)), nuevas, idioma, b.get("faltan") is True,
                         como and {k: como[k] for k in ("equipo", "calidad", "nombre")}, omitidos)
         seguidas.esperar(iid)
@@ -468,7 +533,7 @@ def setup(ctx) -> APIRouter:
     @r.post("/anadir")
     async def anadir_opcion(request: Request):
         """{"opcion": código, "pack": true si ya se ha confirmado que baja entero, "solo": de un pack, "este" episodio o los que
-        "faltan" de la temporada, "cambiar": el hash de la descarga a la que sustituye (solo desde el panel: la quita)}."""
+        "faltan" de la temporada, "cambiar": el hash de la descarga a la que sustituye (solo desde el panel: la quita), "carpeta": "normal" o "anime", si no está claro cuál es}."""
         b = await json_body(request)
         if b.get("cambiar") is not None and getattr(request.state, "api_key", None):
             raise HTTPException(403, "una clave no puede quitar descargas: cámbiala desde el panel")
@@ -489,6 +554,7 @@ def setup(ctx) -> APIRouter:
         if not solo and x["opcion"]["pack"] and (peli or x["episodio"] is not None) and b.get("pack") is not True:
             raise HTTPException(409, f"es un pack: se descargaría entero, no solo {'esa película' if peli else 'ese episodio'}. "
                                      "Confírmalo con pack=true, o pide solo=este")
+        await con_carpeta(x["titulo"], b.get("carpeta"))
         try:
             return await mandar(dict(x), quiere, sustituye=viejo)
         except DownloadsError as e:
@@ -521,7 +587,7 @@ def setup(ctx) -> APIRouter:
 
     @r.post("/temporada")
     async def temporada_entera(request: Request):
-        """Lo que falte de una temporada, eligiendo la mejor opción de cada episodio. {"id", "temporada", "idioma"}.
+        """Lo que falte de una temporada, eligiendo la mejor opción de cada episodio. {"id", "temporada", "idioma", "carpeta"}.
         Con "elegidas" (como en /seguidas), solo esas: {"ok", "fallos"}."""
         return await pedir_temporada(await json_body(request))
 
@@ -534,7 +600,9 @@ def setup(ctx) -> APIRouter:
         if not eps:
             raise HTTPException(404, "esa temporada no existe o no se ha emitido")
         if b.get("elegidas"):
-            return {"ok": True, "fallos": await mandar_elegidas(t["id"], leer_elegidas(t, b["elegidas"]))}
+            por_hash = leer_elegidas(t, b["elegidas"])
+            await con_carpeta(t, b.get("carpeta"))
+            return {"ok": True, "fallos": await mandar_elegidas(t["id"], por_hash)}
         if not provs.activos():
             raise HTTPException(409, "no hay ningún proveedor activo: elige de dónde buscar en Indexador → Proveedores")
         hay = await tengo(t)
@@ -542,6 +610,7 @@ def setup(ctx) -> APIRouter:
         nombre = f"{t['titulo']} T{temp['temporada']}"
         if any(j.status == "running" and j.name == nombre for j in tareas.values()):
             raise HTTPException(409, "ya se está añadiendo esa temporada")
+        await con_carpeta(t, b.get("carpeta"))
         return lanzar(nombre, lambda j: por_episodios(j, t, temp["temporada"], [e["episodio"] for e in eps], b.get("idioma") or ""))
 
     @r.get("/descargas")
@@ -635,7 +704,7 @@ def setup(ctx) -> APIRouter:
         return None if queda is None else f"Te quedan {gb(queda)} de los {opts['telegram_gb']} GB de cada 7 días."
 
     charla = Bot(SimpleNamespace(buscar=buscar, titulo=titulo_de, opciones=opciones_bot, anadir=pedir_opcion, temporada=pedir_temporada,
-                                 descargas=descargas_bot, tarea=tarea, tengo=tengo, queda=cuanto_queda, de_que=opciones.get), opts["idiomas"])
+                                 descargas=descargas_bot, tarea=tarea, tengo=tengo, queda=cuanto_queda, de_que=opciones.get, carpeta=carpeta_de), opts["idiomas"])
 
     if opts["telegram"] and ctx.telegram:
         async def contesta(quien: dict, texto, boton):

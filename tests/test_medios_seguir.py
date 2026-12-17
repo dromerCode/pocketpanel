@@ -8,13 +8,15 @@ import httpx
 import pytest
 
 from app.base.downloads.downloads import DownloadsError
-from app.modules.medios.gestor import PARADO, SIN_METADATOS, episodios_en
+from app.modules.medios.gestor import INSISTIR, PARADO, SIN_METADATOS, episodios_en
+from app.modules.medios.nombres import PLANTILLA, nombre, plan
 from app.modules.medios.parsers import episodios_de, es_pack, version
 from app.modules.medios.seguidas import DIA, HORA
 from app.modules.medios.subtitulos import episodio_de
 from tests.medios_fakes import MB, Reloj, stream
 from tests.test_medios_api import bot, con_torrentio, panel  # noqa: F401 — fixture
 from tests.test_medios_biblioteca import SSH, video
+from tests.test_medios_bot import habla, pulsa
 
 IID = "tt7654321"
 
@@ -103,6 +105,23 @@ class QB:
     async def elegir_archivos(self, h, indices, si):
         self.ts[h]["_prio"].update(dict.fromkeys(indices, int(si)))
 
+    async def renombrar(self, h, viejo, nuevo):
+        t, fs = self.ts[h], self.trae[h]
+        base = self.disco / t["_dir"].removeprefix("/downloads/")
+        assert not (base / nuevo).exists(), "pisaría otro"
+        (base / nuevo).parent.mkdir(parents=True, exist_ok=True)
+        (base / viejo).rename(base / nuevo)
+        fs[fs.index(viejo)] = nuevo
+
+    async def mover(self, h, carpeta):
+        t = self.ts[h]
+        for n in self.trae[h]:
+            viejo, nuevo = (self.disco / c.removeprefix("/downloads/") / n for c in (t["_dir"], carpeta))
+            if viejo.exists():
+                nuevo.parent.mkdir(parents=True, exist_ok=True)
+                viejo.rename(nuevo)
+        t["_dir"] = carpeta
+
     async def set_paused(self, h, p):
         self.ts[h].update(paused=p, state="stoppedDL" if p else "downloading")
 
@@ -140,10 +159,10 @@ class Casa:
 
     def meta(self):
         f = {k: datetime.fromtimestamp(self.base + d * DIA, timezone.utc).isoformat() for k, d in self.fechas.items()}
-        return {"meta": {"name": "Mi Serie", "year": "2020", "country": "Spain",
+        return {"meta": {"name": "Mi Serie", "year": "2020", "country": "Spain", **self.ficha,
                          "videos": [{"season": s, "episode": e, "name": "x", "released": x} for (s, e), x in f.items()]}}
 
-    base = time.time()
+    base, ficha = time.time(), {}
 
     def streams(self, r):
         s, e = r.url.path.split(":")[1], r.url.path.split(":")[2].split(".")[0]
@@ -203,6 +222,10 @@ def cap(n, s=6):
     return f"Mi.Serie.S{s:02d}E{n:02d}.mkv"
 
 
+def suyo(n, s=6):
+    return f"Mi Serie S{s:02d}E{n:02d}.mkv"
+
+
 def test_only_that_season_and_only_what_is_missing(casa):
     casa.tengo((6, 1), (6, 2))
     for n in (1, 2, 3, 4):
@@ -233,7 +256,11 @@ def test_a_season_pack_gives_only_what_is_missing(casa):
     casa.hay[6, 5], casa.qb.trae[h] = casa.hay[6, 4], [*casa.qb.trae[h], f"S6/{cap(5)}"]
     casa.qb.ts[h]["_prio"][6] = 0
     casa.pasa(DIA)
-    assert casa.bajando["a"][:2] == [f"S6/{cap(3)}", f"S6/{cap(4)}"] and f"S6/{cap(5)}" in casa.bajando["a"]
+    assert casa.bajando["a"][:2] == [suyo(3), suyo(4)] and f"S6/{cap(5)}" in casa.bajando["a"]  # los que ya estaban, renombrados
+    casa.qb.ts[h].update(state="downloading")
+    casa.qb.baja(h)
+    casa.pasa()
+    assert {suyo(3), suyo(4), suyo(5)} < set(casa.bajando["a"]) and len(list(casa.disco.rglob("*.mkv"))) == 5
 
 
 def test_a_range_covers_what_it_says_and_the_rest_comes_from_others(casa):
@@ -366,7 +393,7 @@ def test_the_first_one_finishes_after_all(casa):
     casa.qb.baja(a)
     casa.pasa(60)
     casa.pasa(60)
-    assert set(casa.bajando) == {"a"} and list(casa.disco.rglob(cap(4)))
+    assert set(casa.bajando) == {"a"} and list(casa.disco.rglob(suyo(4)))
 
 
 def test_nobody_has_it(casa):
@@ -575,8 +602,8 @@ def test_if_the_library_cannot_be_read_nothing_is_downloaded(casa, roto):
 
 # --- a mano -------------------------------------------------------------------------------------------------------
 
-def opciones(casa, ep=None):
-    return casa.p.get("/api/medios/opciones", params={"tipo": "series", "id": IID, "temporada": 6, **({"episodio": ep} if ep else {})}).json()
+def opciones(casa, ep=None, **kw):
+    return casa.p.get("/api/medios/opciones", params={"tipo": "series", "id": IID, "temporada": 6, **({"episodio": ep} if ep else {}), **kw}).json()
 
 
 def test_by_hand_one_episode_of_a_pack_or_the_missing_ones(casa):
@@ -612,7 +639,7 @@ def test_by_hand_changing_one_you_have_waits_for_the_new_one(casa):
     assert set(casa.bajando) == {"a", "b"}
     casa.qb.baja(b)
     casa.pasa()
-    assert set(casa.bajando) == {"b"} and not list(casa.disco.rglob("a.*")) and list(casa.disco.rglob("b.*"))
+    assert set(casa.bajando) == {"b"} and [x.name for x in casa.disco.rglob("*.mkv")] == [suyo(4)]
 
 
 def test_the_one_you_have_comes_first(casa):
@@ -697,3 +724,87 @@ async def _nada():
 
 def test_a_key_cannot_replace_a_download(casa):
     assert bot(casa.p).post("/api/medios/anadir", json={"opcion": "x", "cambiar": "a" * 40}).status_code == 403
+
+
+# --- nombres y carpetas -------------------------------------------------------------------------------------------
+
+def arch(*ns):
+    return [{"nombre": n, "tamano": 300 * MB, "bajado": True} for n in ns]
+
+
+@pytest.mark.parametrize("pack, mapa, mas, sale", [
+    (None, {"x [1080p].MKV": (6, 1)}, ["x [1080p].es.srt", "web.url"], {"x [1080p].MKV": "Mi Serie S06E01.mkv", "x [1080p].es.srt": "Mi Serie S06E01.es.srt"}),
+    ("temporada", {"S1/[G] X - 29.mkv": (2, 1)}, ["S1/Subs/[G] X - 29/2_Spanish.srt"],
+     {"S1/[G] X - 29.mkv": "Mi Serie S02E01.mkv", "S1/Subs/[G] X - 29/2_Spanish.srt": "S1/Subs/Mi Serie S02E01/2_Spanish.srt"}),
+    ("varias", {"P/T1/1x02.avi": (1, 2)}, [], {"P/T1/1x02.avi": "Season 01/Mi Serie S01E02.avi"}),
+    ("temporada", {"X S01E01E02.mkv": (1, 1), "X S01E03.mkv": (1, 3)}, [], {"X S01E03.mkv": "Mi Serie S01E03.mkv"}),  # dos en uno: perdería el 2
+    ("temporada", {"X S01E01.mkv": (1, 1), "X S01E01 v2.mkv": (1, 1)}, [], {}),
+    (None, {"Mi Serie S06E01.mkv": (6, 1)}, [], {})])
+def test_the_name_of_each_file(pack, mapa, mas, sale):
+    assert plan({"titulo": "Mi Serie", "pack": pack}, arch(*mapa, *mas), mapa, PLANTILLA) == sale
+
+
+def test_names_stay_safe():
+    assert nombre(PLANTILLA, "../A: B/{episodio}", 1, 2) == "A - B {episodio} S01E02"
+
+
+def test_never_over_another_file(casa):
+    a = casa.ofrece("a", "Mi.Serie.S06E04.720p", ["a.S06E04.mkv"], [(6, 4)], 90)
+    video(casa.disco, f"Series/Mi Serie/Season 06/{suyo(4)}")
+    casa.p.post("/api/medios/anadir", json={"opcion": opciones(casa, 4)["opciones"][0]["opcion"]})
+    casa.pasa()
+    casa.qb.baja(a)
+    casa.pasa(60)
+    assert casa.bajando["a"] == ["a.S06E04.mkv"] and casa.hook.post.d[a]["nombrar"]
+    casa.pasa(INSISTIR + 1)
+    assert casa.bajando["a"] == ["a.S06E04.mkv"] and not casa.hook.post.d[a]["nombrar"]
+
+
+def anime(casa, **ficha):
+    casa.hook.opts["carpeta_anime"] = "Anime"
+    casa.ficha = ficha
+    return casa.ofrece("a", "Mi.Serie.S06E04.1080p", ["a.S06E04.mkv"], [(6, 4)])
+
+
+def test_anime_goes_to_its_folder(casa):
+    a = anime(casa, country="Japan", genres=["Animation"])
+    r = opciones(casa, 4)
+    assert r["carpeta"] == {"anime": True, "nombres": ["Series", "Anime"]}
+    r = opciones(casa, 4, todos=True)
+    assert casa.p.post("/api/medios/anadir", json={"opcion": r["opciones"][0]["opcion"]}).json()["carpeta"] == "/downloads/Anime/Mi Serie/Season 06"
+    casa.pasa()
+    casa.qb.baja(a)
+    casa.pasa()
+    f = casa.disco / "Anime/Mi Serie/Season 06" / suyo(4)
+    assert f.exists()
+    # Se cambia de idea: lo que hay se va con ella, y los subtítulos que se le añadieron también
+    f.with_suffix(".es.srt").write_text("x")
+    casa.hook.post.d[a]["videos"] = {suyo(4): "bajados"}
+    u = f"/api/medios/carpeta/series/{IID}"
+    assert bot(casa.p).put(u, json={"anime": False}).status_code == 403 and casa.p.put(u, json={"anime": 1}).status_code == 400
+    assert casa.p.put(u, json={"anime": False}).json() == {"carpeta": {"anime": False, "nombres": ["Series", "Anime"]}, "movidas": 1}
+    assert sorted(x.name for x in (casa.disco / "Series/Mi Serie/Season 06").iterdir()) == ["Mi Serie S06E04.es.srt", suyo(4)]
+    assert casa.p.put(u, json={"anime": False}).json()["movidas"] == 0
+    # Al borrarla, se van también sus subtítulos
+    casa.p.delete(f"/api/medios/descargas/{a}", params={"archivos": True})
+    assert not [x for x in casa.disco.rglob("*") if x.is_file()]
+
+
+@pytest.mark.parametrize("ficha", [{"country": None, "genres": ["Animation"]}, {"country": "United States, Japan", "genres": ["Animation"]}])
+def test_if_the_tags_do_not_say_it_asks(casa, ficha):
+    anime(casa, **ficha)
+    cod = opciones(casa, 4, todos=True)["opciones"][0]["opcion"]
+    r = casa.p.post("/api/medios/anadir", json={"opcion": cod})
+    assert r.status_code == 409 and "elige antes la carpeta" in r.json()["detail"] and not casa.qb.ts
+    casa.seguir(409)
+    assert not casa.s.d
+    assert casa.p.post("/api/medios/anadir", json={"opcion": cod, "carpeta": "anime"}).json()["carpeta"].startswith("/downloads/Anime/")
+    assert opciones(casa, 4)["carpeta"]["anime"] is True  # queda dicho para ese título
+
+
+def test_the_bot_asks_too(casa):
+    anime(casa, country=None, genres=["Animation"])
+    d = habla(casa.p, boton=f"o|series|{IID}|6|4|*")
+    d = pulsa(casa.p, d, "⬇ 1")
+    assert "es anime" in d["texto"] and not casa.qb.ts
+    assert "Añadido" in pulsa(casa.p, d, "Anime")["texto"] and next(iter(casa.qb.ts.values()))["_dir"].startswith("/downloads/Anime/")

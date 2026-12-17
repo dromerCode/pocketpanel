@@ -34,6 +34,14 @@ def validate(m: dict) -> dict:
     for k in ("carpeta_peliculas", "carpeta_series"):
         if not m[k].strip() or "/" in m[k] or m[k].strip() in (".", ".."):
             raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras")
+    for k in ("carpeta_anime", "carpeta_anime_pelis"):
+        if "/" in m[k] or m[k].strip() in (".", ".."):
+            raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras, o vacía")
+    if p := m["plantilla"].strip():
+        from .nombres import nombre
+        from .parsers import episodios_de
+        if "/" in p or "{serie}" not in p or (episodios_de(nombre(p, "Serie", 3, 7)) or ())[:2] != (3, 7):
+            raise ValueError("plantilla: tiene que llevar {serie}, {temporada} y {episodio}, de forma que se entienda cuál es: «{serie} S{temporada}E{episodio}»")
     if any(c in m["categoria"] for c in "\\\n") or m["categoria"].startswith("/"):
         raise ValueError("categoria: nombre no válido")
     if not re.match(r"[\d\s,]*\Z", m["telegram_usuarios"]):
@@ -59,6 +67,12 @@ MODULE = Module(
               help="Para mirar los vídeos al terminar. Vacío: la misma ruta (qBittorrent sin Docker)"),
         field("carpeta_peliculas", "Subcarpeta de películas", default="Películas", group="Carpetas"),
         field("carpeta_series", "Subcarpeta de series", default="Series", group="Carpetas"),
+        field("carpeta_anime", "Subcarpeta de las series de anime", default="", group="Carpetas",
+              help="Se sabe por sus etiquetas (animación japonesa); si no están claras, se pregunta. Vacío: con las demás series"),
+        field("carpeta_anime_pelis", "Subcarpeta de las películas de anime", default="", group="Carpetas",
+              help="Vacío: con las demás películas"),
+        field("plantilla", "Nombre de cada episodio al terminar", default="{serie} S{temporada}E{episodio}", group="Carpetas",
+              help="El archivo se cambia en qBittorrent y se sigue compartiendo. Vacío: se queda como venga"),
         field("jellyfin_db", "Base de datos de Jellyfin", group="Carpetas",
               help="Opcional: la ruta de jellyfin.db en el servidor, para marcar lo que ya tienes aunque se llame de otra "
                    "forma. Solo se lee (necesita sqlite3)"),

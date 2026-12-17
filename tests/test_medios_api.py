@@ -275,7 +275,7 @@ def test_key_cannot_manage_providers(panel):
 
 @pytest.mark.parametrize("extra, err", [
     ("carpeta_base: descargas", "ruta absoluta"), ("carpeta_base: /a/../b", "ruta absoluta"), ("carpeta_host: ../b", "ruta absoluta"),
-    ("carpeta_series: a/b", "sin barras"), ("por_minuto: 1000", "entre 1 y 60"), ("idiomas: []", "al menos uno")])
+    ("carpeta_series: a/b", "sin barras"), ("carpeta_anime: ..", "sin barras"), ("plantilla: '{serie}'", "plantilla"), ("plantilla: 'a/{serie} S{temporada}E{episodio}'", "plantilla"), ("por_minuto: 1000", "entre 1 y 60"), ("idiomas: []", "al menos uno")])
 def test_config_is_validated(tmp_path, extra, err):
     p = tmp_path / "c.yml"
     p.write_text(f"modules: {{medios: {{enabled: true, {extra}}}}}")
@@ -299,4 +299,4 @@ async def test_suggest_folders():
     s = await suggest(Env())
     assert {k: v["value"] for k, v in s.items()} == {"carpeta_base": "/downloads", "carpeta_host": "/srv/descargas",
                                                      "carpeta_peliculas": "Peliculas",
-                                                     "carpeta_series": "Series", "jellyfin_db": "/srv/jf/data/jellyfin.db"}
+                                                     "carpeta_series": "Series", "carpeta_anime": "Anime", "jellyfin_db": "/srv/jf/data/jellyfin.db"}

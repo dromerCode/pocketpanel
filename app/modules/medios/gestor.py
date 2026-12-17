@@ -6,11 +6,13 @@ pone en marcha. Las fichas son las de subtitulos.Post (data/medios/descargas.jso
 import asyncio
 import logging
 import posixpath
-import re
+import shlex
 import time
 
 from ...base.downloads.downloads import DownloadsError
-from .subtitulos import MUESTRA, VIDEO, episodio_de
+from ...ssh import SSHError
+from .nombres import TEXTO, plan
+from .subtitulos import MUESTRA, VIDEO, PostError, episodio_de
 
 log = logging.getLogger("pocketpanel.medios")
 PARADO = 3600             # sin bajar nada en este tiempo: está atascado
@@ -18,14 +20,19 @@ MEDIO = 6 * 3600          # lo mismo si ya lleva más de la mitad: cambiarlo es 
 SIN_METADATOS = 1800      # ni siquiera se sabe qué archivos trae: no hay nadie que lo tenga
 METADATOS = ("metaDL", "forcedMetaDL")
 ESPERA = ("queuedDL", "checkingDL", "checkingResumeData", "allocating", "moving")
-TEXTO = re.compile(r"\.(srt|ass|ssa|sub|idx|sup|vtt)\Z", re.I)
+INSISTIR = 900             # en ponerle su nombre a uno que no se deja
 
 
 def episodios_en(archivos: list[dict], x: dict) -> dict[str, tuple[int, int]]:
     """{archivo: (temporada, episodio)} de los vídeos de un pack. El proveedor dijo qué archivo era el episodio que se
     pidió: si va numerado de otra forma (en el anime, el 29 es el 2x01), los demás se cuentan a partir de ese."""
-    vs = {a["nombre"]: ep for a in archivos if VIDEO.search(a["nombre"]) and not MUESTRA.search(a["nombre"])
-          and (ep := episodio_de(a["nombre"], x["temporada"]))}
+    antes = x.get("antes") or {}  # los que ya se han renombrado cuentan por cómo venían
+    ahora = {antes.get(a["nombre"], a["nombre"]): a["nombre"] for a in archivos}
+    return {ahora[n]: ep for n, ep in _episodios([*ahora], x).items()}
+
+
+def _episodios(nombres: list[str], x: dict) -> dict[str, tuple[int, int]]:
+    vs = {n: ep for n in nombres if VIDEO.search(n) and not MUESTRA.search(n) and (ep := episodio_de(n, x["temporada"]))}
     archivo, temporada, episodio = x.get("pista") or ("", None, None)
     base = posixpath.basename(archivo)
     suyo = next((ep for n, ep in vs.items() if base and posixpath.basename(n) == base), None)
@@ -46,7 +53,7 @@ class Gestor:
         self._mov: dict[str, tuple[float, float]] = {}  # hash → (cuánto llevaba, cuándo cambió)
 
     def pendientes(self) -> list[str]:
-        return [h for h, x in self.post.d.items() if x["estado"] == "bajando" or x.get("sustituye") or not x.get("elegido", True)]
+        return [h for h, x in self.post.d.items() if x["estado"] == "bajando" or x.get("sustituye") or x.get("nombrar") or not x.get("elegido", True)]
 
     async def tick(self, now: float) -> list[str]:
         avisos, self.avisos = self.avisos, []
@@ -67,6 +74,9 @@ class Gestor:
                 if not t:
                     if x.get("visto") and x["estado"] == "bajando":  # lo han quitado de qBittorrent
                         x.update(estado="quitado", elegido=True, sustituye=None)
+                        self.post.guardar()
+                    elif x["estado"] != "bajando" and x.get("nombrar"):
+                        x["nombrar"] = False
                         self.post.guardar()
                     continue
                 x["visto"] = True
@@ -105,6 +115,45 @@ class Gestor:
                 x["estado"] = "terminado"
             self.biblio.olvidar()
             self.post.guardar()
+        if t["done"] and x.get("nombrar") and x.get("elegido", True) and t["state"] != "moving":
+            await self._nombrar(h, x)
+
+    async def _nombrar(self, h: str, x: dict) -> None:
+        """A cada episodio, su nombre. qBittorrent tarda un momento: se da por hecho cuando ya lo dice él."""
+        carpeta, archivos = await self.qbit().archivos(h)
+        if x["pack"]:
+            mapa = {a["nombre"]: ep for a in archivos if (ep := (x.get("archivos") or {}).get((x.get("antes") or {}).get(a["nombre"], a["nombre"]))
+                                                          or (x.get("archivos") or {}).get(a["nombre"]))} or episodios_en(archivos, x)
+        else:
+            vs = [a for a in archivos if VIDEO.search(a["nombre"]) and a["bajado"] and not MUESTRA.search(a["nombre"])]
+            mapa = {max(vs, key=lambda a: a["tamano"])["nombre"]: (x["temporada"], x["episodio"])} if vs and x["episodio"] is not None else {}
+        cambios = plan(x, archivos, mapa, self.opts["plantilla"])
+        if not isinstance(x["nombrar"], float):
+            x["nombrar"] = float(self.clock())  # desde cuándo se intenta
+        if cambios and self.clock() - x["nombrar"] < INSISTIR:
+            try:  # encima de otro, qBittorrent lo pisaría
+                hay = await self.post.ocupadas([posixpath.join(carpeta, n) for n in cambios.values()])
+            except (SSHError, PostError):
+                return
+            nuevos = list(cambios.values())
+            for viejo, nuevo in cambios.items():
+                if posixpath.join(carpeta, nuevo) in hay or nuevos.count(nuevo) > 1:
+                    continue
+                x["antes"] = {**(x.get("antes") or {}), nuevo: (x.get("antes") or {}).get(viejo, viejo)}
+                self.post.guardar()  # antes: si el panel se cierra a medias, se sabe cuál era cada uno
+                try:
+                    await self.qbit().renombrar(h, viejo, nuevo)
+                except DownloadsError as e:
+                    log.info("renombrar en %s: %s", h, e)
+            return
+        if cambios:
+            log.warning("descarga %s: %d archivos se quedan con el nombre que traían", h, len(cambios))
+        hecho = {v: k for k, v in (x.get("antes") or {}).items() if any(a["nombre"] == k for a in archivos)}
+        x.update(nombrar=False, videos={hecho.get(n, n): e for n, e in x["videos"].items()})
+        if x["pack"]:
+            x["archivos"] = mapa
+        self.biblio.olvidar()
+        self.post.guardar()
 
     def _limite(self, t: dict) -> int:
         return SIN_METADATOS if t["state"] in METADATOS else MEDIO if t["progress"] > .5 else PARADO
@@ -199,10 +248,21 @@ class Gestor:
                 if k != h and k in vivos and y["id"] == x["id"] and mias & await rutas(k):
                     con_archivos = False
                     break
+        subs = []
+        if con_archivos and x and "bajados" in x["videos"].values():
+            try:
+                subs = self.post.anadidos(x, (await self.qbit().archivos(h))[0])
+            except PostError:
+                pass
         await self.qbit().quitar(h, con_archivos)
+        if subs:  # si no, se los quedaría el siguiente que se llame igual
+            try:
+                await self.post.ssh.run("rm -f -- " + " ".join(map(shlex.quote, subs)))
+            except SSHError:
+                pass
         self._mov.pop(h, None)
         if x:
             await self._vuelve(x)
-            x.update(estado="quitado", elegido=True, sustituye=None, parado=False)
+            x.update(estado="quitado", elegido=True, sustituye=None, parado=False, nombrar=False)
             self.post.guardar()
             self.biblio.olvidar()

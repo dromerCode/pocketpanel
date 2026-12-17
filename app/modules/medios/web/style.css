@@ -130,3 +130,4 @@
 .med-tmdb { display: flex; align-items: center; gap: 14px; margin-top: 24px; }
 .med-tmdb img { display: block; width: 130px; height: auto; }
 .med-tmdb p { margin: 0; }
+.med-donde { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

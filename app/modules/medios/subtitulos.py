@@ -237,7 +237,7 @@ class Post:
                     self.guardar()
                 continue
             x["visto"] = True
-            if not t["done"] or t["state"] in OCUPADO or x.get("quiere") and not x["elegido"]:
+            if not t["done"] or t["state"] in OCUPADO or x.get("quiere") and not x["elegido"] or x.get("nombrar"):
                 continue
             try:
                 await self.procesar(h, x)
@@ -300,6 +300,19 @@ class Post:
         else:
             x.update(estado="no_hacen_falta", detalle="")
 
+    def anadidos(self, x: dict, carpeta: str) -> list[str]:
+        """Los subtítulos que se han dejado junto a sus vídeos: qBittorrent no sabe de ellos."""
+        return [posixpath.splitext(en_host(self.opts, posixpath.join(carpeta, n)))[0] + ".es.srt" for n, e in x["videos"].items() if e == "bajados"]
+
+    async def ocupadas(self, rutas: list[str]) -> set[str]:
+        """Cuáles de esas rutas de qBittorrent ya existen en el disco."""
+        donde = {en_host(self.opts, r): r for r in rutas}
+        out = await self.ssh.run("; ".join(f"[ -e {shlex.quote(f)} ] && echo {shlex.quote(MARCA + str(i))}" for i, f in enumerate(donde)) + f"; echo {shlex.quote(MARCA + 'fin')}")
+        dice = leer_mirar(out)
+        if "fin" not in dice:
+            raise PostError("no se ha podido mirar la carpeta de descargas")
+        return {r for i, r in enumerate(donde.values()) if str(i) in dice}
+
     async def un_video(self, x: dict, v: dict, carpeta: str, archivos: list[dict], solo: bool) -> str:
         ruta = en_host(self.opts, posixpath.join(carpeta, v["nombre"]))
         d = leer_mirar(await self.ssh.run(guion_mirar(ruta), timeout=60))
@@ -327,7 +340,7 @@ class Post:
             h = hash_video(int(d["tam"]), base64.b64decode(d["ini"]), base64.b64decode(d["fin"]))
         except (KeyError, ValueError, binascii.Error):
             h = None
-        nombre = posixpath.basename(v["nombre"]) if x["pack"] else x["nombre"]
+        nombre = posixpath.basename((x.get("antes") or {}).get(v["nombre"], v["nombre"])) if x["pack"] else x["nombre"]
         s = await self.oss.buscar(x["id"], v["temporada"], v["episodio"], nombre, h)
         if not s:
             return "faltan"

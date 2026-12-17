@@ -278,5 +278,8 @@ async def test_choose_files_and_remove():
     await q.quitar(H1, True)
     assert vistas[0][1]["stopCondition"] == "MetadataReceived"
     assert vistas[1:] == [("filePrio", {"hash": H1, "id": "0|3", "priority": "0"}), ("delete", {"hashes": H1, "deleteFiles": "true"})]
+    await q.renombrar(H1, "a/b.mkv", "c.mkv")
+    await q.mover(H1, "/d/Anime")
+    assert vistas[3:] == [("renameFile", {"hash": H1, "oldPath": "a/b.mkv", "newPath": "c.mkv"}), ("setLocation", {"hashes": H1, "location": "/d/Anime"})]
     with pytest.raises(DownloadsError):
         await q.quitar("all", True)

@@ -1,8 +1,11 @@
 """Mandar una opción a qBittorrent, con las carpetas como las espera Jellyfin. La conexión es la del panel (Descargas)."""
+import json
+import os
 import posixpath
 import re
 import secrets
 import time
+from pathlib import Path
 
 from ...base.downloads.downloads import DownloadsError, make_magnet
 
@@ -21,13 +24,44 @@ def limpio(nombre: str) -> str:
     return n.strip(". ") or "Sin título"
 
 
-def carpeta(opts: dict, t: dict, temporada: int | None = None) -> str:
-    """Películas/Título (Año) · Series/Título/Season 01. Sin temporada (un pack de varias), la de la serie."""
+def subcarpetas(opts: dict, tipo: str) -> list[str]:
+    """[la normal, la de anime (vacía: no se separa)]."""
+    return [opts[k].strip() for k in (("carpeta_peliculas", "carpeta_anime_pelis") if tipo == "movie" else ("carpeta_series", "carpeta_anime"))]
+
+
+def carpeta(opts: dict, t: dict, temporada: int | None = None, anime: bool = False) -> str:
+    """Películas/Título (Año) · Series/Título/Season 01, o las de anime. Sin temporada (un pack de varias), la de la serie."""
+    normal, suya = subcarpetas(opts, t["tipo"])
+    raiz = posixpath.join(opts["carpeta_base"], anime and suya or normal)
     if t["tipo"] == "movie":
         nombre = limpio(f"{t['titulo']} ({t['anio']})" if t.get("anio") else t["titulo"])
-        return posixpath.join(opts["carpeta_base"], opts["carpeta_peliculas"].strip(), nombre)
-    base = posixpath.join(opts["carpeta_base"], opts["carpeta_series"].strip(), limpio(t["titulo"]))
+        return posixpath.join(raiz, nombre)
+    base = posixpath.join(raiz, limpio(t["titulo"]))
     return base if temporada is None else posixpath.join(base, f"Season {temporada:02d}")
+
+
+def parece_anime(t: dict, info: dict | None) -> bool | None:
+    """Por las etiquetas: animación japonesa. None: es animación y no está claro de dónde."""
+    if info and info["anime"]:
+        return True
+    return None if "Animation" in (t.get("generos") or []) and (not info or "Japan" in str(t.get("pais") or "")) else False
+
+
+class Carpetas:
+    """Los títulos a los que se les ha elegido la carpeta a mano (data/medios/carpetas.json): {id: si va con el anime}."""
+    def __init__(self, data_dir: str):
+        self.path = Path(data_dir) / "medios" / "carpetas.json"
+        try:
+            self.d = {k: v for k, v in json.loads(self.path.read_text()).items() if isinstance(v, bool)}
+        except (OSError, ValueError, AttributeError):
+            self.d = {}
+
+    def poner(self, iid: str, anime: bool) -> None:
+        self.d[iid] = anime
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.d))
+        os.replace(tmp, self.path)
 
 
 class Opciones:
@@ -55,9 +89,9 @@ class Opciones:
 async def anadir(qbit, opts: dict, x: dict, parar: bool = False) -> dict:
     """Añade una opción guardada. DownloadsError si qBittorrent no la acepta."""
     o, t = x["opcion"], x["titulo"]
-    ruta = carpeta(opts, t, None if o["pack"] == "varias" else x["temporada"])
+    ruta = carpeta(opts, t, None if o["pack"] == "varias" else x["temporada"], bool(x.get("anime")))
     await qbit.add_magnet(make_magnet(o["hash"], o["nombre"], o["trackers"]), opts["categoria"], ruta, **({"parar": True} if parar else {}))
     return {"ok": True, "nombre": o["nombre"], "carpeta": ruta}
 
 
-__all__ = ["DownloadsError", "Opciones", "SIN_QBIT", "anadir", "carpeta", "limpio"]
+__all__ = ["Carpetas", "DownloadsError", "Opciones", "SIN_QBIT", "anadir", "carpeta", "limpio", "parece_anime", "subcarpetas"]

@@ -63,7 +63,7 @@ def dia(f: datetime) -> str:
 
 class Bot:
     """`api`: las funciones del módulo (api.py): buscar, titulo, opciones, anadir, temporada, descargas, tarea, tengo; `queda()`,
-    la frase de lo que puede bajar aún quien escribe (None: sin límite); `de_que(código)`, la opción de un botón."""
+    la frase de lo que puede bajar aún quien escribe (None: sin límite); `de_que(código)`, la opción de un botón; `carpeta(t)`, en cuál va."""
     def __init__(self, api, idiomas: list[str]):
         self.api, self.idiomas = api, idiomas
 
@@ -163,19 +163,28 @@ class Bot:
         return msg("\n".join(lineas), [bs, *filas([b(("• " if k == idioma else "") + txt, "o", tipo, iid, s, ep, k) for k, txt in otros], 3),
                                        [] if peli else [b("← Capítulos", "s", iid, s, 0)]])
 
-    async def anadir(self, cod: str, modo: str = "") -> dict:
+    async def dudosa(self, t: dict, *boton) -> dict | None:
+        """Si no está claro si es anime, se pregunta en qué carpeta va: el mismo botón, con la respuesta detrás."""
+        c = await self.api.carpeta(t)
+        return msg(f"No está claro si <b>{e(t['titulo'])}</b> es anime. ¿En qué carpeta va?",
+                   [[b(n, *boton, k) for n, k in zip(c["nombres"], ("normal", "anime"))]]) if c and c["anime"] is None else None
+
+    async def anadir(self, cod: str, modo: str = "", donde: str = "") -> dict:
         if modo == "p?":
             return msg("Ese torrent trae varias películas y se bajan todas.", [[b("⬇ Bajarlas todas", "a", cod, "p")]])
-        try:
-            r = await self.api.anadir({"opcion": cod, **{"e": {"solo": "este"}, "f": {"solo": "faltan"}, "p": {"pack": True}}.get(modo, {})})
-        except HTTPException as err:
-            x = self.api.de_que(cod)
-            return msg(f"⚠ {e(err.detail)}", [[b("← Otras opciones", "o", x["titulo"]["tipo"], x["titulo"]["id"], x["temporada"], x["episodio"])]] if x else [])
         x = self.api.de_que(cod)
+        if x and not donde and (d := await self.dudosa(x["titulo"], "a", cod, modo)):
+            return d
+        try:
+            r = await self.api.anadir({"opcion": cod, "carpeta": donde, **{"e": {"solo": "este"}, "f": {"solo": "faltan"}, "p": {"pack": True}}.get(modo, {})})
+        except HTTPException as err:
+            return msg(f"⚠ {e(err.detail)}", [[b("← Otras opciones", "o", x["titulo"]["tipo"], x["titulo"]["id"], x["temporada"], x["episodio"])]] if x else [])
         return msg(f"⬇ Añadido a qBittorrent:\n{e(r['nombre'])}", [[b("Ver descargas", "d")]], x and portada(x["titulo"]))
 
-    async def faltan(self, iid: str, s: str) -> dict:
-        r = await self.api.temporada({"id": iid, "temporada": int(s)})
+    async def faltan(self, iid: str, s: str, donde: str = "") -> dict:
+        if not donde and (d := await self.dudosa(await self.api.titulo("series", iid), "f", iid, int(s))):
+            return d
+        r = await self.api.temporada({"id": iid, "temporada": int(s), "carpeta": donde})
         return msg("Buscando la mejor opción de cada capítulo que falta…", [[b("Ver cómo va", "j", r["tarea"])]])
 
     async def tarea(self, tid: str) -> dict:
