@@ -10,7 +10,7 @@ from ...apikeys import panel_only
 from ...core import json_body
 from ...jobs import Job
 from . import PRUEBA, PRUEBA_RE
-from .avisos import FUERA, GB, QUIEN, Avisos, SinHueco, gb, ocupa
+from .avisos import FUERA, GB, QUIEN, Avisos, SinHueco, gb, ocupa, portada
 from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
@@ -558,7 +558,7 @@ def setup(ctx) -> APIRouter:
             x = post.d.get(h) or {}
             k = x.get("id") or h
             v = out.setdefault(k, {"id": x.get("id"), "tipo": x.get("tipo"), "titulo": x.get("titulo") or partir(t["name"])[0].capitalize() or t["name"],
-                                   "anio": x.get("anio"), "poster": poster(x), "siguiendo": None, "descargas": []})
+                                   "anio": x.get("anio"), "poster": portada(x), "siguiendo": None, "descargas": []})
             eps = x.get("eps") or x.get("quiere") or ([[x["temporada"], x["episodio"]]] if x.get("episodio") is not None and not x.get("pack") else None)
             v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
                                    "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")), "sustituye": x.get("sustituye"),
@@ -566,13 +566,10 @@ def setup(ctx) -> APIRouter:
                                    "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h),
                                    "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
         for s in seguidas.vista():
-            v = out.setdefault(s["id"], {"id": s["id"], "tipo": "series", "titulo": s["titulo"], "anio": None, "poster": poster(s), "descargas": []})
+            v = out.setdefault(s["id"], {"id": s["id"], "tipo": "series", "titulo": s["titulo"], "anio": None, "poster": portada(s), "descargas": []})
             v["siguiendo"] = {c: s[c] for c in ("idioma", "temporadas", "nuevas", "proximo", "buscando", "como")}
         # Primero lo que baja, luego lo que se sigue, luego lo demás (lo último añadido, antes)
         return {"idiomas": opts["idiomas"], "titulos": sorted(out.values(), key=lambda v: 0 if any(not d["done"] for d in v["descargas"]) else 1 if v["siguiendo"] else 2)}
-
-    def poster(x: dict) -> str | None:
-        return x.get("poster") or (f"https://images.metahub.space/poster/small/{x['id']}/img" if x.get("id") else None)
 
     async def suya(h: str) -> str:
         """Solo se tocan las de la categoría de este módulo."""

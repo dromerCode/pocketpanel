@@ -10,7 +10,7 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
-from .avisos import QUIEN
+from .avisos import QUIEN, portada
 
 RESULTADOS = 8
 EPISODIOS = 40       # botones por página
@@ -171,7 +171,8 @@ class Bot:
         except HTTPException as err:
             x = self.api.de_que(cod)
             return msg(f"⚠ {e(err.detail)}", [[b("← Otras opciones", "o", x["titulo"]["tipo"], x["titulo"]["id"], x["temporada"], x["episodio"])]] if x else [])
-        return msg(f"⬇ Añadido a qBittorrent:\n{e(r['nombre'])}", [[b("Ver descargas", "d")]])
+        x = self.api.de_que(cod)
+        return msg(f"⬇ Añadido a qBittorrent:\n{e(r['nombre'])}", [[b("Ver descargas", "d")]], x and portada(x["titulo"]))
 
     async def faltan(self, iid: str, s: str) -> dict:
         r = await self.api.temporada({"id": iid, "temporada": int(s)})

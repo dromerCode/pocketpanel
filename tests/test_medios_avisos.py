@@ -18,18 +18,26 @@ class Tg:
     chat, listo, usuarios = "7", True, {"7", "8"}
 
     def __init__(self):
-        self.chats, self.n, self.sonados, self.fallo = {}, 0, [], None
+        self.chats, self.n, self.sonados, self.fallo, self.fotos, self.sin_foto = {}, 0, [], None, {}, False
 
     async def call(self, m, json):
         if self.fallo:
             raise self.fallo
         c = self.chats.setdefault(json["chat_id"], {})
-        if m == "sendMessage":
+        if m == "sendPhoto" and self.sin_foto:
+            raise TelegramError(400, "wrong file identifier/HTTP URL specified")
+        if m.endswith(("Photo", "Caption")):
+            json["text"] = json["caption"]
+        if m.startswith("edit"):
+            assert (m == "editMessageCaption") == (json["message_id"] in self.fotos)
+        if m in ("sendMessage", "sendPhoto"):
             self.n += 1
+            if m == "sendPhoto":
+                self.fotos[self.n] = json["photo"]
             c[self.n] = json["text"]
             self.sonados.append((json["chat_id"], json["text"]))
             return {"message_id": self.n}
-        if m == "editMessageText":
+        if m.startswith("edit"):
             c[json["message_id"]] = json["text"]
         else:
             del c[json["message_id"]]
@@ -70,6 +78,21 @@ async def test_one_message_that_ends_ringing(tmp_path):
     assert await b.tick() == ["✅ A & B 6x03, 6x04 · listo"]
     assert b.tg.ve() == ["✅ <b>A &amp; B</b> 6x03, 6x04 · listo"] and len(b.tg.sonados) == 2
     assert await b.tick() == [] and b.a.grupos == []
+
+
+@pytest.mark.parametrize("sin_foto", [False, True])
+async def test_with_the_poster(tmp_path, sin_foto):
+    b = Banco(tmp_path)
+    b.tg.sin_foto = sin_foto
+    b.baja("a", 1, poster="https://x.example/p.jpg")
+    b.baja("b", 2)
+    await b.tick()
+    b.post.d["a"]["terminado"] = True
+    await b.tick()  # se edita como lo que es: foto o texto
+    b.post.d["b"]["terminado"] = True
+    await b.tick()
+    assert b.tg.ve() == ["✅ <b>A &amp; B</b> 6x01, 6x02 · listo"]
+    assert list(b.tg.fotos.values()) == ([] if sin_foto else ["https://x.example/p.jpg"] * 2)
 
 
 async def test_who_gets_what(tmp_path):

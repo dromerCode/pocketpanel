@@ -34,6 +34,10 @@ def gb(n: float) -> str:
     return f"{n / GB:.1f}".replace(".", ",") + " GB"
 
 
+def portada(x: dict) -> str | None:
+    return x.get("poster") or (f"https://images.metahub.space/poster/small/{x['id']}/img" if x.get("id") else None)
+
+
 def hecho(x: dict) -> bool:
     return bool(x.get("terminado")) or x["estado"] not in ("bajando", *FUERA)
 
@@ -162,6 +166,8 @@ class Avisos:
             listos = sum(map(hecho, xs))
             siguen = any(not hecho(x) and (x.get("auto") or not x.get("parado")) for x in xs)
             texto = self._texto(g, xs, False) if xs else ""
+            if xs:
+                g["foto"] = portada(xs[0])
             empieza, acaba = g.pop("suena", False) and bool(xs), listos > g["hechos"] and not siguen
             if all(map(hecho, xs)):
                 self.grupos.remove(g)
@@ -202,13 +208,25 @@ class Avisos:
     async def _uno(self, g: dict | None, chat: str, texto: str, que: str) -> None:
         cuerpo = {"chat_id": chat, "text": texto[:4000], "parse_mode": "HTML", "link_preview_options": {"is_disabled": True}}
         viejo = g["msgs"].get(chat) if g else None
+        con_foto = viejo and chat in g.get("fotos", [])
+        pie = {"chat_id": chat, "caption": texto[:1000], "parse_mode": "HTML"}
         if que == "manda":
-            m = await self.tg.call("sendMessage", json=cuerpo)
+            m = None
+            if g and g.get("foto"):
+                try:
+                    m = await self.tg.call("sendPhoto", json={**pie, "photo": g["foto"]})
+                except TelegramError as e:
+                    if e.codigo != 400:  # 400: no ha podido coger la imagen. Va sin ella
+                        raise
+                g["fotos"] = [c for c in g.get("fotos", []) if c != chat] + ([chat] if m else [])
+            m = m or await self.tg.call("sendMessage", json=cuerpo)
             if g:
                 g["msgs"][chat] = m["message_id"]
         if not viejo:
             return
         try:
+            if que == "edita" and con_foto:
+                return await self.tg.call("editMessageCaption", json={**pie, "message_id": viejo})
             if que == "edita":
                 return await self.tg.call("editMessageText", json={**cuerpo, "message_id": viejo})
             await self.tg.call("deleteMessage", json={"chat_id": chat, "message_id": viejo})
