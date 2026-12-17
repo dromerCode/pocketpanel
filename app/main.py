@@ -33,6 +33,7 @@ from .ssh import SSH, SSHError
 from .assets import IMMUTABLE, Assets, GzipJSON
 from .systemd import Systemd, SystemdError, logs_command
 from .smart import EVERY, DiskHealth, SmartError
+from .telegram import Telegram
 from .tailscale import SCRIPT as TS_SCRIPT, parse_status as ts_status
 from .processes import ProcessError, Processes
 from .system import SystemSampler
@@ -76,6 +77,9 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     ctx.history = HistoryDB(f"{cfg.data_dir}/history.db")
     ctx.deps = deps or Deps(cfg.data_dir)
     ctx.npm = NPMAccount(cfg.data_dir)
+    tg = cfg.conn("telegram")
+    ctx.telegram = Telegram(tg.get("token"), tg["chat"])
+    ctx.lifecycle.append(ctx.telegram)
     ctx.deps.prune([m for m in modules.MODULES if cfg.enabled(m)])
     routers = modules.load(ctx)
     ctx.health = DiskHealth(ctx.ssh, cfg.data_dir, ctx.tz)

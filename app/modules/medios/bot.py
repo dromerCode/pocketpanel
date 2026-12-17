@@ -1,6 +1,5 @@
-"""Lo que contesta el bot de Telegram. Toda la conversación está aquí: el bot (extras/telegram-medios) solo reenvía lo que
-se escribe o el botón que se pulsa, y pinta lo que se devuelve: {"texto": HTML de Telegram, "foto": URL o null,
-"botones": filas de {"texto", "boton"}}.
+"""Lo que contesta el bot de Telegram (app/telegram.py, que es quien lleva y trae los mensajes): {"texto": HTML de Telegram,
+"foto": URL o None, "botones": filas de {"texto", "boton"}}.
 
 Un botón lleva todo lo que hace falta para contestarlo («s|tt123|6|0»), así que no hay conversaciones que guardar. Cabe en
 los 64 bytes de Telegram porque las opciones van con su código corto (descargas.Opciones), que caduca a las dos horas.
@@ -18,6 +17,7 @@ MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "
 IDIOMAS = {"es": "español", "lat": "latino", "en": "inglés", "ja": "japonés", "ko": "coreano", "zh": "chino", "fr": "francés",
            "it": "italiano", "de": "alemán", "pt": "portugués", "ru": "ruso", "hi": "hindi", "th": "tailandés", "cs": "checo", "pl": "polaco", "nl": "neerlandés", "tr": "turco", "uk": "ucraniano", "hu": "húngaro"}
 SUBS = {"si": "✓ subs en español", "quiza": "puede traer subs en español", "no": "sin subs en español", "no_dice": "no dice si trae subs"}
+ORDENES = [("descargas", "Cómo van las descargas"), ("ayuda", "Qué se puede hacer")]
 AYUDA = ("Escribe el título de una película o una serie y elige.\n\n/descargas — cómo van las descargas\n\n"
          "Seguir series, pausar y quitar se hace desde el panel.")
 CADUCADO = "Ese botón ya no vale. Vuelve a buscar."

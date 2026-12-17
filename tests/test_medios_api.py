@@ -19,7 +19,7 @@ YML = """
 connections:
   qbittorrent: {url: 'http://127.0.0.1:1'}
 modules:
-  medios: {enabled: true, carpeta_peliculas: Pelis%s}
+  medios: {enabled: true, carpeta_peliculas: Pelis, telegram: true, telegram_usuarios: "8, 9"%s}
   terminal: {enabled: true}
 """
 SERIE = {"meta": {"name": "Pioneer One", "year": "2010–2011", "videos": [

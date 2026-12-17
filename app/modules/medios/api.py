@@ -19,7 +19,7 @@ from .opensubtitles import OpenSubtitles, SubsError
 from .parsers import FORMATOS, calidad, parecido, version
 from .perfiles import ESPANOL, decidir, en_idiomas, marcar, por_pais
 from .pool import Pool, ordenar, ordenar_solo
-from .bot import Bot
+from .bot import ORDENES, Bot
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
 from .seguidas import MAX as MAX_SEGUIDAS, Seguidas, etiqueta
 from .subtitulos import VIDEO, Post
@@ -567,14 +567,8 @@ def setup(ctx) -> APIRouter:
     charla = Bot(SimpleNamespace(buscar=buscar, titulo=titulo_de, opciones=opciones_bot, anadir=pedir_opcion, temporada=pedir_temporada,
                                  descargas=descargas, tarea=tarea, tengo=tengo), opts["idiomas"])
 
-    @r.post("/bot")
-    async def hablar_con_el_bot(request: Request):
-        """{"texto": lo que se ha escrito} o {"boton": el que se ha pulsado} → {"texto", "foto", "botones"} (bot.py)."""
-        b = await json_body(request)
-        texto, boton = b.get("texto"), b.get("boton")
-        if any(x is not None and (not isinstance(x, str) or len(x) > 500) for x in (texto, boton)):
-            raise HTTPException(400, "no válido")
-        return await charla.contesta(texto, boton)
+    if opts["telegram"] and ctx.telegram:
+        ctx.telegram.escuchar(charla.contesta, ORDENES, opts["telegram_usuarios"].replace(",", " ").split())
 
     @r.get("/estado")
     async def estado():

@@ -10,7 +10,7 @@ from typing import Mapping
 import yaml
 
 from . import connections as conns
-from .migrate import base_parts, rewrite
+from .migrate import base_parts, rewrite, telegram_bot
 from .modules import REGISTRY
 from .secrets import load_secrets
 
@@ -195,6 +195,7 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
             raise ConfigError("config.yml: tiene que ser un diccionario")
         raw = migrate_claude(p, raw, env.get("PANEL_DATA", "/data"))
         raw = base_parts(p, raw, env.get("PANEL_DATA", "/data"))
+        raw = telegram_bot(p, raw, env.get("PANEL_DATA", "/data"))
     top = {}
     for k, d in TOP_DEFAULTS.items():
         v = raw.get(k, d)

@@ -81,6 +81,8 @@ What the core offers in `ctx`: `cfg`, `ssh` (run commands on the host), `docker`
 
 - append to `ctx.hooks` an object with `async tick(n, now) -> [(text, url)]`: it runs every 30 s and each pair it
   returns is sent as a push notification;
+- use the panel's Telegram bot (`ctx.telegram`, the one in Conexiones) behind a switch of its own: `if ctx.telegram.listo`,
+  `await ctx.telegram.call("sendMessage", json={…})`; `escuchar(answer, commands, users)` makes it reply (one module only);
 - append to `ctx.busy_checks` a function returning why the panel must not restart now (or `None`);
 - put data for the interface in `ctx.info["weather"]` (it arrives in `/api/me`, readable as `panel.weather`);
 - leave an object for other modules (`ctx.backup = …`). Reading something no module left gives `None`, so

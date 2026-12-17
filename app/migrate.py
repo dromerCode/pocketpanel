@@ -97,3 +97,40 @@ def base_parts(path: Path, raw: dict, data_dir: str) -> dict:
     except Exception as e:  # noqa: BLE001 — sin poder escribir, vale solo en memoria
         log.warning("config.yml: no se pudo pasar al formato nuevo (%s: %s); vale solo en memoria", type(e).__name__, e)
     return out
+
+
+def telegram_bot(path: Path, raw: dict, data_dir: str) -> dict:
+    """El bot de Telegram era de Bolsa y ahora es una conexión del panel: su chat y su token pasan a `connections`."""
+    from .secrets import load_secrets, save_secrets
+    mods = raw.get("modules")
+    old = mods.get("stocks") if isinstance(mods, dict) else None
+    if not isinstance(old, dict) or "telegram_chat" not in old:
+        return raw
+    conns = raw.get("connections") if isinstance(raw.get("connections"), dict) else {}
+    chat = str(old["telegram_chat"] or "").strip()
+    new = {**conns, "telegram": {"chat": chat}} if chat and "telegram" not in conns else conns
+    out = {**raw, "modules": {**mods, "stocks": {k: v for k, v in old.items() if k != "telegram_chat"}}}
+    if new:
+        out["connections"] = new
+
+    def change(data) -> None:
+        from .config import yaml_safe
+        data["modules"]["stocks"].pop("telegram_chat", None)
+        if new is conns:
+            return
+        if isinstance(data.get("connections"), dict):
+            data["connections"]["telegram"] = yaml_safe(new["telegram"])
+        elif "connections" in data:
+            data["connections"] = yaml_safe(new)
+        else:
+            data.insert(list(data).index("modules"), "connections", yaml_safe(new))
+    try:
+        token = (load_secrets(data_dir).get("stocks") or {}).get("telegram_token")
+        if token:
+            if not (load_secrets(data_dir).get("telegram") or {}).get("token"):
+                save_secrets(data_dir, "telegram", {"token": token})
+            save_secrets(data_dir, "stocks", {}, clear={"telegram_token"})
+        rewrite(path, data_dir, "telegram", change)
+    except Exception as e:  # noqa: BLE001 — sin poder escribir, vale solo en memoria
+        log.warning("config.yml: no se pudo pasar al formato nuevo (%s: %s); vale solo en memoria", type(e).__name__, e)
+    return out

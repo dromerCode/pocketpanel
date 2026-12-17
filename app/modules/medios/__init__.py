@@ -36,6 +36,8 @@ def validate(m: dict) -> dict:
             raise ValueError(f"{k}: tiene que ser el nombre de una carpeta, sin barras")
     if any(c in m["categoria"] for c in "\\\n") or m["categoria"].startswith("/"):
         raise ValueError("categoria: nombre no válido")
+    if not re.match(r"[\d\s,]*\Z", m["telegram_usuarios"]):
+        raise ValueError("telegram_usuarios: son números, separados por comas")
     if not m["idiomas"]:
         raise ValueError("idiomas: marca al menos uno")
     for k in m["idiomas"]:
@@ -71,6 +73,10 @@ MODULE = Module(
         field("avisar_subs", "Avisar de los subtítulos de cada descarga", "bool", default=True, group="Avisos"),
         field("avisar_series", "Avisar de los capítulos nuevos de las series que sigues", "bool", default=True, group="Avisos"),
         field("avisar", "Avisar cuando un proveedor cae o vuelve", "bool", default=True, group="Avisos"),
+        field("telegram", "Buscar y descargar escribiéndole al bot", "bool", default=False, group="Telegram",
+              help="Con el bot de Ajustes generales → Conexiones. Solo te contesta a ti"),
+        field("telegram_usuarios", "Quién más puede usarlo", default="", group="Telegram",
+              help="Sus ID de Telegram, separados por comas. Si le escriben al bot, les dice el suyo"),
         field("categoria", "Categoría en qBittorrent", default="medios", required=True, group="Avanzado"),
         field("timeout", "Espera máxima por proveedor", "int", default=8, group="Avanzado", options=lista(5, 8, 12, 20, 30, u="s"),
               help="Cada proveedor puede tener la suya"),

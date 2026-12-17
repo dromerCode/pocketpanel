@@ -145,7 +145,7 @@ def test_save_keeps_secrets_out_of_config_and_api(tmp_path):
 def test_state_of_each(tmp_path):
     c, _, _ = make(tmp_path, "connections: {sonarr: {url: 'http://s'}}\n")
     st = {x["name"]: x["connected"] for x in c.get("/api/connections").json()}
-    assert st == {"qbittorrent": False, "sonarr": False, "radarr": False, "npm": False, "tmdb": False, "opensubtitles": False, "ntfy": True}  # a Sonarr le falta la clave
+    assert st == {"qbittorrent": False, "sonarr": False, "radarr": False, "npm": False, "tmdb": False, "opensubtitles": False, "telegram": False, "ntfy": True}  # a Sonarr le falta la clave
 
 
 @pytest.mark.parametrize("name, values, code", [

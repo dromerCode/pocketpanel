@@ -113,6 +113,19 @@ async def _opensubtitles(v: dict, http) -> None:
         raise ConnectionFailed(str(e)) from None
 
 
+async def _telegram(v: dict, http) -> None:
+    from .telegram import Telegram, TelegramError
+    t = Telegram(v["token"], v["chat"], http)
+    try:
+        await t.call("getMe")
+    except TelegramError as e:
+        raise ConnectionFailed("no acepta el token: ¿está bien copiado?" if e.codigo in (401, 404) else str(e)) from None
+    try:
+        await t.call("getChat", json={"chat_id": t.chat})
+    except TelegramError:
+        raise ConnectionFailed("el token va, pero no encuentra ese chat: escríbele algo al bot y revisa el ID") from None
+
+
 CONNECTIONS = {
     "qbittorrent": Connection(
         "↓", "qBittorrent", "Ver las descargas, pausarlas y añadir otras.", "Descargas e Indexador",
@@ -146,6 +159,11 @@ CONNECTIONS = {
          field("user", "Usuario", "secret", "Opcional: con tu cuenta se pueden bajar más al día"),
          field("pass", "Contraseña", "secret")],
         _opensubtitles, None, ("key",)),
+    "telegram": Connection(
+        "✈", "Telegram", "Tu bot: manda los avisos y contesta a lo que le escribas. Cada módulo tiene su interruptor.", "Bolsa e Indexador",
+        [field("token", "Token del bot", "secret", "El que te da @BotFather. Que no lo esté usando otro programa"),
+         field("chat", "Tu ID de Telegram", help="Un número; @userinfobot te lo dice. Antes, escríbele algo a tu bot")],
+        _telegram, None, ("token", "chat")),
     "ntfy": Connection(
         "✉", "ntfy", "Solo si usas tu propio servidor o temas protegidos: con ntfy.sh no hace falta nada.", "ntfy",
         [field("server", "Servidor", default="https://ntfy.sh"),
