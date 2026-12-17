@@ -19,7 +19,7 @@ from pathlib import Path
 from ...ssh import SSHError
 from ...base.downloads.downloads import DownloadsError
 from .opensubtitles import SubsError, hash_video
-from .parsers import ANIME, CAP, EPISODIO
+from .parsers import ANIME, episodios_de
 
 log = logging.getLogger("pocketpanel.medios")
 FILE = "descargas.json"
@@ -84,12 +84,10 @@ def hacen_falta(x: dict, p: dict) -> bool:
 
 def episodio_de(nombre: str, temporada: int | None) -> tuple[int, int] | None:
     """(temporada, episodio) de un archivo de un pack."""
-    n = re.sub(r"[._]", " ", posixpath.basename(nombre))
-    if m := EPISODIO.search(n):
-        return int(m[1] or m[4]), int(m[2] or m[5])
-    if m := CAP.search(n):
-        return int(m[1]), int(m[2])
-    if temporada and (m := ANIME.search(posixpath.splitext(n)[0] if "." in nombre else n)):
+    n = re.sub(r"[._]", " ", VIDEO.sub("", posixpath.basename(nombre)))
+    if x := episodios_de(n):
+        return x[:2]
+    if temporada and (m := ANIME.search(n)):
         return temporada, int(m[1])
     return None
 
@@ -105,9 +103,9 @@ def videos(archivos: list[dict], x: dict) -> list[dict]:
         return [{**m, "temporada": x.get("temporada"), "episodio": x.get("episodio")}]
     if x["tipo"] == "movie":
         return []  # una colección: no se sabe cuál es cada una
-    out = []
+    out, sabido = [], x.get("archivos") or {}
     for a in sorted(vs, key=lambda a: a["nombre"])[:MAX_VIDEOS]:
-        if ep := episodio_de(a["nombre"], x.get("temporada")):
+        if ep := sabido.get(a["nombre"]) or episodio_de(a["nombre"], x.get("temporada")):
             out.append({**a, "temporada": ep[0], "episodio": ep[1]})
     return out
 
@@ -180,21 +178,28 @@ class Post:
         tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
         os.replace(tmp, self.path)
 
-    def apuntar(self, x: dict) -> None:
-        """Se acaba de mandar a qBittorrent."""
+    def apuntar(self, x: dict, quiere: list | None = None, auto: bool = False, sustituye: str | None = None,
+                existia: bool = False) -> None:
+        """Se acaba de mandar a qBittorrent. `quiere`: de un pack, solo esos [(temporada, episodio)]; None, entero.
+        `auto`: lo ha elegido una serie que se sigue. `sustituye`: el hash del que se quita cuando este empiece a bajar."""
         o, t = x["opcion"], x["titulo"]
         self.d.pop(o["hash"], None)
         self.d[o["hash"]] = {
             "id": t["id"], "tipo": t["tipo"], "titulo": t["titulo"], "anio": t.get("anio"), "temporada": x["temporada"],
             "episodio": x["episodio"], "pack": o["pack"], "nombre": o["nombre"], "grupo": o.get("grupo"),
             "perfil": (x.get("perfil") or {}).get("id"), "original": (x.get("perfil") or {}).get("idioma_original"),
-            "estado": "bajando", "cuando": 0, "intentos": 0, "videos": {}, "detalle": ""}
+            "estado": "bajando", "cuando": 0, "intentos": 0, "videos": {}, "detalle": "", "poster": t.get("poster"),
+            # Lo que sigue lo lleva gestor.py. `eps`: los episodios que trae, en cuanto se sabe
+            "quiere": [list(e) for e in quiere] if quiere else None, "auto": auto, "sustituye": sustituye, "existia": existia,
+            "eps": [[x["temporada"], x["episodio"]]] if x["episodio"] is not None and not o["pack"] else None,
+            "pista": [o.get("archivo") or "", x["temporada"], x["episodio"]], "elegido": not o["pack"] or t["tipo"] == "movie"}
         self.guardar()
 
     def bajando(self, iid: str) -> list[tuple[int | None, int | None]]:
         """Lo que está en camino de un título: (temporada, episodio); sin episodio, la temporada entera."""
-        return [(x["temporada"], None if x["pack"] else x["episodio"]) for x in self.d.values()
-                if x["id"] == iid and x["estado"] == "bajando" and x["pack"] != "varias"]
+        return [tuple(e) for x in self.d.values() if x["id"] == iid and x["estado"] == "bajando"
+                for e in x.get("eps") or x.get("quiere")
+                or ([] if x["pack"] == "varias" else [(x["temporada"], None if x["pack"] else x["episodio"])])]
 
     def vista(self, h: str) -> dict | None:
         """{"estado", "detalle"} de los subtítulos de una descarga. None: no se añadió desde aquí."""
@@ -234,7 +239,7 @@ class Post:
                     self.guardar()
                 continue
             x["visto"] = True
-            if not t["done"] or t["state"] in OCUPADO:
+            if not t["done"] or t["state"] in OCUPADO or x.get("quiere") and not x["elegido"]:
                 continue
             try:
                 await self.procesar(h, x)

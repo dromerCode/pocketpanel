@@ -3,8 +3,8 @@
     <h1>Indexador</h1>
     <div id="med-ver" class="seg" role="group" aria-label="Qué ver">
       <button class="seg-btn active" data-ver="buscar">Buscar</button>
-      <button class="seg-btn" data-ver="proveedores">Proveedores</button>
       <button class="seg-btn" data-ver="descargas">Descargas</button>
+      <button class="seg-btn" data-ver="proveedores">Proveedores</button>
     </div>
     <button id="med-ajustes" class="icon-btn" aria-label="Ajustes del indexador" title="Carpetas, idiomas y avisos">⚙</button>
   </header>
@@ -12,8 +12,7 @@
     <div id="med-cols" class="med-cols" data-ver="buscar">
       <div class="med-main">
         <form id="med-form" class="med-form" role="search">
-          <input id="med-q" type="search" placeholder="Título de la película o la serie" aria-label="Qué buscas" autocomplete="off" spellcheck="false" maxlength="100" required>
-          <button class="btn btn-primary">Buscar</button>
+          <input id="med-q" type="search" placeholder="Título de la película o la serie" aria-label="Qué buscas" autocomplete="off" spellcheck="false" maxlength="100">
         </form>
         <div id="med-tipo" class="seg" role="group" aria-label="Qué buscar">
           <button class="seg-btn active" data-tipo="todo">Todo</button>
@@ -23,15 +22,18 @@
         <div id="med-body" class="med-body" aria-live="polite"></div>
       </div>
       <aside class="med-lado">
-        <div class="med-p-provs">
-          <h2 class="section-title">Proveedores</h2>
-          <div id="med-provs" class="med-provs"><p class="muted small">Cargando…</p></div>
-        </div>
-        <div class="med-p-desc">
-          <div id="med-seguidas"></div>
-          <h2 class="section-title">Descargas</h2>
+        <details class="med-sec" data-sec="descargas">
+          <summary><h2 class="section-title">Descargas</h2></summary>
           <div id="med-descargas"><p class="muted small">Cargando…</p></div>
-        </div>
+        </details>
+        <details class="med-sec" data-sec="proveedores">
+          <summary><h2 class="section-title">Proveedores</h2></summary>
+          <div id="med-provs" class="med-provs"><p class="muted small">Cargando…</p></div>
+        </details>
+        <details class="med-sec" data-sec="subtitulos">
+          <summary><h2 class="section-title">Subtítulos</h2></summary>
+          <div id="med-subs" class="med-provs"></div>
+        </details>
       </aside>
     </div>
   </div>

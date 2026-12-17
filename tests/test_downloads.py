@@ -256,7 +256,24 @@ async def test_files_of_a_torrent():
         return httpx.Response(200, json=[{"name": "a.mkv", "size": 9, "progress": 1, "priority": 1},
                                          {"name": "b.nfo", "size": 1, "progress": 1, "priority": 0}])
     q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
-    assert await q.archivos(H1) == ("/downloads/X", [{"nombre": "a.mkv", "tamano": 9, "bajado": True},
-                                                     {"nombre": "b.nfo", "tamano": 1, "bajado": False}])
+    assert await q.archivos(H1) == ("/downloads/X", [{"nombre": "a.mkv", "tamano": 9, "bajado": True, "indice": 0},
+                                                     {"nombre": "b.nfo", "tamano": 1, "bajado": False, "indice": 1}])
     with pytest.raises(DownloadsError, match="no encuentra"):
         await q.archivos("0" * 40)
+
+
+async def test_choose_files_and_remove():
+    vistas = []
+
+    def h(r):
+        vistas.append((r.url.path.rsplit("/", 1)[1], dict(httpx.QueryParams(r.content.decode()))))
+        return httpx.Response(200, text="Ok.")
+    q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    await q.add_magnet(make_magnet(H1), "c", "/d", parar=True)
+    await q.elegir_archivos(H1, [0, 3], False)
+    await q.elegir_archivos(H1, [], False)  # nada que hacer
+    await q.quitar(H1, True)
+    assert vistas[0][1]["stopCondition"] == "MetadataReceived"
+    assert vistas[1:] == [("filePrio", {"hash": H1, "id": "0|3", "priority": "0"}), ("delete", {"hashes": H1, "deleteFiles": "true"})]
+    with pytest.raises(DownloadsError):
+        await q.quitar("all", True)

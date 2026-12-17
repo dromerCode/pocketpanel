@@ -1,7 +1,9 @@
-"""Series que se siguen: cuando sale un capítulo nuevo se busca y se manda solo a qBittorrent (data/medios/seguidas.json).
+"""Series que se siguen (data/medios/seguidas.json): de las temporadas elegidas, se descarga solo lo que falte.
 
-Solo lo que se emita desde que se empieza a seguir. El primer día se espera a una opción con subtítulos en español
-confirmados (en versión original); después vale la mejor que haya. Si en 30 días no aparece, se avisa y se deja."""
+- Qué temporadas, y si también las que salgan nuevas, se elige al seguirla. También si se quiere lo que ya ha salido o solo
+  lo que salga desde entonces.
+- Lo que ya se tiene o está en camino no se pide. Lo que se tuvo y se ha borrado, tampoco: se supone que ya se ha visto.
+- Si un torrent elegido no sirve o se atasca, se busca otro. Si en 30 días no hay ninguno, se avisa y se deja."""
 import asyncio
 import json
 import logging
@@ -14,6 +16,7 @@ log = logging.getLogger("pocketpanel.medios")
 HORA, DIA = 3600, 86400
 MAX = 100
 RENDIRSE = 30 * DIA
+MAX_MALOS = 100
 
 
 def momento(fecha) -> float | None:
@@ -29,15 +32,16 @@ def etiqueta(temporada: int, episodio: int) -> str:
 
 
 class Seguidas:
-    """`titulo(id)` da la serie con sus episodios; `tengo(t)`, los que ya están; `poner(t, temporada, episodio, idioma, edad)`
-    manda la mejor opción y devuelve su nombre, o None si aún no hay ninguna que valga."""
-    def __init__(self, data_dir: str, titulo, tengo, poner, clock=time.time):
+    """`titulo(id)` da la serie con sus episodios; `tengo(t)`, los que ya están o vienen de camino; `atascados(id)`, los que
+    se eligieron solos y no avanzan: [(hash, [(temporada, episodio)])]. `poner(t, temporada, episodios, **más)` manda la mejor
+    opción del primero, con los demás que traiga, y devuelve {"nombre", "episodios"}, o None si no hay ninguna que valga."""
+    def __init__(self, data_dir: str, titulo, tengo, atascados, poner, clock=time.time):
         self.path = Path(data_dir) / "medios" / "seguidas.json"
-        self.titulo, self.tengo, self.poner, self.clock = titulo, tengo, poner, clock
+        self.titulo, self.tengo, self.atascados, self.poner, self.clock = titulo, tengo, atascados, poner, clock
         self.avisos: list[str] = []
         self.tarea: asyncio.Task | None = None
         try:
-            self.d = {k: v for k, v in json.loads(self.path.read_text()).items() if isinstance(v, dict) and "desde" in v}
+            self.d = {k: v for k, v in json.loads(self.path.read_text()).items() if isinstance(v, dict) and "temporadas" in v}
         except (OSError, ValueError, AttributeError):
             self.d = {}
 
@@ -47,10 +51,15 @@ class Seguidas:
         tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
         os.replace(tmp, self.path)
 
-    def seguir(self, t: dict, idioma: str) -> None:
-        viejo = self.d.get(t["id"], {})
-        self.d[t["id"]] = {"titulo": t["titulo"], "desde": self.clock(), "hechos": [], **viejo, "idioma": idioma, "cuando": 0,
-                           "proximo": self._proximo(t), "buscando": viejo.get("buscando", [])}
+    def seguir(self, t: dict, temporadas: list[int], nuevas: bool, idioma: str, faltan: bool) -> None:
+        """`faltan`: también lo que ya ha salido y no se tiene. Si no, lo que haya salido se da por hecho."""
+        ahora, viejo = self.clock(), self.d.get(t["id"], {})
+        salidos = [] if faltan else [etiqueta(a, b) for a, b, c in self._episodios(t, temporadas) if c and c <= ahora]
+        s = {"titulo": t["titulo"], "poster": t.get("poster"), "idioma": idioma, "temporadas": sorted(temporadas), "nuevas": nuevas,
+             "hasta": max((x["temporada"] for x in t["temporadas"]), default=0), "malos": [], "intentos": {}, "buscando": [],
+             "hechos": [] if faltan else sorted({*viejo.get("hechos", []), *salidos}), "cuando": 0}
+        s["proximo"] = self._proximo(t, s)
+        self.d[t["id"]] = s
         self.guardar()
 
     def dejar(self, iid: str) -> bool:
@@ -59,59 +68,106 @@ class Seguidas:
         self.guardar()
         return True
 
-    def _episodios(self, t: dict):
-        return [(s["temporada"], e["episodio"], momento(e["fecha"])) for s in t["temporadas"] if s["temporada"] for e in s["episodios"]]
+    def devolver(self, iid: str, eps: list, malo: str) -> None:
+        """Un torrent no traía esos episodios: se buscan en otro, ya."""
+        if s := self.d.get(iid):
+            fuera = {etiqueta(a, b) for a, b in eps}
+            s.update(hechos=[e for e in s["hechos"] if e not in fuera], malos=[*s["malos"], malo][-MAX_MALOS:], cuando=0)
+            self.guardar()
 
-    def _proximo(self, t: dict) -> dict | None:
-        x = min(((c, s, e) for s, e, c in self._episodios(t) if c and c > self.clock()), default=None)
+    def mirar_ya(self, iid: str) -> None:
+        if s := self.d.get(iid):
+            s["cuando"] = 0
+
+    @staticmethod
+    def _episodios(t: dict, temporadas) -> list[tuple[int, int, float | None]]:
+        return [(x["temporada"], e["episodio"], momento(e["fecha"])) for x in t["temporadas"] if x["temporada"] in temporadas for e in x["episodios"]]
+
+    def _proximo(self, t: dict, s: dict) -> dict | None:
+        ts = {x["temporada"] for x in t["temporadas"] if x["temporada"] in s["temporadas"] or s["nuevas"] and x["temporada"] > s["hasta"]}
+        x = min(((c, a, b) for a, b, c in self._episodios(t, ts) if c and c > self.clock()), default=None)
         return {"episodio": etiqueta(x[1], x[2]), "cuando": x[0]} if x else None
 
     def vista(self) -> list[dict]:
-        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "idioma", "proximo", "buscando")}} for k, s in self.d.items()),
-                      key=lambda s: ((s["proximo"] or {}).get("cuando") or 9e12, s["titulo"]))
+        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando")}}
+                       for k, s in self.d.items()), key=lambda s: ((s["proximo"] or {}).get("cuando") or 9e12, s["titulo"]))
 
     async def tick(self, now: float) -> list[str]:
         """Cada 30 s. Buscar va aparte: hay que esperar a los proveedores."""
         avisos, self.avisos = self.avisos, []
+        self.empezar(now)
+        return avisos
+
+    def empezar(self, now: float) -> None:
         toca = [k for k, s in self.d.items() if s["cuando"] <= now]
         if toca and (self.tarea is None or self.tarea.done()):
             self.tarea = asyncio.create_task(self.mirar(toca))
-        return avisos
 
     async def mirar(self, ids: list[str]) -> None:
         for iid in ids:
             if not (s := self.d.get(iid)):
                 continue
+            s["cuando"] = self.clock() + HORA  # si falla. Antes de empezar: lo que cambie mientras tanto lo pone a 0
+            antes = s["cuando"]
             try:
-                await self._una(iid, s)
+                espera = await self._una(iid, s)
+                if s["cuando"] == antes:
+                    s["cuando"] = self.clock() + espera
             except Exception as e:  # noqa: BLE001 — una serie que falla no para a las demás
                 log.warning("serie seguida %s: %s", iid, type(e).__name__)
-                s["cuando"] = self.clock() + HORA
-            if iid in self.d:  # la pueden haber dejado de seguir mientras tanto
+            if self.d.get(iid) is s:  # la pueden haber dejado, o cambiado, mientras tanto
                 self.guardar()
 
-    async def _una(self, iid: str, s: dict) -> None:
+    async def _una(self, iid: str, s: dict) -> float:
         t, ahora = await self.titulo(iid), self.clock()
-        s["proximo"] = self._proximo(t)
-        nuevos = [(a, b, c) for a, b, c in self._episodios(t) if c and s["desde"] < c <= ahora and etiqueta(a, b) not in s["hechos"]]
-        tengo = await self.tengo(t) if nuevos else set()
-        esperan, edades = [], []
-        for a, b, c in nuevos:  # de uno en uno: el ritmo de cada proveedor lo marca su límite por minuto
-            ep, edad = etiqueta(a, b), ahora - c
+        s["proximo"] = self._proximo(t, s)
+        if s["nuevas"]:
+            s["temporadas"] = sorted({*s["temporadas"], *(x["temporada"] for x in t["temporadas"] if x["temporada"] > s["hasta"])})
+            s["hasta"] = max([s["hasta"], *(x["temporada"] for x in t["temporadas"])])
+        tengo = await self.tengo(t)
+        faltan: dict[int, list[tuple[int, float]]] = {}
+        for a, b, c in self._episodios(t, s["temporadas"]):
+            ep = etiqueta(a, b)
             if (a, b) in tengo:
-                s["hechos"].append(ep)
-            elif nombre := await self.poner(t, a, b, s["idioma"], edad):
-                s["hechos"].append(ep)
-                self.avisos.append(f"{t['titulo']} {ep}: ha salido y se está descargando ({nombre})")
-            elif edad > RENDIRSE:
-                s["hechos"].append(ep)
-                self.avisos.append(f"{t['titulo']} {ep}: salió hace un mes y no hay ninguna opción en tus idiomas. Dejo de buscarlo")
-            else:
-                esperan.append(ep)
-                edades.append(edad)
+                if ep not in s["hechos"]:
+                    s["hechos"].append(ep)
+                s["intentos"].pop(ep, None)
+            elif c and c <= ahora and ep not in s["hechos"]:
+                faltan.setdefault(a, []).append((b, ahora - c))
+        esperan, edades, puestos = [], [], []
+        for a, xs in faltan.items():
+            while xs:
+                b, edad = xs[0]
+                if self.d.get(iid) is not s:
+                    return HORA
+                r = await self.poner(t, a, [n for n, _ in xs], idioma=s["idioma"], edad=edad, malos=s["malos"])
+                if r:
+                    suyos = [etiqueta(a, n) for n in r["episodios"]]
+                    s["hechos"] += suyos
+                    puestos += suyos
+                    xs = [x for x in xs if x[0] not in r["episodios"]]
+                    self.guardar()
+                    continue
+                ep = etiqueta(a, b)
+                if ahora - s["intentos"].setdefault(ep, ahora) > RENDIRSE:
+                    s["hechos"].append(ep)
+                    del s["intentos"][ep]
+                    self.avisos.append(f"{t['titulo']} {ep}: llevo un mes buscando y no hay ninguna opción en tus idiomas. Lo dejo")
+                else:
+                    esperan.append(ep)
+                    edades.append(edad)
+                xs = xs[1:]
+        if puestos:
+            self.avisos.append(f"{t['titulo']}: descargando {', '.join(puestos)}")
         s["buscando"] = esperan
-        if esperan:
-            espera = HORA if min(edades) < 3 * DIA else DIA / 2
-        else:
-            espera = min(DIA / 2, max(HORA, (s["proximo"]["cuando"] - ahora + HORA) if s["proximo"] else DIA / 2))
-        s["cuando"] = ahora + espera
+        for h, eps in await self.atascados(iid):
+            a = eps[0][0]
+            r = await self.poner(t, a, [n for x, n in eps if x == a], idioma=s["idioma"], edad=RENDIRSE, malos=[*s["malos"], h], sustituye=h)
+            if r:
+                s["malos"] = [*s["malos"], h][-MAX_MALOS:]
+                self.avisos.append(f"{t['titulo']} {', '.join(etiqueta(a, n) for n in r['episodios'])}: estaba parado, lo cambio por {r['nombre']}")
+            else:
+                edades.append(RENDIRSE)
+        if esperan or edades:
+            return HORA if min(edades) < 3 * DIA else DIA / 2
+        return min(DIA / 2, max(HORA, s["proximo"]["cuando"] - ahora + HORA)) if s["proximo"] else DIA / 2

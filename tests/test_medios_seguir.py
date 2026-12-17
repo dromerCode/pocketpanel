@@ -1,0 +1,449 @@
+"""Medios: seguir temporadas. Cada caso, de punta a punta, con un qBittorrent de mentira que se porta como el de verdad:
+no sabe qué archivos trae un magnet hasta que alguien se lo dice, y entonces se para si se le ha pedido."""
+import time
+from datetime import datetime, timezone
+from urllib.parse import parse_qs
+
+import httpx
+import pytest
+
+from app.base.downloads.downloads import DownloadsError
+from app.modules.medios.gestor import PARADO, SIN_METADATOS, episodios_en
+from app.modules.medios.parsers import episodios_de, es_pack
+from app.modules.medios.seguidas import DIA, HORA
+from tests.medios_fakes import MB, Reloj, stream
+from tests.test_medios_api import bot, con_torrentio, panel  # noqa: F401 — fixture
+from tests.test_medios_biblioteca import SSH, video
+
+IID = "tt7654321"
+
+
+@pytest.mark.parametrize("nombre, esperado", [
+    ("Mi Serie [HDTV 720p][Cap.604]", (6, 4, 4)), ("Mi Serie - Temporada 6 [HDTV 720p][Cap.601_608]", (6, 1, 8)),
+    ("Mi serie (Other) 6X6 HDTV XviD Castellano", (6, 6, 6)), ("Mi.Serie.S06E01-02-03.1080p.WEB-DL", (6, 1, 3)),
+    ("Mi Serie S06E02 - 1080p", (6, 2, 2)), ("Mi Serie S06E02-720p", (6, 2, 2)), ("Mi Serie S01E01-E10", (1, 1, 10)),
+    ("Mi Serie S01E01E02 x264", (1, 1, 2)), ("Mi Serie 1x01 - 1x08", (1, 1, 8)), ("Mi Serie S01E01-S01E04", (1, 1, 4)),
+    ("Mi Serie S06 1080p", None), ("Mi Serie 1920x1080 x264", None), ("Mi.Serie.S01E1-6 of 6", (1, 1, 6))])
+def test_episodes_in_a_name(nombre, esperado):
+    assert episodios_de(nombre) == esperado
+    assert es_pack(nombre) == ("temporada" if not esperado or esperado[2] > esperado[1] else None)
+
+
+def test_a_pack_numbered_another_way():
+    fs = [{"nombre": f"[G] X - {n}.mkv"} for n in (28, 29, 30)]
+    x = {"temporada": 2, "pista": ["[G] X - 29.mkv", 2, 1]}
+    assert episodios_en(fs, x) == {"[G] X - 29.mkv": (2, 1), "[G] X - 30.mkv": (2, 2)}
+
+
+class QB:
+    def __init__(self, disco):
+        self.disco, self.ts, self.trae, self.mudos, self.caido, self.fallos = disco, {}, {}, set(), False, 0
+
+    def _esta(self):
+        if self.caido:
+            raise DownloadsError("qBittorrent no responde")
+
+    async def add_magnet(self, magnet, category="", savepath="", parar=False):
+        self._esta()
+        h = parse_qs(magnet[8:])["xt"][0][9:]
+        if h in self.ts:
+            raise DownloadsError("seguramente ya lo tiene")
+        self.ts[h] = {"hash": h, "name": parse_qs(magnet[8:])["dn"][0], "state": "metaDL", "paused": False, "progress": 0, "done": False,
+                      "dl": 0, "eta": None, "size": 1, "_dir": savepath, "_parar": parar, "_prio": {}}
+
+    def conecta(self):
+        """Alguien contesta: los que esperaban saben ya qué traen."""
+        for h, t in self.ts.items():
+            if t["state"] == "metaDL" and h not in self.mudos:
+                t.update(state="stoppedDL" if t["_parar"] else "downloading", paused=t["_parar"])
+
+    def baja(self, h, p=1.0):
+        t = self.ts[h]
+        assert t["state"] in ("downloading", "stalledDL"), t["state"]
+        t.update(progress=p, done=p >= 1, state="uploading" if p >= 1 else "downloading")
+        for i, n in enumerate(self.trae[h]):
+            if t["_prio"].get(i, 1):
+                video(self.disco, f"{t['_dir'].removeprefix('/downloads/')}/{n}")
+
+    async def torrents(self, category=None):
+        self._esta()
+        return [dict(t) for t in self.ts.values()]
+
+    async def archivos(self, h):
+        t = self.ts[h]
+        fs = [] if t["state"] == "metaDL" else self.trae[h]
+        return t["_dir"], [{"nombre": n, "tamano": 300 * MB, "indice": i, "bajado": t["done"] and t["_prio"].get(i, 1) != 0} for i, n in enumerate(fs)]
+
+    async def elegir_archivos(self, h, indices, si):
+        self.ts[h]["_prio"].update(dict.fromkeys(indices, int(si)))
+
+    async def set_paused(self, h, p):
+        self.ts[h].update(paused=p, state="stoppedDL" if p else "downloading")
+
+    async def quitar(self, h, archivos):
+        t = self.ts.pop(h)
+        for n in self.trae.get(h, []) if archivos else []:
+            (self.disco / t["_dir"].removeprefix("/downloads/") / n).unlink(missing_ok=True)
+
+    def elegidos(self, h):
+        return [n for i, n in enumerate(self.trae[h]) if self.ts[h]["_prio"].get(i, 1)]
+
+
+class Casa:
+    """El panel con una serie: la temporada 5 entera y la 6 con cuatro episodios fuera y el quinto, mañana."""
+    def __init__(self, p, tmp_path):
+        self.p, self.disco, self.reloj = p, tmp_path / "v", Reloj(time.time())
+        self.disco.mkdir()
+        self.qb = p.ctx.downloads_qbit = QB(self.disco)
+        p.ctx.ssh.run = SSH().run
+        p.ctx.cfg.mod("medios").update(carpeta_base="/downloads", carpeta_host=str(self.disco), subtitulos=False)
+        self.hook = next(h for h in p.ctx.hooks if hasattr(h, "seguidas"))
+        self.s, self.g = self.hook.seguidas, self.hook.gestor
+        self.s.clock = self.g.clock = self.g.biblio.clock = self.reloj
+        self.fechas = {(5, 1): -300, (5, 2): -300, (6, 1): -20, (6, 2): -20, (6, 3): -15, (6, 4): -8, (6, 5): 1}
+        self.hay = {}
+        cine = p.addons.respuestas["v3-cinemeta"]
+        p.addons.respuestas["v3-cinemeta"] = lambda r: httpx.Response(200, json=self.meta()) if IID in r.url.path else cine(r)
+        con_torrentio(p, self.streams)
+        p.portal.call(self.sin_cache)
+
+    async def sin_cache(self):
+        """Los proveedores y el catálogo se preguntan cada vez: aquí pasan días en un momento."""
+        self.hook.pool._cache.clear()
+        self.s.titulo.__closure__[0].cell_contents._cache.clear()
+
+    def meta(self):
+        f = {k: datetime.fromtimestamp(self.base + d * DIA, timezone.utc).isoformat() for k, d in self.fechas.items()}
+        return {"meta": {"name": "Mi Serie", "year": "2020", "country": "Spain",
+                         "videos": [{"season": s, "episode": e, "name": "x", "released": x} for (s, e), x in f.items()]}}
+
+    base = time.time()
+
+    def streams(self, r):
+        s, e = r.url.path.split(":")[1], r.url.path.split(":")[2].split(".")[0]
+        return httpx.Response(200, json={"streams": self.hay.get((int(s), int(e)), [])})
+
+    def ofrece(self, letra, nombre, trae, eps, seeds=50):
+        """Un torrent: sale al buscar esos episodios, y dentro trae esos archivos."""
+        h = letra * 40
+        self.qb.trae[h] = trae
+        for ep in eps:
+            suyo = next((n for n in trae if (x := episodios_de(n)) and x[:2] == ep), trae[0])
+            x = stream(h, f"{nombre} Castellano\n{suyo}", seeds)
+            self.hay.setdefault(ep, []).append(x)
+        return h
+
+    def seguir(self, estado=200, **b):
+        r = self.p.put(f"/api/medios/seguidas/{IID}", json={"temporadas": [6], "nuevas": False, "faltan": True, **b})
+        assert r.status_code == estado, r.text
+
+    def tengo(self, *eps):
+        for s, e in eps:
+            video(self.disco, f"Series/Mi Serie/Season {s:02d}/Mi.Serie.S{s:02d}E{e:02d}.mkv")
+
+    async def _pasa(self, segundos):
+        self.reloj.t += segundos
+        await self.sin_cache()
+        avisos = []
+        for _ in range(4):  # lo que hace uno da trabajo al otro
+            for x in (self.s, self.g):
+                avisos += await x.tick(self.reloj.t)
+                if x.tarea:
+                    await x.tarea
+            self.qb.conecta()
+        return avisos + await self.s.tick(-1) + await self.g.tick(self.reloj.t)
+
+    def pasa(self, segundos=0):
+        return self.p.portal.call(self._pasa, segundos)
+
+    @property
+    def bajando(self):
+        return {h[0]: self.qb.elegidos(h) if h in self.qb.trae and t["state"] != "metaDL" else None for h, t in self.qb.ts.items()}
+
+    @property
+    def buscando(self):
+        return self.s.d[IID]["buscando"]
+
+
+@pytest.fixture
+def casa(panel, tmp_path):  # noqa: F811
+    return Casa(panel, tmp_path)
+
+
+def cap(n, s=6):
+    return f"Mi.Serie.S{s:02d}E{n:02d}.mkv"
+
+
+def test_only_that_season_and_only_what_is_missing(casa):
+    casa.tengo((6, 1), (6, 2))
+    for n in (1, 2, 3, 4):
+        casa.ofrece(str(n), f"Mi Serie [HDTV 1080p][Cap.60{n}]", [f"Mi Serie [HDTV 1080p][Cap.60{n}].mkv", "web.url"], [(6, n)])
+    casa.ofrece("5", "Mi.Serie.S05E01", [cap(1, 5)], [(5, 1)])
+    casa.seguir()
+    avisos = casa.pasa()
+    assert set(casa.bajando) == {"3", "4"} and casa.buscando == []  # ni la quinta, ni lo que ya está
+    assert avisos == ["Mi Serie: descargando 6x03, 6x04"]
+    casa.ofrece("6", "Mi.Serie.S06E05", [cap(5)], [(6, 5)])
+    assert casa.pasa(HORA) == []
+    casa.pasa(DIA)
+    assert set(casa.bajando) == {"3", "4", "6"}  # el que salía mañana
+
+
+def test_a_season_pack_gives_only_what_is_missing(casa):
+    casa.tengo((6, 1), (6, 2))
+    h = casa.ofrece("a", "Mi.Serie.S06.1080p", [*(f"S6/{cap(n)}" for n in (1, 2, 3, 4)), "S6/Subs/x.srt", "S6/web.url"], [(6, n) for n in (1, 2, 3, 4)])
+    casa.seguir()
+    casa.pasa()
+    assert casa.bajando == {"a": [f"S6/{cap(3)}", f"S6/{cap(4)}", "S6/Subs/x.srt"]} and casa.qb.ts[h]["state"] == "downloading"
+    d = casa.p.get("/api/medios/descargas").json()["titulos"][0]
+    assert d["descargas"][0]["episodios"] == [[6, 3], [6, 4]] and d["siguiendo"]["temporadas"] == [6]
+    casa.qb.baja(h)
+    casa.pasa(HORA)
+    assert casa.p.portal.call(casa.s.tengo, {"id": IID, "tipo": "series", "titulo": "Mi Serie", "temporadas": []}) == {(6, n) for n in (1, 2, 3, 4)}
+    # El siguiente capítulo viene en ese mismo torrent: se le pide también, sin soltar lo demás
+    casa.hay[6, 5], casa.qb.trae[h] = casa.hay[6, 4], [*casa.qb.trae[h], f"S6/{cap(5)}"]
+    casa.qb.ts[h]["_prio"][6] = 0
+    casa.pasa(DIA)
+    assert casa.bajando["a"][:2] == [f"S6/{cap(3)}", f"S6/{cap(4)}"] and f"S6/{cap(5)}" in casa.bajando["a"]
+
+
+def test_a_range_covers_what_it_says_and_the_rest_comes_from_others(casa):
+    casa.ofrece("a", "Mi.Serie.S06E01-02-03.1080p", [cap(n) for n in (1, 2, 3)], [(6, 1), (6, 2), (6, 3)], 147)
+    casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.602]", [cap(2)], [(6, 2)])
+    casa.ofrece("c", "Mi serie 6X4 HDTV", [cap(4)], [(6, 4)])
+    casa.seguir()
+    casa.pasa()
+    assert casa.bajando == {"a": [cap(1), cap(2), cap(3)], "c": [cap(4)]}
+
+
+def test_a_pack_that_lacks_one_is_completed_with_another(casa):
+    casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(1), cap(2), cap(3)], [(6, n) for n in (1, 2, 3, 4)])
+    casa.ofrece("c", "Mi.Serie.S06E04.720p", [cap(4)], [(6, 4)], 9)
+    casa.seguir()
+    casa.pasa()
+    assert casa.bajando == {"a": [cap(1), cap(2), cap(3)], "c": [cap(4)]}
+
+
+def test_a_pack_that_is_something_else_is_dropped(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    casa.ofrece("a", "Mi.Serie.S06.1080p", ["Otra cosa.mkv"], [(6, 4)], 900)
+    casa.seguir()
+    casa.pasa()
+    assert casa.bajando == {} and casa.buscando == ["6x04"]
+    casa.ofrece("c", "Mi.Serie.S06E04.720p", [cap(4)], [(6, 4)], 9)
+    casa.pasa(13 * HORA)
+    assert set(casa.bajando) == {"c"} and casa.buscando == []
+
+
+def test_only_new_ones_if_asked(casa):
+    casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(n) for n in (1, 2, 3, 4)], [(6, n) for n in (1, 2, 3, 4)])
+    casa.seguir(faltan=False)
+    casa.pasa()
+    assert casa.bajando == {}
+    casa.ofrece("6", "Mi.Serie.S06E05", [cap(5)], [(6, 5)])
+    casa.pasa(DIA + HORA)
+    assert set(casa.bajando) == {"6"}
+
+
+def test_new_seasons_only_if_asked(casa):
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.ofrece("7", "Mi.Serie.S07E01", [cap(1, 7)], [(7, 1)])
+    casa.seguir()
+    casa.pasa()
+    casa.fechas[7, 1] = 0
+    casa.pasa(13 * HORA)
+    assert casa.bajando == {}
+    del casa.fechas[7, 1]
+    casa.pasa()
+    casa.p.delete(f"/api/medios/seguidas/{IID}")
+    casa.seguir(temporadas=[], nuevas=True)
+    casa.pasa()
+    casa.fechas[7, 1] = 0
+    casa.pasa(13 * HORA)
+    assert set(casa.bajando) == {"7"} and casa.s.d[IID]["temporadas"] == [7]
+
+
+def test_what_was_watched_and_deleted_does_not_come_back(casa):
+    h = casa.ofrece("4", "Mi.Serie.S06E04", [cap(4)], [(6, 4)])
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    casa.seguir()
+    casa.pasa()
+    casa.qb.baja(h)
+    casa.pasa(HORA)
+    assert casa.p.delete(f"/api/medios/descargas/{h}?archivos=true").status_code == 200
+    assert not list(casa.disco.rglob("*E04*"))
+    (casa.disco / "Series/Mi Serie/Season 06" / cap(1)).unlink()
+    casa.pasa(2 * DIA)
+    assert casa.bajando == {}
+    casa.seguir()  # pedirlo otra vez, sí
+    casa.pasa()
+    assert set(casa.bajando) == {"4"} and casa.buscando == ["6x01", "6x05"]
+
+
+def test_something_downloaded_by_hand_is_not_repeated(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    casa.ofrece("a", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)])
+    casa.ofrece("b", "Mi.Serie.S06E04.720p", [cap(4)], [(6, 4)], 900)
+    o = casa.p.get("/api/medios/opciones", params={"tipo": "series", "id": IID, "temporada": 6, "episodio": 4}).json()["opciones"][1]
+    assert casa.p.post("/api/medios/anadir", json={"opcion": o["opcion"]}).status_code == 200
+    casa.seguir()
+    casa.pasa()
+    assert set(casa.bajando) == {"b"}
+
+
+def test_one_that_stops_is_changed_for_another(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    a = casa.ofrece("a", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)])
+    casa.seguir()
+    casa.pasa()
+    casa.qb.baja(a, 0.4)
+    casa.pasa(HORA)
+    assert casa.pasa(PARADO + HORA) == [] and set(casa.bajando) == {"a"}  # no hay otro: se deja, y se sigue mirando
+    b = casa.ofrece("b", "Mi.Serie.S06E04.720p", ["otro.S06E04.mkv"], [(6, 4)])
+    assert any("estaba parado" in x for x in casa.pasa(13 * HORA))
+    assert set(casa.bajando) == {"a", "b"}  # el viejo no se quita hasta que el nuevo se mueve
+    casa.qb.baja(b, 0.1)
+    casa.pasa(60)
+    assert set(casa.bajando) == {"b"} and not list(casa.disco.rglob(cap(4)))
+
+
+def test_nobody_has_it(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    a = casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(4)], [(6, 4)], 90)
+    casa.ofrece("b", "Mi.Serie.S06E04.720p", ["b.S06E04.mkv"], [(6, 4)], 9)
+    casa.qb.mudos.add(a)
+    casa.seguir()
+    casa.pasa()
+    casa.pasa(60)
+    assert casa.bajando == {"a": None}
+    casa.pasa(SIN_METADATOS + 60)
+    assert casa.bajando == {"a": None, "b": ["b.S06E04.mkv"]}
+
+
+def test_paused_by_hand_is_not_stuck(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    a = casa.ofrece("a", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)])
+    casa.ofrece("b", "Mi.Serie.S06E04.720p", [cap(4)], [(6, 4)], 9)
+    casa.seguir()
+    casa.pasa()
+    assert casa.p.put(f"/api/medios/descargas/{a}", json={"pausa": True}).status_code == 200
+    casa.pasa(HORA)
+    casa.pasa(5 * DIA)
+    assert set(casa.bajando) == {"a"}
+
+
+def test_nothing_anywhere_gives_up_after_a_month(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    casa.seguir()
+    casa.pasa()
+    casa.fechas.pop((6, 5))
+    assert casa.buscando == ["6x04"] and casa.pasa(29 * DIA) == []
+    assert "Lo dejo" in casa.pasa(2 * DIA)[0] and casa.buscando == [] and casa.pasa(2 * DIA) == []
+
+
+def test_qbittorrent_down_is_retried(casa):
+    casa.tengo((6, 1), (6, 2), (6, 3))
+    casa.ofrece("a", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)])
+    casa.seguir()
+    casa.qb.caido = True
+    casa.pasa()
+    casa.qb.caido = False
+    casa.pasa(HORA)
+    assert set(casa.bajando) == {"a"}
+
+
+@pytest.mark.parametrize("roto", ["ssh", "disco"])
+def test_if_the_library_cannot_be_read_nothing_is_downloaded(casa, roto):
+    from app.ssh import SSHError
+
+    async def cae(*a, **k):
+        raise SSHError("x")
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(n) for n in (1, 2, 3, 4)], [(6, n) for n in (1, 2, 3, 4)])
+    bien = casa.p.ctx.ssh.run
+    if roto == "ssh":
+        casa.p.ctx.ssh.run = cae
+    else:
+        casa.disco.rename(casa.disco.with_name("otro"))
+    casa.seguir()
+    casa.pasa()
+    assert casa.bajando == {}
+    casa.p.ctx.ssh.run = bien
+    if roto == "disco":
+        casa.disco.with_name("otro").rename(casa.disco)
+    casa.pasa(HORA + 1)
+    assert casa.bajando == {} and casa.buscando == []
+
+
+# --- a mano -------------------------------------------------------------------------------------------------------
+
+def opciones(casa, ep=None):
+    return casa.p.get("/api/medios/opciones", params={"tipo": "series", "id": IID, "temporada": 6, **({"episodio": ep} if ep else {})}).json()
+
+
+def test_by_hand_one_episode_of_a_pack_or_the_missing_ones(casa):
+    casa.tengo((6, 1))
+    casa.ofrece("a", "Mi.Serie.S06.1080p", [cap(n) for n in (1, 2, 3, 4)], [(6, n) for n in (1, 2, 3, 4)])
+    casa.ofrece("c", "Mi.Serie.S06E01-02.1080p", [cap(1), cap(2)], [(6, 1), (6, 2)])
+    r = opciones(casa)
+    assert r["faltan"] == [2, 3, 4] and [o["nombre"][:13] for o in r["opciones"]] == ["Mi.Serie.S06."]  # «E01-02» no es la temporada
+    o = opciones(casa, 3)["opciones"][0]["opcion"]
+    u = "/api/medios/anadir"
+    assert casa.p.post(u, json={"opcion": o}).status_code == 409 and casa.p.post(u, json={"opcion": o, "solo": "x"}).status_code == 400
+    assert casa.p.post(u, json={"opcion": o, "solo": "este"}).status_code == 200
+    casa.pasa()
+    assert casa.bajando == {"a": [cap(3)]}
+    assert casa.p.post(u, json={"opcion": r["opciones"][0]["opcion"], "solo": "faltan"}).status_code == 200  # el mismo torrent
+    casa.pasa()
+    assert casa.bajando == {"a": [cap(2), cap(3), cap(4)]} or casa.bajando == {"a": [cap(3)]}
+
+
+def test_by_hand_changing_one_you_have_waits_for_the_new_one(casa):
+    a = casa.ofrece("a", "Mi.Serie.S06E04.720p", ["a.S06E04.mkv"], [(6, 4)], 90)
+    b = casa.ofrece("b", "Mi.Serie.S06E04.1080p", ["b.S06E04.mkv"], [(6, 4)], 80)
+    ops = {o["calidad"]: o["opcion"] for o in opciones(casa, 4)["opciones"]}
+    casa.p.post("/api/medios/anadir", json={"opcion": ops["720p"]})
+    casa.pasa()
+    casa.qb.baja(a)
+    casa.pasa()
+    assert casa.p.post("/api/medios/anadir", json={"opcion": ops["1080p"], "cambiar": "0" * 40}).status_code == 404
+    assert casa.p.post("/api/medios/anadir", json={"opcion": ops["1080p"], "cambiar": a}).status_code == 200
+    casa.pasa()
+    casa.qb.baja(b, 0.5)
+    casa.pasa()
+    assert set(casa.bajando) == {"a", "b"}
+    casa.qb.baja(b)
+    casa.pasa()
+    assert set(casa.bajando) == {"b"} and not list(casa.disco.rglob("a.*")) and list(casa.disco.rglob("b.*"))
+
+
+def test_the_same_file_in_two_torrents_is_not_deleted(casa):
+    a = casa.ofrece("a", "Mi.Serie.S06E04.720p", [cap(4)], [(6, 4)], 90)
+    b = casa.ofrece("b", "Mi.Serie.S06E04.1080p", [cap(4)], [(6, 4)], 80)
+    ops = {o["calidad"]: o["opcion"] for o in opciones(casa, 4)["opciones"]}
+    for q, h in (("720p", a), ("1080p", b)):
+        casa.p.post("/api/medios/anadir", json={"opcion": ops[q]})
+        casa.pasa()
+        casa.qb.baja(h)
+    assert casa.p.delete(f"/api/medios/descargas/{a}?archivos=true").status_code == 200
+    assert list(casa.disco.rglob(cap(4))) and set(casa.bajando) == {"b"}
+
+
+def test_what_is_half_downloaded_is_not_owned(casa):
+    a = casa.ofrece("a", "Mi.Serie.S06E04.720p", [cap(4)], [(6, 4)])
+    casa.p.post("/api/medios/anadir", json={"opcion": opciones(casa, 4)["opciones"][0]["opcion"]})
+    casa.pasa()
+    casa.qb.baja(a, 0.5)
+    assert casa.p.delete(f"/api/medios/descargas/{a}").status_code == 200  # sin borrar: ahí queda a medias, y ya nadie lo sabe
+    assert casa.p.put(f"/api/medios/descargas/{a}", json={"pausa": True}).status_code == 404
+
+
+@pytest.mark.parametrize("b", [{"temporadas": [9]}, {"temporadas": "6"}, {"temporadas": [True]}, {"temporadas": []}, {"idioma": "fr"}])
+def test_bad_requests(casa, b):
+    casa.seguir(estado=400, **b)
+
+
+def test_a_key_cannot_follow_nor_remove(panel):  # noqa: F811
+    c = bot(panel)
+    assert c.get("/api/medios/seguidas").status_code == 200 and c.put(f"/api/medios/seguidas/{IID}", json={}).status_code == 403
+    assert c.delete(f"/api/medios/seguidas/{IID}").status_code == 403 and c.delete(f"/api/medios/descargas/{'a' * 40}").status_code == 403

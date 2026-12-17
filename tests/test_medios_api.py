@@ -46,7 +46,7 @@ class QBit:
     def __init__(self):
         self.puestos, self.tiene = [], set()
 
-    async def add_magnet(self, magnet, category, savepath):
+    async def add_magnet(self, magnet, category, savepath, parar=False):
         if magnet in self.tiene:
             raise DownloadsError("qBittorrent no lo ha añadido: seguramente ya lo tiene")
         self.tiene.add(magnet)
@@ -183,8 +183,9 @@ def test_season_episode_by_episode(panel):
     con_torrentio(panel, por_episodio)
     tid = panel.post("/api/medios/temporada", json={"id": "tt1748166", "temporada": 1}).json()["tarea"]
     j = espera_tarea(panel, tid)
-    assert j["status"] == "ok" and "2 de 3 añadidos. Faltan: 1x02" in j["lines"][-1]  # el 4 no se ha emitido
-    assert [m[20:60] for m, _, _ in panel.qbit.puestos] == ["2" * 40, "4" * 40]
+    assert j["status"] == "ok" and "3 de 3 añadidos" in j["lines"][-1]  # el 4 no se ha emitido
+    # Faltan tres: se prefiere el pack, del que se bajarán solo los que faltan. Lo que su nombre no dice se sabrá al abrirlo
+    assert [m[20:60] for m, _, _ in panel.qbit.puestos] == ["1" * 40]
     assert panel.post("/api/medios/temporada", json={"id": "tt1748166", "temporada": 9}).status_code == 404
 
 
@@ -204,7 +205,8 @@ def test_starts_without_qbittorrent(tmp_path):
 
 
 def test_downloads_are_only_this_modules(panel):
-    assert panel.get("/api/medios/descargas").json() == {"descargas": [{"hash": H1, "name": "medios", "subs": None}]}
+    t = panel.get("/api/medios/descargas").json()["titulos"]
+    assert len(t) == 1 and t[0]["titulo"] == "Medios" and t[0]["id"] is None and t[0]["descargas"][0]["hash"] == H1
 
 
 @pytest.mark.parametrize("nombre, bien", [

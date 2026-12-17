@@ -52,11 +52,11 @@ class Opciones:
         return x[1] if x and self.clock() - x[0] < TTL else None
 
 
-async def anadir(qbit, opts: dict, x: dict) -> dict:
+async def anadir(qbit, opts: dict, x: dict, parar: bool = False) -> dict:
     """Añade una opción guardada. DownloadsError si qBittorrent no la acepta."""
     o, t = x["opcion"], x["titulo"]
     ruta = carpeta(opts, t, None if o["pack"] == "varias" else x["temporada"])
-    await qbit.add_magnet(make_magnet(o["hash"], o["nombre"], o["trackers"]), opts["categoria"], ruta)
+    await qbit.add_magnet(make_magnet(o["hash"], o["nombre"], o["trackers"]), opts["categoria"], ruta, **({"parar": True} if parar else {}))
     return {"ok": True, "nombre": o["nombre"], "carpeta": ruta}
 
 

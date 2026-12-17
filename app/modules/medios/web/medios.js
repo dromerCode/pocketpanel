@@ -11,8 +11,12 @@ let lengua = "";       // ver solo las de un idioma de los ajustes; vacío: todo
 let packs = localStorage.getItem("medios-packs") !== "0";  // si salen temporadas completas al pedir un episodio
 let turno = 0;      // la última búsqueda manda: lo que llegue tarde de otra se ignora
 let timer = null;
+let tecleo = null;
 let resultados = [];
 let populares = false;   // lo que hay en `resultados`: lo más visto, o lo que se ha buscado
+let titulos = [];        // lo último de /descargas: lo que baja, lo bajado y lo que se sigue, por título
+let alRefrescar = null;  // lo que hay que repintar del título abierto cuando llega lo anterior
+let deDescargas = false; // si se ha llegado a un título desde su tarjeta de Descargas
 
 const pinta = (...n) => $("med-body").replaceChildren(...n.flat().filter(Boolean));
 const aviso = (t, bad = false) => el("p", { class: bad ? "form-error" : "muted small" }, t);
@@ -21,16 +25,21 @@ const nombre = (t) => (t.anio ? `${t.titulo} (${t.anio})` : t.titulo);
 /** Vuelve a algo que ya se tenía, sin esperar a nada. */
 function ir(nodos) {
   turno++;
+  alRefrescar = null;
   pinta(nodos);
 }
 
-/** Hace `fn` y pinta lo que devuelva, salvo que mientras tanto se haya pedido otra cosa. */
+/** Hace `fn` y pinta lo que devuelva, salvo que mientras tanto se haya pedido otra cosa. Sin `espera` deja lo que haya hasta entonces. */
 async function paso(espera, fn) {
   const mio = ++turno;
-  pinta(aviso(espera));
+  if (espera) pinta(aviso(espera));
   try {
     const nodos = await fn();
-    if (mio === turno) pinta(nodos);
+    if (mio !== turno) return;
+    alRefrescar = null;
+    pinta(nodos);
+    for (const n of [nodos].flat()) if (n?.refresca) alRefrescar = n.refresca;
+    alRefrescar?.();
   } catch (e) {
     if (mio === turno && e.message !== "no autenticado") pinta(aviso(e.message, true), resultados.length ? volver() : null);
   }
@@ -71,22 +80,35 @@ function lista() {
         el("span", { class: "muted small" }, [t.anio, t.tipo === "movie" ? "película" : "serie"].filter(Boolean).join(" · "))))))];
 }
 
-const volver = () => el("button", { class: "btn btn-sm", onclick: () => ir(lista()) }, populares ? "← Populares" : "← Resultados");
+/** En el móvil se ve un apartado cada vez. */
+const estrecho = () => getComputedStyle($("med-ver")).display !== "none";
+
+function volver() {
+  const abajo = deDescargas && estrecho();
+  return el("button", { class: "btn btn-sm", onclick: () => {
+    if (abajo) ver("descargas");
+    deDescargas = false;
+    if (resultados.length) ir(lista());
+    else verPopulares();
+  } }, abajo ? "← Descargas" : populares || !resultados.length ? "← Populares" : "← Resultados");
+}
 
 function verPopulares() {
-  resultados = [];
-  populares = true;
-  return paso("Cargando lo más visto…", async () => {
+  deDescargas = false;
+  return paso(resultados.length ? "" : "Cargando lo más visto…", async () => {
+    populares = true;
     resultados = (await api(`/api/medios/populares?tipo=${tipo}`)).resultados;
     return lista();
   });
 }
 
 function buscar(q) {
-  resultados = [];
-  populares = false;
-  return paso("Buscando…", async () => {
-    resultados = (await api(`/api/medios/buscar?q=${encodeURIComponent(q)}&tipo=${tipo}`)).resultados;
+  deDescargas = false;
+  return paso("", async () => {  // mientras se escribe, se queda lo que hubiera: sin parpadeos
+    const r = (await api(`/api/medios/buscar?q=${encodeURIComponent(q)}&tipo=${tipo}`)).resultados;
+    if (q !== $("med-q").value.trim()) return lista();  // ya se ha escrito otra cosa
+    resultados = r;
+    populares = false;
     return lista();
   });
 }
@@ -94,64 +116,109 @@ function buscar(q) {
 function abrir(t) {
   if (t.tipo === "movie") return verOpciones(t);
   return paso("Cargando temporadas…", async () => {
-    const [s] = await Promise.all([api(`/api/medios/titulo/series/${t.id}`), siguiendo()]);
-    return serie(s);
+    const [x] = await Promise.all([api(`/api/medios/titulo/series/${t.id}`), descargas()]);
+    return serie(x);
   });
 }
 
-/* ---------- Series que se siguen ---------- */
+/* ---------- Elegir qué se sigue ---------- */
 
-let seguidas = [];
-const siguiendo = async () => { seguidas = (await api("/api/medios/seguidas")).series; };
+const num = (s, e) => `${s}x${String(e).padStart(2, "0")}`;
+const temp = (n) => (n ? `Temporada ${n}` : "Especiales");
+const cap = (n) => (n === 1 ? "1 capítulo" : `${n} capítulos`);
+const deId = (id) => titulos.find((v) => v.id === id);
+const dia = (s) => new Date(s * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 
-function seguir(t) {
-  const si = seguidas.some((s) => s.id === t.id);
-  return el("button", { class: `btn btn-sm ${si ? "" : "btn-primary"}`, "aria-pressed": String(si),
-    title: si ? "Dejar de seguirla" : "Descargar solos los capítulos que salgan desde ahora", onclick: async (e) => {
-      const btn = e.currentTarget;
-      btn.disabled = true;
-      try {
-        await api(`/api/medios/seguidas/${t.id}`, si ? { method: "DELETE" } : { method: "PUT", body: { idioma: lengua } });
-        toast(si ? `Ya no sigues ${t.titulo}` : "Los capítulos que salgan desde ahora se descargarán solos");
-        await siguiendo();
-      } catch (err) {
-        toast(err.message, true);
-      }
-      btn.replaceWith(seguir(t));
-      descargas();
-    } }, si ? "✓ Siguiendo" : "+ Seguir");
+/** El botón de seguir y, debajo, qué temporadas. `hay`: {temporada: [episodios]} que ya se tienen. */
+function seguir(t, hay) {
+  const panel = el("div", { class: "med-seguir", hidden: true });
+  const btn = el("button", { class: "btn btn-sm", "aria-expanded": "false", onclick: () => {
+    panel.hidden = !panel.hidden;
+    btn.setAttribute("aria-expanded", String(!panel.hidden));
+    if (!panel.hidden) pon();
+  } });
+  const sigue = () => deId(t.id)?.siguiendo;
+  function rotulo() {
+    const s = sigue();
+    btn.classList.toggle("btn-primary", !s);
+    btn.textContent = s ? `✓ Siguiendo${s.temporadas.length ? ` T${s.temporadas.join(", T")}` : ""}` : "+ Seguir";
+  }
+
+  async function manda(opts, dicho) {
+    for (const b of panel.querySelectorAll("button")) b.disabled = true;
+    try {
+      await api(`/api/medios/seguidas/${t.id}`, opts);
+      toast(dicho);
+      await descargas();
+      panel.hidden = true;
+      btn.setAttribute("aria-expanded", "false");
+    } catch (e) {
+      toast(e.message, true);
+      pon();
+    }
+    rotulo();
+  }
+
+  function pon() {
+    const s = sigue(), tengo = hay();
+    const normales = t.temporadas.filter((x) => x.temporada);
+    const marcadas = new Set(s ? s.temporadas : normales.slice(-1).map((x) => x.temporada));
+    const faltan = (x) => x.episodios.filter((e) => e.emitido && !(tengo[x.temporada] || []).includes(e.episodio)).length;
+    const nuevas = el("input", { type: "checkbox" });
+    nuevas.checked = s ? s.nuevas : false;
+    const lang = el("select", { "aria-label": "Idioma" }, [["", "el mejor de mis idiomas"], ...idiomas.map(([v, n]) => [v, n])].map(([v, n]) => el("option", { value: v }, n)));
+    lang.value = s ? s.idioma || "" : lengua;
+    const pie = el("div", { class: "med-acciones" });
+    const pinta_ = () => {
+      const n = t.temporadas.filter((x) => marcadas.has(x.temporada)).reduce((a, x) => a + faltan(x), 0);
+      const nada = !marcadas.size && !nuevas.checked;
+      const pide = (f) => manda({ method: "PUT", body: { temporadas: [...marcadas], nuevas: nuevas.checked, idioma: lang.value, faltan: f } },
+        f && n ? `Buscando ${cap(n)}. Los que salgan, también` : "Lo que salga se descargará solo");
+      pie.replaceChildren(...[
+        n ? el("button", { class: "btn btn-sm btn-primary", onclick: () => pide(true) }, `Bajar ${n === 1 ? "el que falta" : `los ${n} que faltan`} y lo que salga`) : null,
+        el("button", { class: `btn btn-sm ${n ? "" : "btn-primary"}`, disabled: nada, onclick: () => pide(false) }, n ? "Solo lo que salga desde ahora" : s ? "Guardar" : "Seguir"),
+        s ? el("button", { class: "btn btn-sm", onclick: () => manda({ method: "DELETE" }, `Ya no sigues ${t.titulo}. Lo descargado no se toca`) }, "Dejar de seguir") : null].filter(Boolean));
+    };
+    nuevas.onchange = pinta_;
+    panel.replaceChildren(
+      ...t.temporadas.map((x) => {
+        const i = el("input", { type: "checkbox" });
+        i.checked = marcadas.has(x.temporada);
+        i.onchange = () => { if (i.checked) marcadas.add(x.temporada); else marcadas.delete(x.temporada); pinta_(); };
+        const n = faltan(x), por = x.episodios.filter((e) => !e.emitido).length;
+        return el("label", { class: "med-check" }, i, el("span", {}, temp(x.temporada)),
+          el("span", { class: "muted small" }, [n ? `${n === 1 ? "falta" : "faltan"} ${n}` : "al día", por ? `${por} por salir` : null].filter(Boolean).join(" · ")));
+      }),
+      el("label", { class: "med-check" }, nuevas, el("span", {}, "Las temporadas nuevas que salgan")),
+      el("label", { class: "med-check" }, el("span", {}, "Idioma"), lang), pie);
+    pinta_();
+  }
+  rotulo();
+  return [btn, panel, rotulo];
 }
 
-function listaSeguidas() {
-  if (!seguidas.length) return null;
-  const dia = (s) => new Date(s * 1000).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
-  return [el("h2", { class: "section-title" }, "Series que sigues"), el("ul", { class: "med-bajando" }, seguidas.map((s) => el("li", { class: "med-seguida" },
-    el("button", { class: "med-temp-t", onclick: () => { ver("buscar"); abrir({ id: s.id, tipo: "series" }); } }, el("span", { class: "med-prov-n" }, el("b", {}, s.titulo),
-      el("span", { class: "muted small" }, [s.buscando?.length ? `buscando ${s.buscando.join(", ")}` : null,
-        s.proximo ? `${s.proximo.episodio} el ${dia(s.proximo.cuando)}` : s.buscando?.length ? null : "sin capítulos anunciados",
-        s.idioma ? `en ${s.idioma === "es" ? "español" : idioma(s.idioma)}` : null].filter(Boolean).join(" · ")))),
-    el("button", { class: "icon-btn", "aria-label": `Dejar de seguir ${s.titulo}`, title: "Dejar de seguirla", onclick: async () => {
-      if (!confirm(`¿Dejar de seguir ${s.titulo}? Lo descargado no se toca.`)) return;
-      await api(`/api/medios/seguidas/${s.id}`, { method: "DELETE" }).catch((e) => toast(e.message, true));
-      descargas();
-    } }, "✕"))))];
+let idiomas = [];  // [["es", "Español"], …] de los ajustes; lo dice /descargas
+
+/** La temporada que se está bajando o siguiendo: es la que se abre. */
+function laSuya(t) {
+  const v = deId(t.id), d = v?.descargas.find((x) => !x.done) || v?.descargas[0];
+  return v?.siguiendo?.temporadas.at(-1) ?? d?.episodios?.[0][0] ?? d?.temporada ?? null;
 }
 
 /** Las temporadas, una debajo de otra; al pulsar una se abre con sus episodios y se cierra la que hubiera. */
-function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporada : null) {
+function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporada : laSuya(t)) {
   if (!t.temporadas.length) return [volver(), aviso("Cinemeta no tiene los episodios de esta serie.")];
   const filas = t.temporadas.map((s) => {
-    const titulo = s.temporada ? `Temporada ${s.temporada}` : "Especiales";
+    const titulo = temp(s.temporada);
+    const filasEp = new Map(s.episodios.map((e) => [e.episodio, el("span", { class: "muted small" })]));
     const eps = el("div", { class: "med-eps" }, s.episodios.map((e) => el("button", { class: "med-ep", disabled: !e.emitido, onclick: () => verOpciones(t, s.temporada, e.episodio) },
-      el("b", { class: "mono" }, String(e.episodio)), el("span", {}, e.titulo || `Episodio ${e.episodio}`),
-      el("span", { class: "med-ya", "data-ep": e.episodio, hidden: true, title: "Ya lo tienes" }, "✓"),
-      e.emitido ? null : el("span", { class: "muted small" }, "sin emitir"))));
-    const cuenta = el("span", { class: "muted small" }, s.episodios.length === 1 ? "1 episodio" : `${s.episodios.length} episodios`);
+      el("b", { class: "mono" }, String(e.episodio)), el("span", {}, e.titulo || `Episodio ${e.episodio}`), filasEp.get(e.episodio))));
+    const cuenta = el("span", { class: "muted small" });
     const abre = el("button", { class: "med-temp-t", onclick: () => pon(abre.getAttribute("aria-expanded") === "true" ? null : s.temporada) },
       el("span", { class: "med-flecha", "aria-hidden": "true" }, "›"), el("b", {}, titulo), cuenta);
-    return { n: s.temporada, abre, eps, cuenta, total: s.episodios.length, nodo: el("section", { class: "med-temp" },
+    return { n: s.temporada, abre, eps, cuenta, filasEp, s, nodo: el("section", { class: "med-temp" },
       el("div", { class: "med-temp-cab" }, abre,
-        cuadrado("↓", `Descargar entera: ${titulo}`, () => verOpciones(t, s.temporada), !s.episodios.some((e) => e.emitido))), eps) };
+        cuadrado("↓", `Descargar: ${titulo}`, () => verOpciones(t, s.temporada), !s.episodios.some((e) => e.emitido))), eps) };
   });
   function pon(n) {
     for (const f of filas) {
@@ -160,15 +227,84 @@ function serie(t, abierta = t.temporadas.length === 1 ? t.temporadas[0].temporad
     }
   }
   pon(abierta);
-  loQueTengo([t.id], (hay) => {
+  let hay = {};
+  const [btn, panel, rotulo] = seguir(t, () => hay);
+  /** Lo que pasa con cada episodio: si ya está, cuánto lleva, si se busca o cuándo sale. */
+  function estados() {
+    rotulo();
+    const v = deId(t.id);
     for (const f of filas) {
-      const mios = (hay[t.id]?.[f.n] || []).map((n) => f.eps.querySelector(`[data-ep="${n}"]`)).filter(Boolean);
-      for (const x of mios) x.hidden = false;
-      if (mios.length) f.cuenta.textContent = mios.length >= f.total ? `✓ ${f.total} episodios` : `tienes ${mios.length} de ${f.total}`;
-      if (mios.length) f.cuenta.classList.add("med-ya");
+      const mios = new Set(hay[f.n] || []);
+      for (const e of f.s.episodios) {
+        const ds = (v?.descargas || []).filter((d) => !d.done && trae(d, f.n, e.episodio));
+        if (ds.length) mios.delete(e.episodio);
+        const [txt, ok] = ds.length ? [comoVa(ds[0]), true] : mios.has(e.episodio) ? ["✓", true]
+          : !e.emitido ? [e.fecha ? `sale el ${dia(new Date(e.fecha) / 1000)}` : "sin emitir", false]
+            : v?.siguiendo?.buscando?.includes(num(f.n, e.episodio)) ? ["buscando", false] : ["", false];
+        const x = f.filasEp.get(e.episodio);
+        x.textContent = txt;
+        x.className = ok ? "med-ya small" : "muted small";
+      }
+      const total = f.s.episodios.length;
+      f.cuenta.textContent = !mios.size ? cap(total) : mios.size >= total ? `✓ ${cap(total)}` : `tienes ${mios.size} de ${total}`;
+      f.cuenta.className = mios.size ? "med-ya small" : "muted small";
     }
-  });
-  return [el("div", { class: "med-cab" }, volver(), el("b", {}, nombre(t)), seguir(t)), el("div", { class: "med-temps" }, filas.map((f) => f.nodo))];
+  }
+  const mirar = () => loQueTengo([t.id], (x) => { hay = x[t.id] || {}; estados(); });
+  let hechas = "";
+  const cab = el("div", { class: "med-cab" }, volver(), el("b", {}, nombre(t)), btn);
+  cab.refresca = () => {  // cuando termina o se quita una, cambia lo que se tiene
+    const ahora = (deId(t.id)?.descargas || []).map((d) => `${d.hash}${d.done}${d.episodios?.length}`).join();
+    if (ahora !== hechas) mirar();
+    hechas = ahora;
+    estados();
+  };
+  return [cab, panel, el("div", { class: "med-temps" }, filas.map((f) => f.nodo))];
+}
+
+/* ---------- Lo que se está descargando de un título ---------- */
+
+const trae = (d, s, e) => (d.episodios ? d.episodios.some(([a, b]) => a === s && (e == null || b === e)) : d.pack === "varias" || d.temporada === s);
+const comoVa = (d) => (d.eligiendo ? "preparando" : `${Math.floor(d.progress * 100)}%${d.paused ? " · en pausa" : d.parado ? " · parado" : d.state?.startsWith("queued") ? " · en cola" : ""}`);
+
+function queTrae(d) {
+  if (!d.episodios) return d.pack === "varias" ? "Varias temporadas" : d.temporada != null ? temp(d.temporada) : "Película";
+  if (d.episodios.length > 3) return `${cap(d.episodios.length)} de la ${d.episodios[0][0]}`;
+  return d.episodios.map(([s, e]) => num(s, e)).join(", ");
+}
+
+/** Las descargas de una película, una temporada o un episodio, con lo que se puede hacer con ellas. Se refresca solo. */
+function enCurso(t, s, e) {
+  const caja = el("div", {});
+  const haz = async (btn, path, opts, dicho) => {
+    btn.disabled = true;
+    try {
+      await api(path, opts);
+      if (dicho) toast(dicho);
+    } catch (err) {
+      toast(err.message, true);
+    }
+    await descargas();
+  };
+  let quitando = null;  // la que está preguntando si se borran los archivos
+  caja.refresca = () => {
+    const ds = (deId(t.id)?.descargas || []).filter((d) => t.tipo === "movie" || trae(d, s, e));
+    const u = (d) => `/api/medios/descargas/${d.hash}`;
+    caja.replaceChildren(...(ds.length ? [el("ul", { class: "med-bajando" }, ds.map((d) => el("li", { title: d.name },
+      el("div", { class: "med-pie" }, el("span", {}, el("b", {}, queTrae(d)), " ", el("span", { class: "muted small" },
+        d.done ? "descargado" : `${comoVa(d)}${d.dl ? ` · ${fmtBytes(d.dl)}/s` : ""}`)),
+      quitando === d.hash ? null : el("div", { class: "med-acciones" },
+        d.done || d.eligiendo ? null : el("button", { class: "btn btn-sm", onclick: (x) => haz(x.currentTarget, u(d), { method: "PUT", body: { pausa: !d.paused } }) }, d.paused ? "Reanudar" : "Pausar"),
+        el("button", { class: "btn btn-sm", onclick: () => { quitando = d.hash; caja.refresca(); } }, "Quitar"))),
+      d.done ? null : el("div", { class: "bar" }, el("i", { style: `width:${d.progress * 100}%` })),
+      quitando === d.hash ? el("div", { class: "med-acciones" },
+        el("button", { class: "btn btn-sm btn-danger", onclick: (x) => { quitando = null; haz(x.currentTarget, `${u(d)}?archivos=true`, { method: "DELETE" }, "Quitado y borrado"); } }, d.done ? "Borrar también los archivos" : "Quitar y borrar lo bajado"),
+        d.done ? el("button", { class: "btn btn-sm", onclick: (x) => { quitando = null; haz(x.currentTarget, u(d), { method: "DELETE" }, "Quitado de qBittorrent"); } }, "Solo quitar de qBittorrent") : null,
+        el("button", { class: "btn btn-sm", onclick: () => { quitando = null; caja.refresca(); } }, "Cancelar")) : null,
+      d.parado && !d.paused ? el("span", { class: "muted small" }, d.auto ? "No avanza. Se está buscando otro para cambiarlo." : "No avanza. Puedes cambiarlo por otra opción de abajo.") : null,
+      subs(d))))] : []));
+  };
+  return caja;
 }
 
 /* ---------- Opciones ---------- */
@@ -192,30 +328,53 @@ function tamano(o, peli) {
   return o.pack && o.tamano_de === "archivo" ? `${fmtBytes(o.tamano)} ${peli ? "esta película" : "por episodio"}` : fmtBytes(o.tamano);
 }
 
-function opcion(o, episodio, peli, mios) {
+/** Qué se puede hacer con una opción: [[texto, lo que se manda], …]. Con una sola, no se pregunta. */
+function maneras(o, r, t) {
+  const { temporada: s, episodio: e, faltan } = r, peli = t.tipo === "movie";
+  const suya = (deId(t.id)?.descargas || []).find((d) => peli || e != null && d.episodios?.length === 1 && trae(d, s, e));
+  const solo = o.pack && !peli && e != null ? { solo: "este" } : null;
+  const out = [];
+  if (suya && (!o.pack || solo)) out.push([suya.done ? "Cambiar el que tengo por este" : "Cambiar el que está bajando por este", { ...solo, cambiar: suya.hash }]);
+  if (!o.pack) return [...out, [out.length ? "Tener los dos" : "Descargar", {}]];
+  if (peli) return [...out, ["Bajar todas las películas del pack", { pack: true }]];
+  if (solo && !out.length) out.push([`Solo el ${num(s, e)}`, solo]);
+  const puede = faltan.filter((n) => !o.tramo || (n >= o.tramo[0] && n <= o.tramo[1]));
+  const emitidos = e == null ? r.emitidos : 0;
+  if (puede.length > (e != null ? 1 : 0) && puede.length !== emitidos) out.push([`Los ${puede.length} que me faltan`.replace("Los 1 que me faltan", "El que me falta"), { solo: "faltan" }]);
+  return [...out, [o.tramo ? `Del ${o.tramo[0]} al ${o.tramo[1]}` : o.pack === "varias" ? "Todas las temporadas" : "La temporada entera", { pack: true }]];
+}
+
+function opcion(o, r, t, mios) {
+  const episodio = r.episodio, peli = t.tipo === "movie";
   const datos = [tamano(o, peli), o.seeds == null ? "seeds desconocidos" : `${o.seeds} ${o.seeds === 1 ? "seed" : "seeds"}`, o.proveedores.join(", ")];
-  const btn = cuadrado("↓", "Descargar", async () => {
-    if (o.pack && (peli || episodio != null)
-      && !confirm(`Este torrent es un pack: se descargará entero, no solo ${peli ? "la película" : "el episodio"} que has elegido.\n\n¿Añadirlo?`)) return;
+  const elige = el("div", { class: "med-acciones", hidden: true });
+  async function anade(cuerpo) {
     btn.disabled = true;
+    elige.hidden = true;
     try {
-      const r = await api("/api/medios/anadir", { method: "POST", body: { opcion: o.opcion, pack: !!o.pack } });
+      const x = await api("/api/medios/anadir", { method: "POST", body: { opcion: o.opcion, ...cuerpo } });
       btn.textContent = "✓";
       btn.title = "Añadido";
-      toast(`En qBittorrent, en ${r.carpeta}`);
-      setTimeout(descargas, 1500);
+      toast(`En qBittorrent, en ${x.carpeta}`);
+      descargas();
     } catch (e) {
       btn.disabled = false;
       toast(e.message, true);
     }
+  }
+  const btn = cuadrado("↓", "Descargar", () => {
+    const ms = maneras(o, r, t);
+    if (ms.length === 1 && !(peli && o.pack)) return anade(ms[0][1]);
+    elige.replaceChildren(...ms.map(([txt, cuerpo], i) => el("button", { class: `btn btn-sm ${i ? "" : "btn-primary"}`, onclick: () => anade(cuerpo) }, txt)));
+    elige.hidden = !elige.hidden;
+    return null;
   });
   return el("li", {},
     el("div", { class: "med-nombre" }, o.nombre),
     el("div", { class: "med-pie" }, el("div", { class: "med-marcas" },
       el("span", { class: "badge" }, o.calidad === "cam" ? "grabada en cine" : o.calidad || "calidad desconocida"),
-      o.pack ? el("span", { class: "badge warn" }, o.pack === "varias" ? (peli ? "varias películas" : "varias temporadas") : "temporada completa") : null,
-      o.raro ? el("span", { class: "badge warn", title: "El nombre no se parece al título: puede que el proveedor se haya equivocado" }, "parece otro título") : null,
-      marcas(o, mios)), btn),
+      o.pack ? el("span", { class: "badge warn" }, o.tramo ? `episodios ${o.tramo.join(" a ")}` : o.pack === "varias" ? (peli ? "varias películas" : "varias temporadas") : "temporada completa") : null,
+      marcas(o, mios)), btn), elige,
     el("span", { class: "muted small mono" }, datos.join(" · ")));
 }
 
@@ -229,7 +388,6 @@ function quien(ps) {
 
 function porEpisodios(t, temporada) {
   return el("button", { class: "btn", onclick: async () => {
-    if (!confirm(`Se buscará cada episodio de la temporada ${temporada} y se añadirá la mejor opción de cada uno, sin preguntar.\n\n¿Seguir?`)) return;
     try {
       const { tarea } = await api("/api/medios/temporada", { method: "POST", body: { id: t.id, temporada, idioma: lengua } });
       watchJob(`/api/medios/tareas/${tarea}`, `${t.titulo}, temporada ${temporada}`,
@@ -237,7 +395,7 @@ function porEpisodios(t, temporada) {
     } catch (e) {
       toast(e.message, true);
     }
-  } }, "Añadir episodio a episodio");
+  } }, "Elegir por mí los que falten");
 }
 
 /** Qué idioma ver y si salen las temporadas completas. Cambiarlo no vuelve a preguntar a los proveedores. */
@@ -286,20 +444,21 @@ function verOpciones(t, temporada, episodio, { limite = 5, todos = false } = {})
   if (temporada != null) q.set("temporada", temporada);
   if (episodio != null) q.set("episodio", episodio);
   return paso("Preguntando a los proveedores…", async () => {
-    const r = await api(`/api/medios/opciones?${q}`);
+    const [r] = await Promise.all([api(`/api/medios/opciones?${q}`), descargas()]);
     cargarProveedores(false);  // cada búsqueda dice cómo contesta cada uno
     const entera = t.tipo === "series" && episodio == null;
     const que = temporada == null ? "" : entera ? ` · ${temporada ? `temporada ${temporada}` : "especiales"}` : ` · ${temporada}x${String(episodio).padStart(2, "0")}`;
     const atras = t.tipo === "movie" ? volver()
-      : el("button", { class: "btn btn-sm", onclick: () => ir(serie(t, temporada)) }, "← Temporadas");
+      : el("button", { class: "btn btn-sm", onclick: () => paso("", async () => serie(t, temporada)) }, "← Temporadas");
     const mios = todos ? null : r.idiomas;
     const idiomaPedido = lengua ? `en ${lengua === "es" ? "español" : idioma(lengua)}` : "en tus idiomas";
     return [
       el("div", { class: "med-cab" }, atras, el("b", {}, nombre(r.titulo) + que)),
       filtros(r, episodio, todos, otra),
-      r.tengo ? el("p", { class: "med-ya small" }, entera ? "✓ Ya tienes esta temporada." : t.tipo === "movie" ? "✓ Ya tienes esta película." : "✓ Ya tienes este capítulo.") : null,
+      enCurso(t, temporada, episodio),
+      r.tengo && !(deId(t.id)?.descargas || []).some((d) => t.tipo === "movie" || trae(d, temporada, episodio)) ? el("p", { class: "med-ya small" }, entera ? "✓ Ya tienes esta temporada." : t.tipo === "movie" ? "✓ Ya tienes esta película." : "✓ Ya tienes este capítulo.") : null,
       sueltos(r, t, todos),
-      r.opciones.length ? el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, episodio, t.tipo === "movie", mios)))
+      r.opciones.length ? el("ul", { class: "med-ops" }, r.opciones.map((o) => opcion(o, r, t, mios)))
         : aviso(`No hay ${entera ? "ningún pack con la temporada entera" : "ninguna opción"}${todos ? "" : ` ${idiomaPedido}`}${!packs && r.packs ? ", salvo temporadas completas" : ""}.`),
       r.total > r.opciones.length ? el("div", { class: "med-pie" }, aviso(`Las ${r.opciones.length} mejores de ${r.total}.`),
         limite < 50 ? el("button", { class: "btn btn-sm", onclick: () => otra({ limite: 50, todos }) }, "Ver más") : null) : null,
@@ -334,24 +493,51 @@ function subs(d) {
     } }, "Volver a mirar") : null);
 }
 
-async function descargas() {
-  let nodo;
-  await siguiendo().catch(() => {});
-  try {
-    const ts = (await api("/api/medios/descargas")).descargas;
-    nodo = !ts.length ? aviso("Aquí sale lo que añadas desde el indexador.")
-      : el("ul", { class: "med-bajando" }, ts.slice(0, 20).map((d) => {
-        const pct = Math.round(d.progress * 100);
-        return el("li", {}, el("span", { class: "med-nombre" }, d.name),
-          d.done ? null : el("div", { class: "bar" }, el("i", { style: `width:${pct}%` })),
-          el("span", { class: "muted small mono" }, d.done ? "completado" : `${pct}%${d.paused ? " · en pausa" : ` · ↓ ${fmtBytes(d.dl)}/s`}`), subs(d));
-      }));
-  } catch (e) {
-    if (e.message === "no autenticado") return;
-    nodo = aviso(e.message, true);
+/** Una tarjeta por título: lo que baja, lo que se sigue y lo ya bajado. Se conserva entre refrescos para que no parpadee. */
+const tarjetas = new Map();
+
+function tarjeta(v) {
+  const k = v.id || v.descargas[0].hash;
+  if (!tarjetas.has(k)) {
+    const sello = el("span", { class: "med-sello" }), sub = el("span", { class: "muted small" }), barra = el("i", {});
+    const bar = el("div", { class: "bar" }, barra);
+    const btn = el("button", { class: "med-titulo", title: v.titulo, disabled: !v.id, onclick: () => {
+      deDescargas = true;
+      ver("buscar");
+      abrir({ id: v.id, tipo: v.tipo, titulo: v.titulo, anio: v.anio });
+    } }, el("span", { class: "med-cartel" }, cartel(v), bar), sello, el("b", {}, v.titulo), sub);
+    tarjetas.set(k, { nodo: el("li", {}, btn), sello, sub, barra, bar });
   }
-  $("med-seguidas").replaceChildren(...(listaSeguidas() || []).flat());
-  $("med-descargas").replaceChildren(nodo);
+  const c = tarjetas.get(k), bajan = v.descargas.filter((d) => !d.done), s = v.siguiendo;
+  const peso = bajan.reduce((a, d) => a + (d.size > 0 ? d.size : 1), 0);
+  const pct = bajan.reduce((a, d) => a + d.progress * (d.size > 0 ? d.size : 1), 0) / (peso || 1) * 100;
+  c.bar.hidden = !bajan.length;
+  c.barra.style.width = `${pct}%`;
+  c.sello.textContent = bajan.length ? `${Math.floor(pct)}%` : s ? "Siguiendo" : "✓";
+  const eps = bajan.reduce((a, d) => a + (d.episodios?.length || 0), 0);
+  const dl = bajan.reduce((a, d) => a + (d.dl || 0), 0);
+  c.sub.textContent = bajan.length
+    ? [eps > 2 ? cap(eps) : v.tipo === "series" ? bajan.map(queTrae).join(", ") : null,
+      dl ? `${fmtBytes(dl)}/s` : bajan.every((d) => d.paused) ? "en pausa" : bajan.some((d) => d.parado) ? "parado" : "esperando"].filter(Boolean).join(" · ")
+    : s?.buscando?.length ? `buscando ${s.buscando.length > 2 ? cap(s.buscando.length) : s.buscando.join(", ")}`
+      : s?.proximo ? `${s.proximo.episodio} el ${dia(s.proximo.cuando)}`
+        : s ? "al día" : v.descargas.some((d) => d.subs?.estado === "faltan") ? "sin subs en español" : "descargada";
+  return c.nodo;
+}
+
+async function descargas() {
+  try {
+    const d = await api("/api/medios/descargas");
+    titulos = d.titulos;
+    idiomas = d.idiomas.filter((k) => k !== "lat" || !d.idiomas.includes("es")).map((k) => (["es", "lat"].includes(k) ? ["es", "Español"] : [k, idioma(k)[0].toUpperCase() + idioma(k).slice(1)]));
+    const ns = titulos.slice(0, 24).map(tarjeta), caja = $("med-descargas").querySelector(".med-titulos");
+    if (!ns.length) $("med-descargas").replaceChildren(aviso("Aquí sale lo que descargues y las series que sigas."));
+    else if (!caja) $("med-descargas").replaceChildren(el("ul", { class: "med-titulos" }, ns));
+    else if (ns.length !== caja.children.length || ns.some((n, i) => caja.children[i] !== n)) caja.replaceChildren(...ns);
+    alRefrescar?.();
+  } catch (e) {
+    if (e.message !== "no autenticado") $("med-descargas").replaceChildren(aviso(e.message, true));
+  }
 }
 
 /* ---------- Tarjeta de Estado ---------- */
@@ -374,6 +560,20 @@ export async function loadCard() {
 function ver(que) {
   $("med-cols").dataset.ver = que;
   for (const x of $("med-ver").children) x.classList.toggle("active", x.dataset.ver === que);
+  if (estrecho()) for (const d of document.querySelectorAll("#med-cols .med-sec")) if (d.dataset.sec === que || que === "proveedores" && d.dataset.sec === "subtitulos") d.open = true;
+}
+
+/** Los apartados del lateral se pliegan, y se recuerda cuáles. En el móvil, el que se elige arriba va abierto. */
+function apartados() {
+  const abiertos = new Set((localStorage.getItem("medios-apartados") ?? "descargas").split(","));
+  for (const d of document.querySelectorAll("#med-cols .med-sec")) {
+    d.open = abiertos.has(d.dataset.sec);
+    d.querySelector("summary").onclick = () => setTimeout(() => {  // solo cuando lo pliega la persona
+      if (d.open) abiertos.add(d.dataset.sec);
+      else abiertos.delete(d.dataset.sec);
+      localStorage.setItem("medios-apartados", [...abiertos].filter(Boolean).join(","));
+    });
+  }
 }
 
 function pedir(q) {
@@ -383,10 +583,16 @@ function pedir(q) {
 }
 
 export function init() {
-  montar($("med-provs"));
+  montar($("med-provs"), $("med-subs"));
+  apartados();
   $("med-cols").after(tmdb());
   $("med-ver").onclick = (e) => { const b = e.target.closest("[data-ver]"); if (b) ver(b.dataset.ver); };
-  $("med-q").oninput = (e) => { if (!e.target.value && !populares) verPopulares(); };  // al vaciarlo, vuelta al principio
+  $("med-q").oninput = () => {  // se busca mientras se escribe
+    clearTimeout(tecleo);
+    const q = $("med-q").value.trim();
+    if (!q) verPopulares();
+    else if (q.length > 1) tecleo = setTimeout(() => buscar(q), 300);
+  };
   $("med-card-form").onsubmit = (e) => {
     e.preventDefault();
     const i = e.target.querySelector("input");
@@ -396,6 +602,8 @@ export function init() {
   $("med-form").onsubmit = (e) => {
     e.preventDefault();
     const q = $("med-q").value.trim();
+    clearTimeout(tecleo);
+    $("med-q").blur();  // en el móvil, fuera el teclado
     if (q) buscar(q);
   };
   $("med-tipo").onclick = (e) => {
@@ -415,6 +623,7 @@ export function show(args = []) {
   else if (!turno) verPopulares();
   if (args[0] === "proveedores") {
     ver("proveedores");
+    $("med-provs").closest("details").open = true;
     $("med-provs").scrollIntoView({ block: "nearest" });
   }
   cargarProveedores();

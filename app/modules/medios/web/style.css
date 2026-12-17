@@ -1,12 +1,17 @@
 /* Indexador */
 .med-cols[data-ver="buscar"] .med-lado, .med-cols:not([data-ver="buscar"]) .med-main,
-.med-cols[data-ver="proveedores"] .med-p-desc, .med-cols[data-ver="descargas"] .med-p-provs { display: none; }
-.med-lado .section-title { margin-top: 4px; }
+.med-cols[data-ver="proveedores"] [data-sec="descargas"], .med-cols[data-ver="descargas"] .med-sec:not([data-sec="descargas"]) { display: none; }
+.med-sec > summary { display: flex; align-items: center; gap: 8px; padding: 8px 0; cursor: pointer; list-style: none; }
+.med-sec > summary::-webkit-details-marker { display: none; }
+.med-sec > summary::before { content: "›"; width: 1ch; color: var(--muted); font-size: 18px; line-height: 1; transition: transform .15s; }
+.med-sec[open] > summary::before { transform: rotate(90deg); }
+.med-sec > summary .section-title { margin: 0; }
+.med-sec[open] { padding-bottom: 14px; }
 @media (max-width: 520px) { #view-medios .topbar h1 { display: none; } #med-ver { flex: 1; } #med-ver .seg-btn { flex: 1; padding: 5px 6px; } }
 @media (min-width: 1100px) {  /* todo a la vista: buscar a la izquierda y lo demás al lado */
   #med-ver { display: none; }
   .med-cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 28px; align-items: start; }
-  .med-cols > .med-main, .med-cols > .med-lado, .med-lado > div { display: block !important; }
+  .med-cols > .med-main, .med-cols > .med-lado, .med-lado > .med-sec { display: block !important; }
 }
 .med-form { display: flex; gap: 8px; margin-bottom: 10px; }
 .med-form input { flex: 1; min-width: 0; height: 42px; padding: 0 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; outline: none; }
@@ -23,11 +28,21 @@
 .med-titulo { position: relative; }
 .med-sello { position: absolute; top: 6px; left: 6px; padding: 3px 7px; border-radius: 7px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; }
 .med-ya { color: var(--accent); }
-.med-ep .med-ya { flex: none; }
-#med-seguidas:not(:empty) { margin-bottom: 20px; }
-.med-bajando .med-seguida { display: flex; align-items: center; gap: 4px; padding: 0 8px 0 0; }
+.med-ep span:last-child { flex: none; }
+.med-titulo:disabled { cursor: default; }
+.med-cartel { position: relative; display: block; }
+.med-cartel .bar { position: absolute; left: 8px; right: 8px; bottom: 12px; height: 5px; }
+.med-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+.med-acciones[hidden] { display: none; }
+.med-seguir:not([hidden]) { display: grid; gap: 2px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.med-seguir .med-acciones { margin-top: 10px; }
+.med-check { display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.med-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.med-check .muted { margin-left: auto; }
+.med-check select { flex: 1; min-width: 0; padding: 8px 10px; background: var(--surface-2); color: inherit; border: 1px solid var(--line); border-radius: 8px; font: inherit; font-size: 13px; }
 .med-titulo:hover .med-poster, .med-titulo:focus-visible .med-poster { border-color: var(--accent); }
 @media (min-width: 900px) { .med-titulos { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); } }
+@media (min-width: 1100px) { .med-lado .med-titulos { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .med-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .med-cab b { min-width: 0; overflow-wrap: anywhere; }
 .med-temps { display: grid; gap: 8px; }
@@ -41,7 +56,7 @@
 .med-eps .med-ep { background: none; border: 0; border-radius: 0; }
 .med-eps .med-ep + .med-ep { border-top: 1px solid var(--line); }
 .med-eps .med-ep:not(:disabled):hover { background: var(--surface-2); }
-@media (prefers-reduced-motion: reduce) { .med-flecha { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .med-flecha, .med-sec > summary::before { transition: none; } }
 .med-ep { display: flex; align-items: center; gap: 12px; padding: 10px 12px; text-align: left; cursor: pointer; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .med-ep:disabled { opacity: .5; cursor: default; }
 .med-ep b { width: 2ch; flex: none; text-align: right; color: var(--muted); }

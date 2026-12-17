@@ -426,7 +426,7 @@ def test_what_is_added_is_followed(panel):  # noqa: F811
     assert panel.post("/api/medios/subtitulos", json={"hash": H1}).status_code == 404
     o = opciones(panel, idioma="ja").json()["opciones"][0]
     assert panel.post("/api/medios/anadir", json={"opcion": o["opcion"]}).status_code == 200
-    d = panel.get("/api/medios/descargas").json()["descargas"][0]
+    d = panel.get("/api/medios/descargas").json()["titulos"][0]["descargas"][0]
     assert d["subs"] == {"estado": "bajando", "detalle": ""}
     assert panel.post("/api/medios/subtitulos", json={"hash": H1}).status_code == 404  # aún está bajando
     x = next(h for h in panel.ctx.hooks if hasattr(h, "post")).post.d[H1]

@@ -95,6 +95,15 @@ def ordenar(opciones: list[dict], prefiere_pack: bool = False) -> list[dict]:
     return sorted(opciones, key=clave)
 
 
+def ordenar_solo(opciones: list[dict], varios: bool) -> list[dict]:
+    """Para elegir sin preguntar, sabiendo que de un pack se bajan solo los episodios que hagan falta: ya no es peor que un
+    episodio suelto. `varios`: faltan unos cuantos, así que mejor todos del mismo sitio."""
+    def clave(o):
+        pack = {"temporada": 0, "varias": 1, None: 2}[o["pack"]] if varios else int(o["pack"] == "varias")
+        return o.get("puesto", 0), (o["seeds"] or POCOS) < POCOS, pack, ORDEN_CALIDAD.get(o["calidad"], 4), -(o["seeds"] or 0)
+    return sorted((o for o in opciones if o["seeds"] != 0 and o["calidad"] != "cam" and not o["raro"]), key=clave)
+
+
 class Pool:
     def __init__(self, provs, opts: dict, http: httpx.AsyncClient, clock=time.time, sleep=asyncio.sleep):
         self.provs, self.opts, self.http = provs, opts, http

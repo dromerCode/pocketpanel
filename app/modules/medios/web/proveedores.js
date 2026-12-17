@@ -3,7 +3,7 @@ import { api, el, toast } from "/js/api.js";
 import { idioma, luz } from "./comun.js";
 
 const URLP = "/api/medios/proveedores";
-let box = null;
+let box = null, boxSubs = null;
 const abiertos = new Set();  // las fichas desplegadas, para que no se cierren al repintar
 
 function interruptor(on, label, cambia) {
@@ -148,9 +148,9 @@ const otro = (p, d) => desplegable(p.id, cabecera(p, p.nombre, "apagado", (on) =
 
 /** Lo que ayuda con los subtítulos: no da torrents. */
 function ayudas(d) {
-  return [el("h2", { class: "section-title" }, "Subtítulos"), ...d.ayudas.map((a) => el("div", { class: "med-prov med-ayuda" },
+  return d.ayudas.map((a) => el("div", { class: "med-prov med-ayuda" },
     el("span", { class: "med-prov-n" }, el("b", {}, a.nombre), el("span", { class: "muted small" }, a.notas)),
-    interruptor(a.activo, a.nombre, (on) => hacer(`/api/medios/ayudas/${a.id}`, { method: "PUT", body: { activo: on } }))))];
+    interruptor(a.activo, a.nombre, (on) => hacer(`/api/medios/ayudas/${a.id}`, { method: "PUT", body: { activo: on } }))));
 }
 
 function anadir() {
@@ -180,14 +180,17 @@ export async function cargar(siempre = true) {
     const d = await api(URLP);
     const conocidos = new Set(d.servicios.map((s) => s.publico));
     const otros = d.proveedores.filter((p) => !conocidos.has(p.id));
-    const n = d.proveedores.filter((p) => p.activo).length;
-    box.replaceChildren(el("p", { class: n ? "muted small" : "med-ojo small" }, n ? (n === 1 ? "1 encendido." : `${n} encendidos: se les pregunta a la vez.`) : "Enciende al menos uno para poder descargar."),
-      ...d.servicios.map((s) => servicio(s, d)), ...otros.map((p) => otro(p, d)), anadir(), ...ayudas(d));
+    const ninguno = !d.proveedores.some((p) => p.activo);
+    if (ninguno) box.closest("details").open = true;  // sin eso no se puede descargar nada
+    box.replaceChildren(...(ninguno ? [el("p", { class: "med-ojo small" }, "Enciende al menos uno para poder descargar.")] : []),
+      ...d.servicios.map((s) => servicio(s, d)), ...otros.map((p) => otro(p, d)), anadir());
+    boxSubs.replaceChildren(...ayudas(d));
   } catch (e) {
     if (e.message !== "no autenticado") box.replaceChildren(el("p", { class: "form-error" }, e.message));
   }
 }
 
-export function montar(nodo) {
+export function montar(nodo, subs) {
   box = nodo;
+  boxSubs = subs;
 }

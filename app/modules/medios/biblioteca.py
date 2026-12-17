@@ -11,12 +11,15 @@ import shlex
 import time
 from dataclasses import dataclass, field
 
+from ...base.downloads.downloads import DownloadsError
 from ...ssh import SSHError
 from .subtitulos import MUESTRA, episodio_de
 from .titulos import normal, partir
 
 log = logging.getLogger("pocketpanel.medios")
 TTL = 300
+BORRADO = 3600
+NO_ESTA = "PPNOESTA"
 MAX_ARCHIVOS = 30000
 TEMPORADA = re.compile(r"^(?:season|temporada|s|t)[ ._-]*(\d{1,2})\b", re.I)
 GENERICAS = {"series", "peliculas", "pelis", "movies", "tv", "tv shows", "shows", "anime", "peliculas anime", "downloads", "descargas"}
@@ -74,10 +77,18 @@ def de_archivos(ind: Indice, rutas: list[str], genericas: set[str] = frozenset()
             ind.episodio(n, ep) if ep else ind.peli(n, anio)
 
 
+async def _nada() -> set[str]:
+    return set()
+
+
 class Biblioteca:
-    def __init__(self, opts: dict, ssh, clock=time.time):
-        self.opts, self.ssh, self.clock = opts, ssh, clock
-        self._ind, self._hasta = Indice(), 0.0
+    """`a_medias()`: las rutas, dentro de la carpeta, de lo que qBittorrent aún no ha terminado: está en el disco, pero no
+    se tiene."""
+    def __init__(self, opts: dict, ssh, clock=time.time, a_medias=_nada):
+        self.opts, self.ssh, self.clock, self.a_medias = opts, ssh, clock, a_medias
+        self._jf, self._ar, self._hasta = Indice(), Indice(), 0.0
+        self._borrados: dict[tuple, float] = {}
+        self.leida = False  # si se ha podido mirar la carpeta: si no, que no conste algo no quiere decir que falte
         self._turno = asyncio.Lock()
 
     async def _jellyfin(self, ind: Indice) -> None:
@@ -88,27 +99,46 @@ class Biblioteca:
     async def _archivos(self, ind: Indice) -> None:
         base = shlex.quote(self.opts["carpeta_host"].strip() or self.opts["carpeta_base"])
         exts = " -o ".join(f"-iname '*.{e}'" for e in ("mkv", "mp4", "avi", "m4v", "ts", "webm"))
-        out = await self.ssh.run(f"find {base} -maxdepth 6 -type f -size +20M \\( {exts} \\) -printf '%P\\n' 2>/dev/null | head -n {MAX_ARCHIVOS}",
+        out = await self.ssh.run(f"[ -d {base} ] || echo {NO_ESTA}; find {base} -maxdepth 6 -type f -size +20M \\( {exts} \\) -printf '%P\\n' 2>/dev/null | head -n {MAX_ARCHIVOS}",
                                  timeout=30)
-        de_archivos(ind, out.splitlines(), {normal(self.opts[k]) for k in ("carpeta_peliculas", "carpeta_series")})
+        if out.startswith(NO_ESTA):
+            raise ValueError("la carpeta no existe")
+        try:
+            fuera = await self.a_medias()
+        except DownloadsError:
+            fuera = set()  # mejor creer que se tiene algo que bajarlo otra vez
+        de_archivos(ind, [r for r in out.splitlines() if r not in fuera], {normal(self.opts[k]) for k in ("carpeta_peliculas", "carpeta_series")})
 
-    async def indice(self) -> Indice:
-        """Si un sitio falla, lo que se sepa por el otro."""
+    async def indices(self) -> tuple[Indice, Indice]:
+        """(lo que dice Jellyfin, lo que hay en la carpeta). Si un sitio falla, lo que se sepa por el otro."""
         async with self._turno:
             if self.clock() >= self._hasta:
-                ind = Indice()
-                for f in (self._jellyfin, self._archivos):
+                self._hasta = self.clock() + TTL  # antes de mirar: si algo cambia mientras tanto, se vuelve a mirar
+                self._jf, self._ar, self.leida = Indice(), Indice(), True
+                for f, ind in ((self._jellyfin, self._jf), (self._archivos, self._ar)):
                     try:
                         await f(ind)
-                    except (SSHError, ValueError, KeyError, TypeError) as e:
+                    except (SSHError, DownloadsError, ValueError, KeyError, TypeError) as e:
                         log.info("biblioteca: %s", type(e).__name__)
-                self._ind, self._hasta = ind, self.clock() + TTL
-            return self._ind
+                        self.leida = self.leida and ind is not self._ar
+            return self._jf, self._ar
+
+    def olvidar(self, iid: str | None = None, eps=()) -> None:
+        """Ha cambiado lo que hay. Con `iid`, es que se ha borrado: Jellyfin tarda en enterarse, y hasta entonces no se le cree."""
+        self._hasta = 0.0
+        for e in eps if iid else ():
+            self._borrados[iid, e] = self.clock() + BORRADO
+        if iid and not eps:
+            self._borrados[iid, None] = self.clock() + BORRADO
 
     async def de(self, t: dict) -> bool | set[tuple[int, int]]:
         """De una película, si está. De una serie, qué episodios: {(temporada, episodio)}."""
-        ind, n = await self.indice(), normal(t["titulo"])
+        (jf, ar), n = await self.indices(), normal(t["titulo"])
+        self._borrados = {k: v for k, v in self._borrados.items() if v > self.clock()}
         if t["tipo"] == "series":
-            return ind.series.get(t["id"], set()) | ind.series_n.get(n, set())
-        anios = ind.pelis_n.get(n, ())
-        return t["id"] in ind.pelis or any(a is None or not t.get("anio") or abs(a - t["anio"]) <= 1 for a in anios)
+            de_jf = {e for e in jf.series.get(t["id"], set()) | jf.series_n.get(n, set()) if (t["id"], e) not in self._borrados}
+            return de_jf | ar.series_n.get(n, set())
+
+        def por_nombre(ind):
+            return any(a is None or not t.get("anio") or abs(a - t["anio"]) <= 1 for a in ind.pelis_n.get(n, ()))
+        return por_nombre(ar) or (t["id"], None) not in self._borrados and (t["id"] in jf.pelis or por_nombre(jf))

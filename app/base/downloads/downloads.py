@@ -77,8 +77,24 @@ class QBit:
         if info.status_code != 200 or files.status_code != 200 or not info.json():
             raise DownloadsError("qBittorrent no encuentra ese torrent")
         return info.json()[0].get("save_path") or "", [
-            {"nombre": f["name"], "tamano": f.get("size", 0), "bajado": f.get("progress", 0) >= 1 and f.get("priority", 1) != 0}
-            for f in files.json()]
+            {"nombre": f["name"], "tamano": f.get("size", 0), "bajado": f.get("progress", 0) >= 1 and f.get("priority", 1) != 0,
+             "indice": f.get("index", i)} for i, f in enumerate(files.json())]
+
+    async def _post(self, path: str, data: dict) -> None:
+        r = await self._req("POST", path, data=data)
+        if r.status_code != 200:
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
+
+    async def elegir_archivos(self, h: str, indices: list[int], si: bool) -> None:
+        """Bajar o no esos archivos del torrent."""
+        if indices:
+            await self._post("torrents/filePrio", {"hash": h, "id": "|".join(map(str, indices)), "priority": "1" if si else "0"})
+
+    async def quitar(self, h: str, archivos: bool) -> None:
+        """Quita un torrent, con lo que haya bajado o dejándolo en el disco."""
+        if not HASH_RE.match(h):  # «all» los quitaría todos
+            raise DownloadsError("hash no válido")
+        await self._post("torrents/delete", {"hashes": h, "deleteFiles": "true" if archivos else "false"})
 
     async def transfer(self) -> dict:
         r = await self._req("GET", "transfer/info")
@@ -97,13 +113,16 @@ class QBit:
                 return
         raise DownloadsError("qBittorrent no sabe pausar (¿versión muy antigua?)")
 
-    async def add_magnet(self, magnet: str, category: str = "", savepath: str = "") -> None:
-        """Añade un magnet. `savepath` es la carpeta tal como la ve qBittorrent; los archivos van directos a ella."""
+    async def add_magnet(self, magnet: str, category: str = "", savepath: str = "", parar: bool = False) -> None:
+        """Añade un magnet. `savepath` es la carpeta tal como la ve qBittorrent; los archivos van directos a ella.
+        `parar`: se queda parado en cuanto se sabe qué archivos trae, para elegir cuáles (desde qBittorrent 4.5)."""
         if not magnet.startswith("magnet:?xt=urn:bt") or "\n" in magnet:  # `urls` admite varias, una por línea
             raise DownloadsError("magnet no válido")
         data = {"urls": magnet, "contentLayout": "NoSubfolder"}
         if category:
             data["category"] = category
+        if parar:
+            data["stopCondition"] = "MetadataReceived"
         if savepath:
             data |= {"savepath": savepath, "autoTMM": "false"}  # con la gestión automática ignoraría la carpeta
         r = await self._req("POST", "torrents/add", data=data)

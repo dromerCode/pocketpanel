@@ -39,19 +39,20 @@ SUB_EN = re.compile(r"\b(esubs?|(english|eng)[ -]*subs?(titles?|bed)?|subs?[ -]*
 SUB_OTRO = re.compile(r"\b(subs?(titles?)?|legendado)[ ._-]*(french|fr|german|ger|ita(lian[oa]?)?|portugu[eêé]se?|rus(sian)?|hindi)\b", re.I)
 LATINO = re.compile(r"\b(español|espanol|spanish|spa)[ -]*(latino|lat)\b", re.I)
 # Donde acaba el título y empieza lo demás: el año, la temporada o el episodio
-MARCA = re.compile(r"\b(19|20)\d\d\b|\bs\d{1,2}\b|\bs\d{1,2}[ -]*e\d|\b\d{1,2}x\d{2,3}\b|\b(temporada|season)\b", re.I)
+MARCA = re.compile(r"\b(19|20)\d\d\b|\bs\d{1,2}\b|\bs\d{1,2}[ -]*e\d|\b\d{1,2}x\d{1,3}\b|\b(temporada|season)\b", re.I)
 
 CALIDAD = [(re.compile(p, re.I), k) for p, k in (
     (r"\b(cam(rip)?|hd-?cam|hd-?ts|telesync|telecine|screener|dvdscr)\b", "cam"),
     (r"\b(2160[pi]?|4k|uhd)\b", "2160p"), (r"\b1080[pi]?\b", "1080p"), (r"\b720[pi]?\b", "720p"),
     (r"\b(480|576)[pi]?\b", "480p"))]
 
-# «S01E02», «1x02», «S01E01-E10», «S1E1-6 of 6»
-EPISODIO = re.compile(r"\bs(\d{1,2})[ ._-]*e(\d{1,3})(?:\s*-\s*e?(\d{1,3}))?|\b(\d{1,2})x(\d{2,3})(?:\s*-\s*(?:\d{1,2}x)?(\d{2,3}))?\b",
-                      re.I)
+# «S01E02», «1x02», «6X6», «S01E01-E10», «S06E01-02-03», «S1E1-6 of 6». Lo de detrás no puede ser la calidad («- 720p»)
+EPISODIO = re.compile(r"\bs(\d{1,2})[ ._-]*e(\d{1,3})(?!\d)((?:(?:\s*-\s*(?:s\d{1,2})?e?|e)\d{1,3}(?![\dpi]))*)"
+                      r"|\b(\d{1,2})x(\d{1,3})(?!\d)((?:\s*-\s*(?:\d{1,2}x)?\d{1,3}(?![\dpi]))*)\b", re.I)
 TEMPORADAS = re.compile(r"\bs(\d{1,2})\s*-\s*s?(\d{1,2})\b|\b(?:seasons?|temporadas?)[ ._:-]*(\d{1,2})\s*(?:-|a|to)\s*(\d{1,2})\b", re.I)
 SUELTO = re.compile(r"\.(mkv|mp4|avi|m4v|ts)$", re.I)                   # el torrent es un solo archivo
-CAP = re.compile(r"\bcap[ .]*(\d{1,2})(\d\d)\b", re.I)                   # «[Cap.601]», como lo escriben las webs españolas
+# «[Cap.601]» y «[Cap.601_608]», como lo escriben las webs españolas
+CAP = re.compile(r"\bcap[ ._]*(\d{1,2})(\d\d)(?:[ ._-]+(?:cap[ ._]*)?\d{0,2}(\d\d))?(?!\d)", re.I)
 ANIME = re.compile(r"\s-\s(\d{2,4})(v\d)?(?=\s*(\(|\[|$))")            # «[Grupo] Título - 01 (1080p)»
 COLECCION = re.compile(r"(?<!criterion )\bcollection\b|\b(colecci[oó]n|(tri|quadri|tetra|duo)log(y|[ií]a)|antholog(y|[ií]a)|"
                        r"filmograph?[iíy]a?|\d+[ -]*(movies|films|pel[ií]culas))\b", re.I)
@@ -97,15 +98,25 @@ def idiomas_del_nombre(nombre: str) -> list[str]:
     return [k for rx, k in EN_NOMBRE if rx.search(n)]
 
 
+def episodios_de(nombre: str) -> tuple[int, int, int] | None:
+    """(temporada, primero, último) de lo que dice un nombre. Uno suelto: primero == último."""
+    n = re.sub(r"[._]", " ", nombre or "")
+    if m := EPISODIO.search(n):
+        s, e, resto = int(m[1] or m[4]), int(m[2] or m[5]), re.sub(r"(?i)s\d+(?=e)|\d+x", "", m[3] or m[6] or "")
+        return s, e, max([e, *map(int, re.findall(r"\d+", resto))])
+    if m := CAP.search(n):
+        return int(m[1]), int(m[2]), max(int(m[2]), int(m[3] or 0))
+    return None
+
+
 def es_pack(nombre: str) -> str | None:
     """Solo para series. Un nombre que no dice episodio es un pack: es como se anuncian las temporadas enteras."""
     n = re.sub(r"[._]", " ", nombre or "")
     if SERIE_ENTERA.search(n) or ((m := TEMPORADAS.search(n)) and not EPISODIO.search(n)
                                   and len({int(x) for x in m.groups() if x}) > 1):
         return "varias"
-    if m := EPISODIO.search(n):
-        ultimo = m[3] or m[6]
-        return "temporada" if ultimo and int(ultimo) > int(m[2] or m[5]) else None
+    if x := episodios_de(nombre):
+        return "temporada" if x[2] > x[1] else None
     return None if SUELTO.search(nombre or "") or ANIME.search(n) else "temporada"
 
 
@@ -255,9 +266,11 @@ def parsear(formato: str, data, tipo: str) -> tuple[list[dict], int]:
             idiomas = [k for k in idiomas if k != "es"]  # «Sub Esp»: la bandera 🇪🇸 es por los subtítulos
         if "lat" in del_nombre and "es" not in del_nombre:
             idiomas = [k for k in idiomas if k != "es"]  # «Español Latino»: la bandera 🇪🇸 es por «Español»
+        tramo = episodios_de(nombre) if tipo == "series" else None
         out.append({"hash": h, "nombre": nombre, "archivo": o["archivo"][:300], "tamano": o["tamano"],
                     "tamano_de": o["tamano_de"], "seeds": o["seeds"], "fuente": o["fuente"][:80],
                     "calidad": calidad(nombre, o["archivo"], str(s.get("name") or "")),
                     "idiomas": idiomas, "subs": subs, "consta": bool(o.get("consta")), "trackers": trackers(s.get("sources")),
-                    "pack": es_pack(nombre) if tipo == "series" else es_coleccion(nombre)})
+                    "pack": es_pack(nombre) if tipo == "series" else es_coleccion(nombre),
+                    "tramo": list(tramo[1:]) if tramo and tramo[2] > tramo[1] else None})
     return out, inutiles

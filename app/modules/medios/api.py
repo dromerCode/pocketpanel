@@ -12,30 +12,32 @@ from . import PRUEBA, PRUEBA_RE
 from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
-from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir
+from .descargas import SIN_QBIT, DownloadsError, Opciones, anadir, carpeta
+from .gestor import Gestor
 from .opensubtitles import OpenSubtitles, SubsError
 from .parsers import FORMATOS
 from .perfiles import ESPANOL, decidir, en_idiomas, marcar, por_pais
-from .pool import Pool, ordenar
+from .pool import Pool, ordenar, ordenar_solo
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
-from .seguidas import MAX as MAX_SEGUIDAS, Seguidas
-from .subtitulos import Post
-from .titulos import marcar_raros
+from .seguidas import MAX as MAX_SEGUIDAS, Seguidas, etiqueta
+from .subtitulos import VIDEO, Post
+from .titulos import marcar_raros, partir
 from .tmdb import Tmdb, TmdbError
 
 MAX_TAREAS = 20
+VARIOS = 3  # si faltan tantos episodios de una temporada, mejor un pack
 MAX_EPISODIOS = 40  # de una temporada, al mirar cuántos tienen subtítulos
 
 
 class MediosHook:
-    def __init__(self, pool, post, seguidas, opts):
-        self.pool, self.post, self.seguidas, self.opts = pool, post, seguidas, opts
+    def __init__(self, pool, post, gestor, seguidas, opts):
+        self.pool, self.post, self.gestor, self.seguidas, self.opts = pool, post, gestor, seguidas, opts
 
     async def tick(self, n, now):
         avisos = await self.pool.vigilar(now)
         nuevos = await self.seguidas.tick(now)
         return [(a, "/#medios") for a in (avisos if self.opts["avisar"] else []) + (nuevos if self.opts["avisar_series"] else [])
-                + await self.post.tick(now)]
+                + await self.gestor.tick(now) + await self.post.tick(now)]
 
 
 def setup(ctx) -> APIRouter:
@@ -51,14 +53,15 @@ def setup(ctx) -> APIRouter:
     subs = Subtitulos(oss, SubsStremio(http), ayudas)
     neko = NekoBT(http)
     post = Post(opts, ctx.cfg.data_dir, lambda: ctx.downloads_qbit, ctx.ssh, subs)
-    biblio = Biblioteca(opts, ctx.ssh)
-    seguidas = Seguidas(ctx.cfg.data_dir, lambda iid: cine.titulo("series", iid), lambda t: tengo(t),
-                        lambda *a: capitulo_nuevo(*a))
+    biblio = Biblioteca(opts, ctx.ssh, a_medias=lambda: gestor.a_medias())
+    seguidas = Seguidas(ctx.cfg.data_dir, lambda iid: cine.titulo("series", iid), lambda t: tengo_seguro(t), lambda i: atascados(i),
+                        lambda *a, **k: poner(*a, **k))
+    gestor = Gestor(opts, post, lambda: ctx.downloads_qbit, biblio, seguidas.devolver, seguidas.mirar_ya)
     opciones = Opciones()
     tareas: dict[str, Job] = {}
     vivas: set[asyncio.Task] = set()  # asyncio solo guarda referencias débiles a las tareas
     ctx.medios = pool
-    ctx.hooks.append(MediosHook(pool, post, seguidas, opts))
+    ctx.hooks.append(MediosHook(pool, post, gestor, seguidas, opts))
     ctx.busy_checks.append(lambda: "el Indexador está con una tarea" if any(j.status == "running" for j in tareas.values())
                            else None)
     ctx.key_notes["medios"] = {
@@ -119,19 +122,26 @@ def setup(ctx) -> APIRouter:
         marcar_raros(todas, [t["titulo"]])
         return todas, quien
 
-    async def mejor_suelto(t: dict, temporada: int, episodio: int, perfil: dict, mios: set, vale=lambda o: True) -> dict | None:
-        """La mejor opción de un episodio para añadirla sin preguntar: ni packs, ni sin seeds, ni de otro título."""
-        todas, _ = await preguntar("series", f"{t['id']}:{temporada}:{episodio}", t, perfil, esperar=True)
-        return next((o for o in ordenar(en_idiomas(todas, mios))
-                     if not o["pack"] and o["seeds"] != 0 and o["calidad"] != "cam" and not o["raro"] and vale(o)), None)
-
     async def tengo(t: dict) -> bool | set:
         """Lo que ya hay de un título o está en camino. Serie: {(temporada, episodio)}."""
         hay, bajando = await biblio.de(t), post.bajando(t["id"])
         if t["tipo"] == "movie":
             return hay or bool(bajando)
-        eps = {s["temporada"]: [e["episodio"] for e in s["episodios"]] for s in t.get("temporadas", [])}
+        eps = {s["temporada"]: [e["episodio"] for e in s["episodios"] if e["emitido"]] for s in t.get("temporadas", [])}
         return hay | {(s, n) for s, e in bajando for n in ([e] if e is not None else eps.get(s, []))}
+
+    async def tengo_seguro(t: dict) -> set:
+        """Para bajar sin preguntar: si no se ha podido mirar lo que hay, no se baja nada."""
+        hay = await tengo(t)
+        if not biblio.leida:
+            raise DownloadsError("no se puede leer la carpeta de descargas en el servidor")
+        return hay
+
+    async def que_falta(t: dict, temporada) -> list[int]:
+        """Los episodios emitidos de una temporada que no están ni vienen de camino."""
+        hay = await tengo(t) if t["tipo"] == "series" else ()
+        return [e["episodio"] for s in t.get("temporadas", []) if s["temporada"] == temporada for e in s["episodios"]
+                if e["emitido"] and (temporada, e["episodio"]) not in hay]
 
     async def ya_esta(t: dict, temporada, episodio) -> bool:
         hay = await tengo(t)
@@ -141,8 +151,28 @@ def setup(ctx) -> APIRouter:
                                                        for e in s["episodios"] if e["emitido"]]
         return bool(eps) and all((temporada, e) in hay for e in eps)
 
-    async def capitulo_nuevo(t: dict, temporada: int, episodio: int, idioma: str, edad: float) -> str | None:
-        """Para las series que se siguen: manda la mejor opción de un capítulo recién emitido. None: aún no hay."""
+    async def mandar(x: dict, quiere: list | None = None, auto: bool = False, sustituye: str | None = None) -> dict:
+        """A qBittorrent. `quiere`: de un pack, solo esos [(temporada, episodio)]: lo termina gestor.py. DownloadsError."""
+        h, existia = x["opcion"]["hash"], False
+        if quiere:
+            existia = any(t["hash"].lower() == h for t in await qbit().torrents())
+        if existia:  # ya está, con otros episodios: se le piden estos también
+            antes = post.d.get(h) or {}
+            x["opcion"] = {**x["opcion"], "nombre": antes.get("nombre") or x["opcion"]["nombre"]}
+            r = {"ok": True, "nombre": x["opcion"]["nombre"], "carpeta": carpeta(opts, x["titulo"], x["temporada"])}
+        else:
+            antes = {}
+            r = await anadir(qbit(), opts, x, parar=bool(quiere))
+        post.apuntar(x, quiere, auto, sustituye if sustituye != h else None, existia)
+        if antes:
+            post.d[h].update({k: antes.get(k) for k in ("eps", "archivos")}, videos=antes["videos"])
+            post.guardar()
+        return r
+
+    async def poner(t: dict, temporada: int, episodios: list[int], idioma: str = "", edad: float = 9e9, malos=(),
+                    sustituye: str | None = None, dudosas: bool = False) -> dict | None:
+        """Elige sin preguntar la mejor opción del primero de esos episodios y la manda. Si es un pack, se bajan de él solo los
+        que se piden. `dudosas`: valen también las que no dicen en qué idioma están. None: no hay ninguna que valga."""
         if not ctx.downloads_qbit or not provs.activos():
             return None
         try:
@@ -151,14 +181,29 @@ def setup(ctx) -> APIRouter:
             idioma, mios = "", idiomas_de("")
         perfil = await perfil_de(t, idioma)
         seguro = perfil["id"] == "vos" and edad < 86400  # el primer día, solo si consta que trae subtítulos
-        o = await mejor_suelto(t, temporada, episodio, perfil, mios,
-                               lambda o: bool(o["audio"]) and (not seguro or o["subs_es"] in ("si", None)))
+        ep = episodios[0]
+        todas, _ = await preguntar("series", f"{t['id']}:{temporada}:{ep}", t, perfil, esperar=True)
+        o = next((o for o in ordenar_solo(en_idiomas(todas, mios), len(episodios) >= VARIOS)
+                  if o["hash"] not in malos and (o["audio"] or dudosas) and (not seguro or o["subs_es"] in ("si", None))), None)
         if not o:
             return None
-        x = {"opcion": o, "titulo": t, "temporada": temporada, "episodio": episodio, "perfil": perfil}
-        await anadir(ctx.downloads_qbit, opts, x)
-        post.apuntar(x)
-        return o["nombre"]
+        suyos = [ep]
+        if o["pack"]:  # los que diga su nombre; si no lo dice, se sabrá al ver sus archivos
+            ini, fin = o["tramo"] or (0, 9999)
+            suyos += [n for n in episodios[1:] if ini <= n <= fin]
+        await mandar({"opcion": o, "titulo": t, "temporada": temporada, "episodio": ep, "perfil": perfil},
+                     [(temporada, n) for n in suyos] if o["pack"] else None, True, sustituye)
+        return {"nombre": o["nombre"], "episodios": suyos, "necesita_subs": o["necesita_subs"]}
+
+    async def atascados(iid: str) -> list[tuple[str, list]]:
+        """Los que eligió una serie seguida y no avanzan, si aún no han terminado ningún episodio."""
+        out = []
+        for h, x in list(post.d.items()):
+            if x["id"] == iid and x["estado"] == "bajando" and x.get("auto") and x.get("parado"):
+                _, archivos = await qbit().archivos(h)
+                if not any(a["bajado"] and VIDEO.search(a["nombre"]) for a in archivos):
+                    out.append((h, [tuple(e) for e in x.get("eps") or x["quiere"]]))
+        return out
 
     def qbit():
         if not ctx.downloads_qbit:
@@ -169,8 +214,8 @@ def setup(ctx) -> APIRouter:
         """Una opción como la ven la app y el bot: con su código, sin los trackers."""
         return {"opcion": opciones.guardar(o, t, temporada, episodio, perfil),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
-                                     "proveedores", "fuente", "grupo", "necesita_subs", "audio", "subs_es")},
-                "subs_por": o.get("subs_por"), "raro": o["raro"]}
+                                     "proveedores", "fuente", "grupo", "necesita_subs", "audio", "subs_es", "tramo")},
+                "subs_por": o.get("subs_por")}
 
     # ---------- buscar y descargar (también con una clave de API) ----------
 
@@ -227,7 +272,8 @@ def setup(ctx) -> APIRouter:
         perfil = await perfil_de(t, idioma)
         todas, quien = await preguntar(tipo, vid, t, perfil)
         if entera:
-            todas = [o for o in todas if o["pack"]]
+            emitidos = sum(e["emitido"] for e in temp["episodios"])  # «E01-03» no es la temporada, salvo que no haya más
+            todas = [o for o in todas if o["pack"] and (not o["tramo"] or o["tramo"][1] - o["tramo"][0] + 1 >= emitidos)]
         ven = todas if todos else en_idiomas(todas, mios)
         n_packs = 0 if entera or tipo == "movie" else sum(bool(o["pack"]) for o in ven)
         if not packs and not entera and tipo == "series":
@@ -237,7 +283,8 @@ def setup(ctx) -> APIRouter:
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
                 "episodio": episodio, "perfil": perfil, "total": len(ven), "packs": n_packs, "otros_idiomas": otros,
                 "idiomas": opts["idiomas"], "proveedores": quien,
-                "tengo": await ya_esta(t, temporada, episodio),
+                "tengo": await ya_esta(t, temporada, episodio), "faltan": await que_falta(t, temporada),
+                "emitidos": next((sum(e["emitido"] for e in s["episodios"]) for s in t.get("temporadas", []) if s["temporada"] == temporada), 0),
                 "opciones": [publica(o, t, temporada, episodio, perfil) for o in mejores]}
 
     @r.get("/tengo")
@@ -264,12 +311,20 @@ def setup(ctx) -> APIRouter:
     @r.put("/seguidas/{iid}")
     @panel_only
     async def seguir(iid: str, request: Request):
-        """Descargar solos los capítulos que salgan desde ahora. {"idioma"}."""
-        idioma = (await json_body(request)).get("idioma") or ""
+        """{"temporadas": [6], "nuevas": también las que salgan, "faltan": también lo ya emitido que no se tiene, "idioma"}."""
+        b = await json_body(request)
+        temporadas, nuevas, idioma = b.get("temporadas"), b.get("nuevas") is True, b.get("idioma") or ""
         idiomas_de(idioma)
-        if len(seguidas.d) >= MAX_SEGUIDAS:
+        t = await titulo_de("series", iid)
+        existen = [x["temporada"] for x in t["temporadas"]]
+        if not isinstance(temporadas, list) or any(type(n) is not int or n not in existen for n in temporadas):
+            raise HTTPException(400, "esas temporadas no existen")
+        if not temporadas and not nuevas:
+            raise HTTPException(400, "elige al menos una temporada")
+        if iid not in seguidas.d and len(seguidas.d) >= MAX_SEGUIDAS:
             raise HTTPException(400, f"ya sigues {MAX_SEGUIDAS} series")
-        seguidas.seguir(await titulo_de("series", iid), idioma)
+        seguidas.seguir(t, list(set(temporadas)), nuevas, idioma, b.get("faltan") is True)
+        seguidas.empezar(seguidas.clock())  # sin esperar a la próxima vuelta
         return {"ok": True}
 
     @r.delete("/seguidas/{iid}")
@@ -299,54 +354,54 @@ def setup(ctx) -> APIRouter:
 
     @r.post("/anadir")
     async def anadir_opcion(request: Request):
-        """{"opcion": código, "pack": true si ya se ha confirmado que baja entero}."""
+        """{"opcion": código, "pack": true si ya se ha confirmado que baja entero, "solo": de un pack, "este" episodio o los que
+        "faltan" de la temporada, "cambiar": el hash de la descarga a la que sustituye}."""
         b = await json_body(request)
         x = opciones.get(b.get("opcion"))
         if not x:
             raise HTTPException(410, "esa opción ha caducado: vuelve a buscar")
-        peli = x["titulo"]["tipo"] == "movie"
-        if x["opcion"]["pack"] and (peli or x["episodio"] is not None) and b.get("pack") is not True:
+        peli, solo, viejo = x["titulo"]["tipo"] == "movie", b.get("solo"), b.get("cambiar")
+        if solo not in (None, "este", "faltan") or solo and (peli or not x["opcion"]["pack"]) or solo == "este" and x["episodio"] is None:
+            raise HTTPException(400, "solo no es válido para esa opción")
+        if viejo is not None and (not isinstance(viejo, str) or (post.d.get(viejo) or {}).get("id") != x["titulo"]["id"]):
+            raise HTTPException(404, "la descarga que hay que cambiar ya no está")
+        quiere = [(x["temporada"], n) for n in ([x["episodio"]] if solo == "este" else await que_falta(x["titulo"], x["temporada"]))] if solo else None
+        if solo and not quiere:
+            raise HTTPException(409, "no falta ningún episodio de esa temporada")
+        if not solo and x["opcion"]["pack"] and (peli or x["episodio"] is not None) and b.get("pack") is not True:
             raise HTTPException(409, f"es un pack: se descargaría entero, no solo {'esa película' if peli else 'ese episodio'}. "
-                                     "Confírmalo con pack=true")
+                                     "Confírmalo con pack=true, o pide solo=este")
         try:
-            r = await anadir(qbit(), opts, x)
+            return await mandar(dict(x), quiere, sustituye=viejo)
         except DownloadsError as e:
             raise HTTPException(502, str(e))
-        post.apuntar(x)
-        return r
 
-    async def por_episodios(j: Job, t: dict, temporada: int, eps: list[dict], perfil: dict, mios: set):
-        bien, mal = 0, []
+    async def por_episodios(j: Job, t: dict, temporada: int, eps: list[int], idioma: str):
+        total, mal = len(eps), []
         try:
-            for e in eps:
-                n = e["episodio"]
-                etiqueta = f"{temporada}x{n:02d}"
-                o = await mejor_suelto(t, temporada, n, perfil, mios)
-                if not o:
-                    mal.append(etiqueta)
-                    j.log(f"{etiqueta}: no hay ninguna opción con seeds en tus idiomas")
-                    continue
-                x = {"opcion": o, "titulo": t, "temporada": temporada, "episodio": n, "perfil": perfil}
+            while eps:
                 try:
-                    await anadir(ctx.downloads_qbit, opts, x)
+                    x = await poner(t, temporada, eps, idioma, dudosas=True)
+                    error = "no hay ninguna opción con seeds en tus idiomas"
                 except DownloadsError as err:
-                    mal.append(etiqueta)
-                    j.log(f"{etiqueta}: {err}")
-                    continue
-                post.apuntar(x)
-                bien += 1
-                j.log(f"{etiqueta}: {o['nombre']}" + (" (necesita subs)" if o["necesita_subs"] else ""))
-            j.log(f"{bien} de {len(eps)} añadidos" + (f". Faltan: {', '.join(mal)}" if mal else ""))
-            j.status = "ok" if bien else "failed"
+                    x, error = None, str(err)
+                if x:
+                    j.log(f"{', '.join(etiqueta(temporada, n) for n in x['episodios'])}: {x['nombre']}" + (" (necesita subs)" if x["necesita_subs"] else ""))
+                else:
+                    mal.append(etiqueta(temporada, eps[0]))
+                    j.log(f"{mal[-1]}: {error}")
+                eps = [n for n in eps if n not in (x["episodios"] if x else eps[:1])]
+            j.log(f"{total - len(mal)} de {total} añadidos" + (f". Faltan: {', '.join(mal)}" if mal else ""))
+            j.status = "ok" if len(mal) < total else "failed"
         except Exception as e:  # noqa: BLE001 — que la tarea no se quede «en marcha» para siempre
             j.log(f"✗ Error: {type(e).__name__}")
             j.status = "failed"
 
     @r.post("/temporada")
     async def temporada_entera(request: Request):
-        """Episodio a episodio, cuando no hay pack: elige la mejor opción de cada uno. {"id", "temporada", "idioma"}."""
+        """Lo que falte de una temporada, eligiendo la mejor opción de cada episodio. {"id", "temporada", "idioma"}."""
         b = await json_body(request)
-        mios = idiomas_de(b.get("idioma"))
+        idiomas_de(b.get("idioma"))
         qbit()
         t = await titulo_de("series", str(b.get("id") or ""))
         temp = next((x for x in t["temporadas"] if x["temporada"] == b.get("temporada")), None)
@@ -357,19 +412,70 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(409, "no hay ningún proveedor activo: elige de dónde buscar en Indexador → Proveedores")
         hay = await tengo(t)
         eps = [e for e in eps if (temp["temporada"], e["episodio"]) not in hay] or eps  # si está entera, es que la quiere otra vez
-        perfil = await perfil_de(t, b.get("idioma") or "")
         nombre = f"{t['titulo']} T{temp['temporada']}"
         if any(j.status == "running" and j.name == nombre for j in tareas.values()):
             raise HTTPException(409, "ya se está añadiendo esa temporada")
-        return lanzar(nombre, lambda j: por_episodios(j, t, temp["temporada"], eps, perfil, mios))
+        return lanzar(nombre, lambda j: por_episodios(j, t, temp["temporada"], [e["episodio"] for e in eps], b.get("idioma") or ""))
 
     @r.get("/descargas")
     async def descargas():
+        """Por título: lo que se está bajando, lo bajado y las series que se siguen. Los torrents de la categoría que no se
+        añadieron desde aquí van sin id."""
         try:
             ts = await qbit().torrents(category=opts["categoria"])
         except DownloadsError as e:
             raise HTTPException(502, str(e))
-        return {"descargas": [{**t, "subs": post.vista(t["hash"].lower())} for t in ts]}
+        out: dict[str, dict] = {}
+        for t in ts:
+            h = t["hash"].lower()
+            x = post.d.get(h) or {}
+            k = x.get("id") or h
+            v = out.setdefault(k, {"id": x.get("id"), "tipo": x.get("tipo"), "titulo": x.get("titulo") or partir(t["name"])[0].capitalize() or t["name"],
+                                   "anio": x.get("anio"), "poster": poster(x), "siguiendo": None, "descargas": []})
+            eps = x.get("eps") or x.get("quiere") or ([[x["temporada"], x["episodio"]]] if x.get("episodio") is not None and not x.get("pack") else None)
+            v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
+                                   "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")),
+                                   "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h)})
+        for s in seguidas.vista():
+            v = out.setdefault(s["id"], {"id": s["id"], "tipo": "series", "titulo": s["titulo"], "anio": None, "poster": poster(s), "descargas": []})
+            v["siguiendo"] = {c: s[c] for c in ("idioma", "temporadas", "nuevas", "proximo", "buscando")}
+        # Primero lo que baja, luego lo que se sigue, luego lo demás (lo último añadido, antes)
+        return {"idiomas": opts["idiomas"], "titulos": sorted(out.values(), key=lambda v: 0 if any(not d["done"] for d in v["descargas"]) else 1 if v["siguiendo"] else 2)}
+
+    def poster(x: dict) -> str | None:
+        return x.get("poster") or (f"https://images.metahub.space/poster/small/{x['id']}/img" if x.get("id") else None)
+
+    async def suya(h: str) -> str:
+        """Solo se tocan las de la categoría de este módulo."""
+        try:
+            if any(t["hash"].lower() == h for t in await qbit().torrents(category=opts["categoria"])):
+                return h
+        except DownloadsError as e:
+            raise HTTPException(502, str(e))
+        raise HTTPException(404, "esa descarga ya no está")
+
+    @r.put("/descargas/{h}")
+    @panel_only
+    async def pausar(h: str, request: Request):
+        """{"pausa": true | false}."""
+        pausa = (await json_body(request)).get("pausa")
+        if not isinstance(pausa, bool):
+            raise HTTPException(400, "no válido")
+        try:
+            await qbit().set_paused(await suya(h), pausa)
+        except DownloadsError as e:
+            raise HTTPException(502, str(e))
+        return {"ok": True}
+
+    @r.delete("/descargas/{h}")
+    @panel_only
+    async def quitar_descarga(h: str, archivos: bool = False):
+        """Quitarla de qBittorrent y, con archivos=true, borrar lo que haya bajado."""
+        try:
+            await gestor.quitar(await suya(h), archivos)
+        except DownloadsError as e:
+            raise HTTPException(502, str(e))
+        return {"ok": True}
 
     @r.post("/subtitulos")
     async def subtitulos(request: Request):
