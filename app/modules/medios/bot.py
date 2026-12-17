@@ -10,6 +10,8 @@ from datetime import datetime
 
 from fastapi import HTTPException
 
+from .avisos import QUIEN
+
 RESULTADOS = 8
 EPISODIOS = 40       # botones por página
 DESCARGAS = 12
@@ -20,6 +22,8 @@ SUBS = {"si": "✓ subs en español", "quiza": "puede traer subs en español", "
 ORDENES = [("descargas", "Cómo van las descargas"), ("ayuda", "Qué se puede hacer")]
 AYUDA = ("Escribe el título de una película o una serie y elige.\n\n/descargas — cómo van las descargas\n\n"
          "Seguir series, pausar y quitar se hace desde el panel.")
+AYUDA_OTROS = ("Escribe el título de una película o una serie y elige. Te aviso cuando termine de descargarse.\n\n"
+               "/descargas — cómo va lo que has pedido")
 CADUCADO = "Ese botón ya no vale. Vuelve a buscar."
 
 
@@ -58,7 +62,8 @@ def dia(f: datetime) -> str:
 
 
 class Bot:
-    """`api`: las funciones del módulo (api.py): buscar, titulo, opciones, anadir, temporada, descargas, tarea, tengo."""
+    """`api`: las funciones del módulo (api.py): buscar, titulo, opciones, anadir, temporada, descargas, tarea, tengo; `queda()`,
+    la frase de lo que puede bajar aún quien escribe (None: sin límite); `de_que(código)`, la opción de un botón."""
     def __init__(self, api, idiomas: list[str]):
         self.api, self.idiomas = api, idiomas
 
@@ -75,7 +80,10 @@ class Bot:
         orden = orden[1:].split("@")[0].lower()
         if orden == "descargas":
             return await self.descargas()
-        return await self.busca(resto) if orden == "buscar" and resto.strip() else msg(AYUDA)
+        return await self.busca(resto) if orden == "buscar" and resto.strip() else msg(self.ayuda())
+
+    def ayuda(self) -> str:
+        return AYUDA_OTROS + (f"\n\n{q}" if (q := self.api.queda()) else "") if QUIEN.get() else AYUDA
 
     async def boton(self, boton: str) -> dict:
         que, *p = boton.split("|")
@@ -136,6 +144,8 @@ class Bot:
         lineas, bs = [f"<b>{e(nombre(r['titulo']))}</b>{que}"], []
         if r["tengo"]:
             lineas.append("✓ Ya lo tienes o está bajando.")
+        if q := self.api.queda():
+            lineas.append(q)
         for i, o in enumerate(r["opciones"], 1):
             datos = [o["calidad"], tam(o["tamano"]) + (" el pack" if o["pack"] and o["tamano_de"] == "torrent" else ""),
                      f"{o['seeds']} seeds" if o["seeds"] is not None else None,
@@ -156,7 +166,11 @@ class Bot:
     async def anadir(self, cod: str, modo: str = "") -> dict:
         if modo == "p?":
             return msg("Ese torrent trae varias películas y se bajan todas.", [[b("⬇ Bajarlas todas", "a", cod, "p")]])
-        r = await self.api.anadir({"opcion": cod, **{"e": {"solo": "este"}, "f": {"solo": "faltan"}, "p": {"pack": True}}.get(modo, {})})
+        try:
+            r = await self.api.anadir({"opcion": cod, **{"e": {"solo": "este"}, "f": {"solo": "faltan"}, "p": {"pack": True}}.get(modo, {})})
+        except HTTPException as err:
+            x = self.api.de_que(cod)
+            return msg(f"⚠ {e(err.detail)}", [[b("← Otras opciones", "o", x["titulo"]["tipo"], x["titulo"]["id"], x["temporada"], x["episodio"])]] if x else [])
         return msg(f"⬇ Añadido a qBittorrent:\n{e(r['nombre'])}", [[b("Ver descargas", "d")]])
 
     async def faltan(self, iid: str, s: str) -> dict:
@@ -187,4 +201,6 @@ class Bot:
                 lineas.append(f"✓ {e(v['titulo'])}")
         if len(vs) > DESCARGAS:
             lineas.append(f"Y {len(vs) - DESCARGAS} más en el panel.")
+        if q := self.api.queda():
+            lineas.append(q)
         return msg("\n\n".join(lineas) or "No hay ninguna descarga.", [[b("↻ Actualizar", "d")]])

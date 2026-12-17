@@ -267,10 +267,12 @@ class Banco:
         return self.dir / carpeta
 
     async def tick(self):
-        a = await self.post.tick(self.reloj.t)
+        """Devuelve en qué queda: (estado, detalle)."""
+        await self.post.tick(self.reloj.t)
         if self.post.tarea:
             await self.post.tarea
-        return a + await self.post.tick(-1)  # lo que ha dejado dicho la tarea
+        x = self.post.vista(next(iter(self.post.d)))
+        return x["estado"], x["detalle"]
 
     def estado(self, h=H1):
         return self.post.vista(h)["estado"]
@@ -279,14 +281,14 @@ class Banco:
 async def test_downloads_and_writes_them(tmp_path):
     b = Banco(tmp_path)
     d = b.descarga({"Peli.mkv": JA})
-    assert await b.tick() == ["Título (1968): subtítulos en español añadidos"]
+    assert await b.tick() == ("bajados", "añadidos")
     f = d / "Peli.es.srt"
     assert f.read_text() == SRT and f.stat().st_mode & 0o777 == 0o664 and b.estado() == "bajados"
     assert b.os.vistas[0][1].url.params["moviehash"] == f"{200_000:016x}"
     assert not [x for x in d.iterdir() if x.name.startswith(".pp")]
     n = len(b.os.vistas)
     b.nuevo()  # al reiniciar el panel no se repite
-    assert await b.tick() == [] and len(b.os.vistas) == n and b.estado() == "bajados"
+    assert (await b.tick()) and len(b.os.vistas) == n and b.estado() == "bajados"
 
 
 async def test_waits_until_it_finishes(tmp_path):
@@ -305,7 +307,7 @@ async def test_nothing_to_do(tmp_path):
     b = Banco(tmp_path)
     b.descarga({"A.mkv": [*JA, pista("subtitle", "spa")]}, H1, carpeta="a")
     d = b.descarga({"B.mkv": [pista("audio", "spa")]}, H2, perfil="doblaje", grupo="castellano", carpeta="b")
-    assert await b.tick() == ["Título (1968): lista, con subtítulos en español"]
+    assert await b.tick() == ("incluidos", "")
     assert (b.estado(H1), b.estado(H2)) == ("incluidos", "no_hacen_falta") and not b.os.vistas
     assert not (d / "B.es.srt").exists()
 
@@ -331,13 +333,13 @@ async def test_not_found_is_retried_later_and_said_once(tmp_path):
     b = Banco(tmp_path)
     d = b.descarga({"Peli.mkv": JA})
     b.os.datos = []
-    assert await b.tick() == ["Título (1968): sin subtítulos en español"]
-    assert await b.tick() == [] and b.os.rutas() == ["subtitles"] and b.estado() == "pendiente"
+    assert await b.tick() == ("pendiente", "no los trae y aún no hay en OpenSubtitles: se volverá a mirar")
+    assert (await b.tick()) and b.os.rutas() == ["subtitles"] and b.estado() == "pendiente"
     b.reloj.t += 86401
-    assert await b.tick() == [] and len(b.os.vistas) == 2
+    assert (await b.tick()) and len(b.os.vistas) == 2
     b.os.datos = [sub(7)]
     b.reloj.t += 2 * 86401
-    assert await b.tick() == ["Título (1968): subtítulos en español añadidos"] and (d / "Peli.es.srt").exists()
+    assert await b.tick() == ("bajados", "añadidos") and (d / "Peli.es.srt").exists()
 
 
 async def test_gives_up_after_a_few_days(tmp_path):
@@ -357,7 +359,7 @@ async def test_gives_up_after_a_few_days(tmp_path):
 async def test_without_key_it_only_says_so(tmp_path):
     b = Banco(tmp_path, clave=False)
     b.descarga({"Peli.mkv": JA})
-    assert await b.tick() == ["Título (1968): sin subtítulos en español"]
+    await b.tick()
     assert b.estado() == "faltan" and "enciende OpenSubtitles" in b.post.vista(H1)["detalle"] and not b.os.vistas
 
 
@@ -369,10 +371,10 @@ async def test_pack_stops_at_the_quota_and_goes_on_the_next_day(tmp_path):
         return httpx.Response(200, json={"link": "https://dl.example/f.srt"}) if quedan[0] >= 0 else httpx.Response(406, json={})
     b.os.resp["download"] = descarga
     d = b.descarga({f"X.S01E0{n}.mkv": JA for n in (1, 2, 3)}, tipo="series", pack="temporada", temporada=1)
-    assert ["cuota" in a for a in await b.tick()] == [True]
+    assert "cuota" in (await b.tick())[1]
     assert b.estado() == "pendiente" and len(list(d.glob("*.es.srt"))) == 2
     quedan[0], b.reloj.t = 9, b.reloj.t + 86401
-    assert await b.tick() == ["Título T1: subtítulos en español añadidos (3 de 3)"]
+    assert await b.tick() == ("bajados", "añadidos (3 de 3)")
     assert len(list(d.glob("*.es.srt"))) == 3 and quedan[0] == 8  # los que ya estaban no gastan otra
     eps = [r.url.params["episode_number"] for k, r in b.os.vistas if k == "subtitles"]
     assert eps == ["1", "2", "3", "3"]
@@ -382,14 +384,14 @@ async def test_problems_are_explained(tmp_path):
     b = Banco(tmp_path)
     b.descarga({"Peli.mkv": JA})
     b.opts["carpeta_host"] = "/no/existe"
-    assert "no se encuentra el archivo" in (await b.tick())[0] and b.estado() == "error"
+    assert "no se encuentra el archivo" in (await b.tick())[1] and b.estado() == "error"
     b.opts["carpeta_host"] = str(b.dir)
     (tmp_path / "bin" / "ffprobe").write_text("#!/bin/sh\necho roto\n")
     b.post.repetir(H1)
-    assert "ffprobe no entiende" in (await b.tick())[0]
+    assert "ffprobe no entiende" in (await b.tick())[1]
     b.qb.files[H1] = ("/etc", [arch("passwd.mkv")])
     b.post.repetir(H1)
-    assert "fuera de la carpeta" in (await b.tick())[0]
+    assert "fuera de la carpeta" in (await b.tick())[1]
 
 
 async def test_one_broken_download_does_not_stop_the_rest(tmp_path):
@@ -404,19 +406,13 @@ async def test_one_broken_download_does_not_stop_the_rest(tmp_path):
 async def test_removed_from_qbittorrent_and_switched_off(tmp_path):
     b = Banco(tmp_path, subtitulos=False)
     b.descarga({"Peli.mkv": JA})
-    assert await b.tick() == [] and b.post.tarea is None
+    assert (await b.tick()) and b.post.tarea is None
     b.opts["subtitulos"] = True
     b.qb.ts[0]["done"] = False
     await b.tick()
     b.qb.ts = []
     await b.tick()
     assert b.estado() == "quitado"
-
-
-async def test_notices_can_be_off(tmp_path):
-    b = Banco(tmp_path, avisar_subs=False)
-    b.descarga({"Peli.mkv": JA})
-    assert await b.tick() == [] and b.estado() == "bajados"
 
 
 # --- por la API y comprobaciones ----------------------------------------------------------------------------------

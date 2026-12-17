@@ -10,6 +10,7 @@ from ...apikeys import panel_only
 from ...core import json_body
 from ...jobs import Job
 from . import PRUEBA, PRUEBA_RE
+from .avisos import GB, QUIEN, Avisos, SinHueco, gb, ocupa
 from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
@@ -32,14 +33,14 @@ MAX_EPISODIOS = 40  # de una temporada, al mirar cuántos tienen subtítulos
 
 
 class MediosHook:
-    def __init__(self, pool, post, gestor, seguidas, opts):
-        self.pool, self.post, self.gestor, self.seguidas, self.opts = pool, post, gestor, seguidas, opts
+    def __init__(self, pool, post, gestor, seguidas, avisos, opts):
+        self.pool, self.post, self.gestor, self.seguidas, self.avisos, self.opts = pool, post, gestor, seguidas, avisos, opts
 
     async def tick(self, n, now):
-        avisos = await self.pool.vigilar(now)
-        nuevos = await self.seguidas.tick(now)
-        return [(a, "/#medios") for a in (avisos if self.opts["avisar"] else []) + (nuevos if self.opts["avisar_series"] else [])
-                + await self.gestor.tick(now) + await self.post.tick(now)]
+        caidos, series = await self.pool.vigilar(now), await self.seguidas.tick(now)
+        otros = (caidos if self.opts["avisar"] else []) + (series if self.opts["avisar_series"] else []) + await self.gestor.tick(now)
+        await self.post.tick(now)
+        return [(a, "/#medios") for a in self.avisos.tick(otros)]
 
 
 def setup(ctx) -> APIRouter:
@@ -59,11 +60,12 @@ def setup(ctx) -> APIRouter:
     seguidas = Seguidas(ctx.cfg.data_dir, lambda iid: cine.titulo("series", iid), lambda t: tengo_seguro(t), lambda i: atascados(i),
                         lambda *a, **k: poner(*a, **k))
     gestor = Gestor(opts, post, lambda: ctx.downloads_qbit, biblio, seguidas.devolver, seguidas.mirar_ya)
+    avisos = Avisos(opts, ctx.cfg.data_dir, post, ctx.telegram, push_fin=not ctx.cfg.notify_downloads)
     opciones = Opciones()
     tareas: dict[str, Job] = {}
     vivas: set[asyncio.Task] = set()  # asyncio solo guarda referencias débiles a las tareas
     ctx.medios = pool
-    ctx.hooks.append(MediosHook(pool, post, gestor, seguidas, opts))
+    ctx.hooks.append(MediosHook(pool, post, gestor, seguidas, avisos, opts))
     ctx.busy_checks.append(lambda: "el Indexador está con una tarea" if any(j.status == "running" for j in tareas.values())
                            else None)
     ctx.key_notes["medios"] = {
@@ -154,6 +156,23 @@ def setup(ctx) -> APIRouter:
         return bool(eps) and all((temporada, e) in hay for e in eps)
 
     async def mandar(x: dict, quiere: list | None = None, auto: bool = False, sustituye: str | None = None) -> dict:
+        """A qBittorrent, si a quien lo pide le cabe. DownloadsError."""
+        if not (de := QUIEN.get()):
+            return await a_qbit(x, quiere, auto, sustituye)
+        n = ocupa(x, quiere)
+        if opts["telegram_libre"] and (libre := await qbit().libre()) is not None and libre - n < opts["telegram_libre"] * GB:
+            raise SinHueco("en el servidor queda poco sitio: ahora mismo no se puede descargar nada más")
+        uso = avisos.reservar(de["id"], x["opcion"]["hash"], n)
+        try:
+            r = await a_qbit(x, quiere, auto, sustituye)
+        except BaseException:
+            avisos.soltar(de["id"], uso)
+            raise
+        post.d[x["opcion"]["hash"]].update(de=de["id"], de_nombre=de["nombre"])
+        post.guardar()
+        return r
+
+    async def a_qbit(x: dict, quiere: list | None, auto: bool, sustituye: str | None) -> dict:
         """A qBittorrent. `quiere`: de un pack, solo esos [(temporada, episodio)]: lo termina gestor.py. DownloadsError."""
         h, existia = x["opcion"]["hash"], False
         if quiere:
@@ -351,6 +370,7 @@ def setup(ctx) -> APIRouter:
         for x, eps in por_hash.values():
             try:
                 await mandar(dict(x), eps if x["opcion"]["pack"] else None, iid in seguidas.d)
+                post.d[x["opcion"]["hash"]]["pedido"] = True  # no hace falta contarle que empieza
                 seguidas.hecho(iid, eps)
             except DownloadsError as err:
                 fallos.append(f"{', '.join(etiqueta(*e) for e in eps)}: {err}")
@@ -446,6 +466,10 @@ def setup(ctx) -> APIRouter:
                 try:
                     x = await poner(t, temporada, eps, idioma, dudosas=True)
                     error = "no hay ninguna opción con seeds en tus idiomas"
+                except SinHueco as err:
+                    j.log(f"{etiqueta(temporada, eps[0])}: {err}")
+                    mal += [etiqueta(temporada, n) for n in eps]
+                    break
                 except DownloadsError as err:
                     x, error = None, str(err)
                 if x:
@@ -564,11 +588,28 @@ def setup(ctx) -> APIRouter:
     async def opciones_bot(tipo, iid, temporada, episodio, idioma, todos):
         return await ver_opciones(tipo, iid, temporada, episodio, limite=5, idioma=idioma, todos=todos)
 
+    async def descargas_bot() -> dict:
+        d, de = await descargas(), QUIEN.get()
+        if de:  # solo lo suyo
+            for v in d["titulos"]:
+                v.update(siguiendo=None, descargas=[x for x in v["descargas"] if (post.d.get(x["hash"]) or {}).get("de") == de["id"]])
+            d["titulos"] = [v for v in d["titulos"] if v["descargas"]]
+        return d
+
+    def cuanto_queda() -> str | None:
+        """Para quien tiene límite."""
+        de = QUIEN.get()
+        queda = avisos.queda(de["id"]) if de else None
+        return None if queda is None else f"Te quedan {gb(queda)} de los {opts['telegram_gb']} GB de cada 7 días."
+
     charla = Bot(SimpleNamespace(buscar=buscar, titulo=titulo_de, opciones=opciones_bot, anadir=pedir_opcion, temporada=pedir_temporada,
-                                 descargas=descargas, tarea=tarea, tengo=tengo), opts["idiomas"])
+                                 descargas=descargas_bot, tarea=tarea, tengo=tengo, queda=cuanto_queda, de_que=opciones.get), opts["idiomas"])
 
     if opts["telegram"] and ctx.telegram:
-        ctx.telegram.escuchar(charla.contesta, ORDENES, opts["telegram_usuarios"].replace(",", " ").split())
+        async def contesta(quien: dict, texto, boton):
+            QUIEN.set(None if quien["id"] == ctx.telegram.chat else quien)
+            return await charla.contesta(texto, boton)
+        ctx.telegram.escuchar(contesta, ORDENES, opts["telegram_usuarios"].replace(",", " ").split())
 
     @r.get("/estado")
     async def estado():

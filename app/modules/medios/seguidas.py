@@ -145,7 +145,7 @@ class Seguidas:
                 s["intentos"].pop(ep, None)
             elif c and c <= ahora and ep not in s["hechos"]:
                 faltan.setdefault(a, []).append((b, ahora - c))
-        esperan, edades, puestos = [], [], []
+        esperan, edades = [], []
         for a, xs in faltan.items():
             while xs:
                 b, edad = xs[0]
@@ -155,7 +155,6 @@ class Seguidas:
                 if r:
                     suyos = [etiqueta(a, n) for n in r["episodios"]]
                     s["hechos"] += suyos
-                    puestos += suyos
                     xs = [x for x in xs if x[0] not in r["episodios"]]
                     self.guardar()
                     continue
@@ -168,15 +167,12 @@ class Seguidas:
                     esperan.append(ep)
                     edades.append(edad)
                 xs = xs[1:]
-        if puestos:
-            self.avisos.append(f"{t['titulo']}: descargando {', '.join(puestos)}")
         s["buscando"] = esperan
         for h, eps in await self.atascados(iid):
             a = eps[0][0]
             r = await self.poner(t, a, [n for x, n in eps if x == a], idioma=s["idioma"], edad=RENDIRSE, malos=[*s["malos"], h], sustituye=h, como=s.get("como"))
             if r:
                 s["malos"] = [*s["malos"], h][-MAX_MALOS:]
-                self.avisos.append(f"{t['titulo']} {', '.join(etiqueta(a, n) for n in r['episodios'])}: estaba parado, lo cambio por {r['nombre']}")
             else:
                 edades.append(RENDIRSE)
         if esperan or edades:

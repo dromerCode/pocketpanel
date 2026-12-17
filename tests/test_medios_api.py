@@ -18,6 +18,7 @@ from tests.test_modules import client
 YML = """
 connections:
   qbittorrent: {url: 'http://127.0.0.1:1'}
+  telegram: {chat: '7'}
 modules:
   medios: {enabled: true, carpeta_peliculas: Pelis, telegram: true, telegram_usuarios: "8, 9"%s}
   terminal: {enabled: true}
@@ -44,7 +45,7 @@ def cinemeta(r):
 
 class QBit:
     def __init__(self):
-        self.puestos, self.tiene = [], set()
+        self.puestos, self.tiene, self.sitio = [], set(), 500 * 1024 ** 3
 
     async def add_magnet(self, magnet, category, savepath, parar=False):
         if magnet in self.tiene:
@@ -54,6 +55,9 @@ class QBit:
 
     async def torrents(self, category=None):
         return [{"hash": H1, "name": category}]
+
+    async def libre(self):
+        return self.sitio
 
 
 @pytest.fixture

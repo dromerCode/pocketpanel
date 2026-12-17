@@ -26,6 +26,8 @@ def qbit_handler(v5=True, user_ok=True, log=None, new_login=False):
                  "upspeed": 1000, "eta": 600, "size": 4_000_000_000},
                 {"hash": "b" * 40, "name": "Ubuntu.iso", "progress": 1.0, "state": "stoppedUP" if v5 else "pausedUP",
                  "dlspeed": 0, "upspeed": 0, "eta": 8640000, "size": 5_000_000_000}])
+        if p == "/api/v2/sync/maindata":
+            return httpx.Response(200, json={"server_state": {"free_space_on_disk": 9_000_000_000}})
         if p == "/api/v2/transfer/info":
             return httpx.Response(200, json={"dl_info_speed": 2_000_000, "up_info_speed": 1000})
         if p in ("/api/v2/torrents/stop", "/api/v2/torrents/start"):
@@ -48,6 +50,7 @@ async def test_qbit_lists_torrents_normalized():
                      "done": False, "dl": 2_000_000, "up": 1000, "eta": 600, "size": 4_000_000_000, "activo": 0}
     assert ts[1]["paused"] is True and ts[1]["done"] is True and ts[1]["eta"] is None
     assert await q.transfer() == {"dl": 2_000_000, "up": 1000}
+    assert await q.libre() == 7_000_000_000  # lo que le queda por bajar a la primera ya no cuenta como libre
 
 
 @pytest.mark.parametrize("v5,path", [(True, "/api/v2/torrents/stop"), (False, "/api/v2/torrents/pause")])

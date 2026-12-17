@@ -161,7 +161,6 @@ class Post:
     def __init__(self, opts: dict, data_dir: str, qbit, ssh, oss, clock=time.time):
         self.opts, self.qbit, self.ssh, self.oss, self.clock = opts, qbit, ssh, oss, clock
         self.path = Path(data_dir) / "medios" / FILE
-        self.avisos: list[str] = []
         self.tarea: asyncio.Task | None = None
         self.d: dict[str, dict] = {}
         try:
@@ -192,6 +191,7 @@ class Post:
             # Lo que sigue lo lleva gestor.py. `eps`: los episodios que trae, en cuanto se sabe
             "quiere": [list(e) for e in quiere] if quiere else None, "auto": auto, "sustituye": sustituye, "existia": existia,
             "eps": [[x["temporada"], x["episodio"]]] if x["episodio"] is not None and not o["pack"] else None,
+            "avisa": True,  # lo lleva avisos.py
             "pista": [o.get("archivo") or "", x["temporada"], x["episodio"]], "elegido": not o["pack"] or t["tipo"] == "movie"}
         self.guardar()
 
@@ -211,18 +211,16 @@ class Post:
         if not x or x["estado"] == "bajando":
             return False
         # Los que ya los tienen no se vuelven a mirar
-        x.update(estado="pendiente", cuando=0, intentos=0, avisado=None,
+        x.update(estado="pendiente", cuando=0, intentos=0,
                  videos={k: v for k, v in x["videos"].items() if v in ("incluidos", "bajados")})
         self.guardar()
         return True
 
-    async def tick(self, now: float) -> list[str]:
+    async def tick(self, now: float) -> None:
         """Cada 30 s. El trabajo va aparte: un pack entero puede llevar minutos."""
-        avisos, self.avisos = self.avisos, []
         por_hacer = [h for h, x in self.d.items() if x["estado"] in ("bajando", "pendiente") and x["cuando"] <= now]
         if por_hacer and self.opts["subtitulos"] and self.qbit() and (self.tarea is None or self.tarea.done()):
             self.tarea = asyncio.create_task(self.mirar(por_hacer))
-        return avisos
 
     async def mirar(self, hashes: list[str]) -> None:
         try:
@@ -257,18 +255,12 @@ class Post:
             return f"{x['titulo']} {x['temporada']}x{x['episodio']:02d}"
         return f"{x['titulo']} T{x['temporada']}" if x["pack"] != "varias" else x["titulo"]
 
-    def _avisar(self, x: dict, msg: str) -> None:
-        if self.opts["avisar_subs"] and x.get("avisado") != msg:
-            x["avisado"] = msg
-            self.avisos.append(f"{self.titulo(x)}: {msg}")
-
     def _dejar(self, x: dict, por_que: str, hasta: float | None = None) -> None:
         """No se ha podido. Con fecha (la cuota, un corte suyo) se repite entonces; si no, se queda para repetir a mano."""
         if hasta and x["intentos"] < 10:
             x.update(estado="pendiente", cuando=hasta, detalle=por_que, intentos=x["intentos"] + 1)
         else:
             x.update(estado="error", detalle=por_que)
-        self._avisar(x, f"no se han podido comprobar los subtítulos: {por_que}")
 
     async def procesar(self, h: str, x: dict) -> None:
         carpeta, archivos = await self.qbit().archivos(h)
@@ -301,14 +293,10 @@ class Post:
                          detalle=f"{que} y aún no hay en OpenSubtitles: se volverá a mirar")
             else:
                 x.update(estado="faltan", detalle=f"{que} y no hay en OpenSubtitles")
-            self._avisar(x, "sin subtítulos en español" + (f" en {faltan} de {len(vs)} episodios" if len(vs) > 1 else ""))
         elif bajados:
             x.update(estado="bajados", detalle=f"añadidos{de}")
-            self._avisar(x, f"subtítulos en español añadidos{de}")
         elif "incluidos" in hechos:
             x.update(estado="incluidos", detalle="")
-            if x.get("perfil") == "vos":
-                self._avisar(x, "lista, con subtítulos en español")
         else:
             x.update(estado="no_hacen_falta", detalle="")
 

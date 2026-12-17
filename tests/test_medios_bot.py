@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.modules.medios import bot as charla
-from tests.test_medios_api import H1, bot, con_torrentio, espera_tarea, panel, stream  # noqa: F401
+from tests.test_medios_api import H1, H2, bot, con_torrentio, espera_tarea, panel, stream  # noqa: F401
 
 
 @pytest.fixture
@@ -13,8 +13,8 @@ def c(panel):  # noqa: F811
     return panel
 
 
-def habla(c, texto=None, boton=None):
-    d = c.portal.call(c.ctx.telegram.contesta, texto, boton)
+def habla(c, texto=None, boton=None, quien="7"):
+    d = c.portal.call(c.ctx.telegram.contesta, {"id": quien, "nombre": "Ana"}, texto, boton)
     assert set(d) == {"texto", "foto", "botones"}
     for f in d["botones"]:
         assert f and len(f) <= 8
@@ -23,9 +23,9 @@ def habla(c, texto=None, boton=None):
     return d
 
 
-def pulsa(c, d, que):
+def pulsa(c, d, que, **kw):
     b = next(b for f in d["botones"] for b in f if que in b["texto"])
-    return habla(c, boton=b["boton"])
+    return habla(c, boton=b["boton"], **kw)
 
 
 def test_film_from_search_to_qbittorrent(panel, c):
@@ -71,6 +71,27 @@ def test_commands_and_errors_are_text(panel, c):
     assert "ningún proveedor" in habla(c, boton="t|movie|tt0063350")["texto"]
     panel.ctx.downloads_qbit = None
     assert "qBittorrent" in habla(c, "/descargas")["texto"]
+
+
+def test_others_have_a_limit_and_see_only_theirs(panel, c):
+    con_torrentio(panel, [stream(H1, "Night.of.the.Living.Dead.1968.1080p Castellano"), {**stream(H2, "Night.of.the.Living.Dead.1968.2160p"), "title":
+                                                                                          "Night.of.the.Living.Dead.1968.2160p Castellano\n👤 3 💾 30 GB ⚙️ web"}])
+    d = habla(c, boton="t|movie|tt0063350", quien="8")
+    assert "Te quedan 25,0 GB" in d["texto"] and "Te quedan" not in habla(c, boton="t|movie|tt0063350")["texto"]
+    grande = next(i for i in (1, 2) if "30.0 GB" in d["texto"].split(f"<b>{i}.</b>")[1].split("<b>")[0])
+    no = pulsa(c, d, f"⬇ {grande}", quien="8")
+    assert "ocupa unos 30,0 GB" in no["texto"] and "Te cabrá" not in no["texto"] and not panel.qbit.puestos
+    assert "⬇" in str(pulsa(c, no, "Otras opciones", quien="8")["botones"])
+    panel.qbit.sitio = 50 * 1024 ** 3
+    assert "poco sitio" in pulsa(c, d, f"⬇ {3 - grande}", quien="8")["texto"] and not panel.qbit.puestos
+    panel.qbit.sitio *= 10
+    assert "Añadido" in pulsa(c, d, f"⬇ {3 - grande}", quien="8")["texto"]
+    x = next(h for h in panel.ctx.hooks if hasattr(h, "avisos")).post.d[H1]
+    assert (x["de"], x["de_nombre"]) == ("8", "Ana")
+    assert "Te quedan 24,0 GB" in habla(c, "/descargas", quien="8")["texto"]
+    assert "Living Dead" in habla(c, "/descargas", quien="8")["texto"] and "Living Dead" not in habla(c, "/descargas", quien="9")["texto"]
+    assert "Añadido" in pulsa(c, habla(c, boton="t|movie|tt0063350"), f"⬇ {grande}")["texto"]  # el dueño, lo que quiera
+    assert "desde el panel" not in habla(c, "/ayuda", quien="8")["texto"]
 
 
 def test_the_key_is_good_for_nothing_else(panel):

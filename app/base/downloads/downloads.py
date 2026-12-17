@@ -104,6 +104,14 @@ class QBit:
         j = r.json()
         return {"dl": j.get("dl_info_speed", 0), "up": j.get("up_info_speed", 0)}
 
+    async def libre(self) -> int | None:
+        """Bytes que quedarán libres en el disco de las descargas cuando acabe lo que está bajando."""
+        r = await self._req("GET", "sync/maindata")
+        if r.status_code != 200:
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
+        n = r.json().get("server_state", {}).get("free_space_on_disk")
+        return None if n is None else n - int(sum((t["size"] or 0) * (1 - t["progress"]) for t in await self.torrents()))
+
     async def set_paused(self, hashes: str, paused: bool) -> None:
         """hashes: uno o varios separados por | (o "all"). Prueba la API de v5 y, si no existe, la de v4."""
         for path in (("torrents/stop", "torrents/pause") if paused else ("torrents/start", "torrents/resume")):

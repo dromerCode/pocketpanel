@@ -177,7 +177,7 @@ class Casa:
                 if x.tarea:
                     await x.tarea
             self.qb.conecta()
-        return avisos + await self.s.tick(-1) + await self.g.tick(self.reloj.t)
+        return self.hook.avisos.tick(avisos + await self.s.tick(-1) + await self.g.tick(self.reloj.t))
 
     def pasa(self, segundos=0):
         return self.p.portal.call(self._pasa, segundos)
@@ -208,7 +208,7 @@ def test_only_that_season_and_only_what_is_missing(casa):
     casa.seguir()
     avisos = casa.pasa()
     assert set(casa.bajando) == {"3", "4"} and casa.buscando == []  # ni la quinta, ni lo que ya está
-    assert avisos == ["Mi Serie: descargando 6x03, 6x04"]
+    assert avisos == ["⬇ Mi Serie 6x03, 6x04 · descargando"]
     casa.ofrece("6", "Mi.Serie.S06E05", [cap(5)], [(6, 5)])
     assert casa.pasa(HORA) == []
     casa.pasa(DIA)
@@ -326,7 +326,7 @@ def test_one_that_stops_is_changed_for_another(casa):
     casa.pasa(HORA)
     assert casa.pasa(PARADO + HORA) == [] and set(casa.bajando) == {"a"}  # no hay otro: se deja, y se sigue mirando
     b = casa.ofrece("b", "Mi.Serie.S06E04.720p", ["otro.S06E04.mkv"], [(6, 4)])
-    assert any("estaba parado" in x for x in casa.pasa(13 * HORA))
+    assert casa.pasa(13 * HORA) == []  # el cambio no se avisa
     assert set(casa.bajando) == {"a", "b"}  # el viejo no se quita hasta que el nuevo se mueve
     casa.qb.baja(b, 0.1)
     casa.pasa(60)

@@ -80,6 +80,8 @@ class Gestor:
         if not x.get("elegido", True) and t["state"] not in METADATOS:
             if await self._elegir(h, x):
                 return
+        if "bytes" not in x and x.get("elegido", True) and t["state"] not in METADATOS and t.get("size"):
+            x["bytes"] = t["size"]
         self._vigilar(h, x, t)
         if (v := ts.get(x.get("sustituye"))) and t["state"] == "queuedDL" and not v["done"] and not v["paused"]:
             await self.qbit().set_paused(x["sustituye"], True)  # que le deje su hueco en la cola
@@ -158,7 +160,7 @@ class Gestor:
             await self.qbit().elegir_archivos(h, [a["indice"] for a in archivos if a["nombre"] not in hay and not TEXTO.search(a["nombre"])], False)
         await self.qbit().set_paused(h, False)
         viejos = {tuple(e) for e in x.get("eps") or []} if x.get("existia") else set()
-        x.update(elegido=True, eps=sorted(viejos | set(hay.values())), archivos={**(x.get("archivos") or {}), **hay})
+        x.update(elegido=True, eps=sorted(viejos | set(hay.values())), bytes=sum(a["tamano"] for a in archivos if a["nombre"] in hay), archivos={**(x.get("archivos") or {}), **hay})
         self.post.guardar()
         if faltan and x.get("auto"):
             self.al_fallar(x["id"], faltan, h)

@@ -52,7 +52,7 @@ class Telegram:
     # ---------- contestar ----------
 
     def escuchar(self, contesta, ordenes: list[tuple[str, str]], usuarios=()) -> None:
-        """`contesta(texto, boton)` → {"texto": HTML, "foto": URL o None, "botones": filas de {"texto", "boton"}}. Solo se
+        """`contesta(quien, texto, boton)`, con `quien` {"id", "nombre"} → {"texto": HTML, "foto": URL o None, "botones": filas de {"texto", "boton"}}. Solo se
         atiende al chat de Conexiones y a los `usuarios` que se añadan."""
         self.contesta, self.ordenes, self.usuarios = contesta, ordenes, {self.chat, *map(str, usuarios)}
 
@@ -126,8 +126,9 @@ class Telegram:
             return
         if not pulsado and not m.get("text"):
             return
+        persona = {"id": quien, "nombre": str((pulsado or m)["from"].get("first_name") or quien)[:40]}
         await self.call("sendChatAction", json={"chat_id": chat["id"], "action": "typing"})
-        r = await self.contesta(None, pulsado.get("data") or "") if pulsado else await self.contesta(m["text"][:500], None)
+        r = await self.contesta(persona, None, pulsado.get("data") or "") if pulsado else await self.contesta(persona, m["text"][:500], None)
         vista = {"url": r["foto"], "prefer_small_media": True, "show_above_text": True} if r["foto"] else {"is_disabled": True}
         cuerpo = {"chat_id": chat["id"], "text": r["texto"], "parse_mode": "HTML", "link_preview_options": vista, "reply_markup": {
             "inline_keyboard": [[{"text": b["texto"], "callback_data": b["boton"]} for b in f] for f in r["botones"]]}}

@@ -36,7 +36,8 @@ class Servidor:
         return [(m, d) for m, d in self.visto if m in metodos]
 
 
-async def contesta(texto, boton):
+async def contesta(quien, texto, boton):
+    assert quien == {"id": quien["id"], "nombre": quien["id"]}
     if texto == "explota":
         raise RuntimeError(TOKEN)
     return {"texto": f"eco {texto or boton}", "foto": None, "botones": [[{"texto": "A", "boton": "d"}]]}
