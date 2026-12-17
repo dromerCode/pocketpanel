@@ -1,5 +1,6 @@
 import asyncio
 import secrets
+from types import SimpleNamespace
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -18,6 +19,7 @@ from .opensubtitles import OpenSubtitles, SubsError
 from .parsers import FORMATOS, calidad, parecido, version
 from .perfiles import ESPANOL, decidir, en_idiomas, marcar, por_pais
 from .pool import Pool, ordenar, ordenar_solo
+from .bot import Bot
 from .proveedores import PLANTILLAS, ProveedorError, Proveedores
 from .seguidas import MAX as MAX_SEGUIDAS, Seguidas, etiqueta
 from .subtitulos import VIDEO, Post
@@ -409,7 +411,9 @@ def setup(ctx) -> APIRouter:
     async def anadir_opcion(request: Request):
         """{"opcion": código, "pack": true si ya se ha confirmado que baja entero, "solo": de un pack, "este" episodio o los que
         "faltan" de la temporada, "cambiar": el hash de la descarga a la que sustituye}."""
-        b = await json_body(request)
+        return await pedir_opcion(await json_body(request))
+
+    async def pedir_opcion(b: dict) -> dict:
         x = opciones.get(b.get("opcion"))
         if not x:
             raise HTTPException(410, "esa opción ha caducado: vuelve a buscar")
@@ -454,7 +458,9 @@ def setup(ctx) -> APIRouter:
     async def temporada_entera(request: Request):
         """Lo que falte de una temporada, eligiendo la mejor opción de cada episodio. {"id", "temporada", "idioma"}.
         Con "elegidas" (como en /seguidas), solo esas: {"ok", "fallos"}."""
-        b = await json_body(request)
+        return await pedir_temporada(await json_body(request))
+
+    async def pedir_temporada(b: dict) -> dict:
         idiomas_de(b.get("idioma"))
         qbit()
         t = await titulo_de("series", str(b.get("id") or ""))
@@ -548,6 +554,21 @@ def setup(ctx) -> APIRouter:
         if tid not in tareas:
             raise HTTPException(404, "esa tarea ya no existe")
         return tareas[tid].view()
+
+    async def opciones_bot(tipo, iid, temporada, episodio, idioma, todos):
+        return await ver_opciones(tipo, iid, temporada, episodio, limite=5, idioma=idioma, todos=todos)
+
+    charla = Bot(SimpleNamespace(buscar=buscar, titulo=titulo_de, opciones=opciones_bot, anadir=pedir_opcion, temporada=pedir_temporada,
+                                 descargas=descargas, tarea=tarea, tengo=tengo), opts["idiomas"])
+
+    @r.post("/bot")
+    async def hablar_con_el_bot(request: Request):
+        """{"texto": lo que se ha escrito} o {"boton": el que se ha pulsado} → {"texto", "foto", "botones"} (bot.py)."""
+        b = await json_body(request)
+        texto, boton = b.get("texto"), b.get("boton")
+        if any(x is not None and (not isinstance(x, str) or len(x) > 500) for x in (texto, boton)):
+            raise HTTPException(400, "no válido")
+        return await charla.contesta(texto, boton)
 
     @r.get("/estado")
     async def estado():
