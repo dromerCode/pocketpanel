@@ -115,10 +115,10 @@ def clasificar(o: dict, perfil: str, vo: str | None) -> tuple[str, bool | None]:
 
 def es_dudoso(o: dict) -> bool:
     """Español solo por las banderas del proveedor, junto a otros idiomas, y sin que el nombre diga nada: suelen ser los
-    subtítulos que trae («the.show.s01e02.1080p.web» con 🇬🇧🇵🇹🇪🇸🇫🇷)."""
-    texto = re.sub(r"[._]", " ", f"{o['nombre']} {o['archivo']}")
+    subtítulos que trae («the.show.s01e02.1080p.web» con 🇬🇧🇵🇹🇪🇸🇫🇷). «DUAL» no basta: dice que hay dos audios, no cuáles
+    (portugués e inglés, a veces)."""
     del_nombre = {*idiomas_del_nombre(o["nombre"]), *idiomas_del_nombre(o["archivo"])}
-    return not (o.get("consta") or ESPANOL & del_nombre or DOBLADO.search(texto) or set(o["idiomas"]) <= ESPANOL)
+    return not (o.get("consta") or ESPANOL & del_nombre or set(o["idiomas"]) <= ESPANOL)
 
 
 def marcar(opciones: list[dict], perfil: str, vo: str | None) -> list[dict]:

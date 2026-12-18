@@ -45,7 +45,7 @@ MARCA = re.compile(r"\b(19|20)\d\d\b|\bs\d{1,2}\b|\bs\d{1,2}[ -]*e\d|\b\d{1,2}x\
 CALIDAD = [(re.compile(p, re.I), k) for p, k in (
     (r"\b(cam(rip)?|hd-?cam|hd-?ts|telesync|telecine|screener|dvdscr)\b", "cam"),
     (r"\b(2160[pi]?|4k|uhd)\b", "2160p"), (r"\b(1080[pi]?|1440[pi]?|2k)\b", "1080p"), (r"\b720[pi]?\b", "720p"),
-    (r"\b(480|576)[pi]?\b", "480p"))]
+    (r"\b(480|576)[pi]?\b", "480p"), (r"\b(xvid|divx)\b", "480p"))]  # un XviD sin resolución en el nombre es SD
 
 # «S01E02», «1x02», «6X6», «S01E01-E10», «S06E01-02-03», «S1E1-6 of 6». Lo de detrás no puede ser la calidad («- 720p»)
 EPISODIO = re.compile(r"\bs(\d{1,2})[ ._-]*e(\d{1,3})(?!\d)((?:(?:\s*-\s*(?:s\d{1,2})?e?|e)\d{1,3}(?![\dpi]))*)"

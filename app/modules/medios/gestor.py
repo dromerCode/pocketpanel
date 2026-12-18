@@ -25,7 +25,8 @@ INSISTIR = 900             # en ponerle su nombre a uno que no se deja
 
 def episodios_en(archivos: list[dict], x: dict) -> dict[str, tuple[int, int]]:
     """{archivo: (temporada, episodio)} de los vídeos de un pack. El proveedor dijo qué archivo era el episodio que se
-    pidió: si va numerado de otra forma (en el anime, el 29 es el 2x01), los demás se cuentan a partir de ese."""
+    pidió: si va numerado de otra forma (en el anime, el 29 es el 2x01), los demás se cuentan a partir de ese. Si el archivo
+    dice otra temporada, no: el proveedor se ha equivocado y ese pack no trae el episodio."""
     antes = x.get("antes") or {}  # los que ya se han renombrado cuentan por cómo venían
     ahora = {antes.get(a["nombre"], a["nombre"]): a["nombre"] for a in archivos}
     return {ahora[n]: ep for n, ep in _episodios([*ahora], x).items()}
@@ -36,7 +37,8 @@ def _episodios(nombres: list[str], x: dict) -> dict[str, tuple[int, int]]:
     archivo, temporada, episodio = x.get("pista") or ("", None, None)
     base = posixpath.basename(archivo)
     suyo = next((ep for n, ep in vs.items() if base and posixpath.basename(n) == base), None)
-    if suyo and episodio is not None and suyo != (temporada, episodio):
+    # Solo si viene sin temporada o con la misma: «1X9» no es el 2x01 aunque lo diga el proveedor
+    if suyo and episodio is not None and suyo != (temporada, episodio) and suyo[0] == temporada:
         salto = suyo[1] - episodio
         return {n: (temporada, e - salto) for n, (s, e) in vs.items() if s == suyo[0] and e > salto}
     return vs

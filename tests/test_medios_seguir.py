@@ -61,6 +61,12 @@ def test_a_pack_numbered_another_way():
     fs = [{"nombre": f"[G] X - {n}.mkv"} for n in (28, 29, 30)]
     x = {"temporada": 2, "pista": ["[G] X - 29.mkv", 2, 1]}
     assert episodios_en(fs, x) == {"[G] X - 29.mkv": (2, 1), "[G] X - 30.mkv": (2, 2)}
+    fs = [{"nombre": f"Los elegidos 1X{n} HDTV.avi"} for n in (8, 9)]  # el proveedor dice que el 1X9 es el 2x01: no
+    assert episodios_en(fs, {"temporada": 2, "pista": ["Los elegidos 1X9 HDTV.avi", 2, 1]}) == {
+        "Los elegidos 1X8 HDTV.avi": (1, 8), "Los elegidos 1X9 HDTV.avi": (1, 9)}
+    fs = [{"nombre": f"Los elegidos 1X{n} HDTV.avi"} for n in (8, 9)]  # el proveedor dice que el 1X9 es el 2x01: no
+    assert episodios_en(fs, {"temporada": 2, "pista": ["Los elegidos 1X9 HDTV.avi", 2, 1]}) == {
+        "Los elegidos 1X8 HDTV.avi": (1, 8), "Los elegidos 1X9 HDTV.avi": (1, 9)}
 
 
 class QB:
@@ -880,3 +886,20 @@ def test_if_it_is_not_in_spanish_another_is_looked_for(casa):
     casa.qb.baja(b)
     casa.pasa(60)
     assert set(casa.bajando) == {"b"}
+
+
+def test_dual_is_not_spanish_and_old_ones_are_fixed_too(casa):
+    casa.ficha = {"country": "United States"}
+    casa.fechas[(6, 5)] = -30  # salió hace un mes
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir()
+    a = casa.ofrece("a", "Mi.Serie.S06E05.1080p.WEB-DL.DUAL.5.1", ["a.S06E05.mkv"], [(6, 5)], 90, idioma="\n🇪🇸 / 🇧🇷 / 🇬🇧")
+    casa.pasa(DIA + HORA)
+    assert set(casa.bajando) == {"a"}
+    casa.qb.baja(a)
+    casa.pasa(60)
+    assert opciones(casa, 5)["opciones"][0]["dudoso"]
+    casa.g.post.d[a]["sin_es"] = True  # ffprobe: portugués e inglés
+    casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.605]", ["b.S06E05.mkv"], [(6, 5)], 3, idioma=" 🇪🇸")
+    casa.pasa(DIA / 2)
+    assert set(casa.bajando) == {"a", "b"}

@@ -168,7 +168,9 @@ class Avisos:
             texto = self._texto(g, xs, False) if xs else ""
             if xs:
                 g["foto"] = portada(xs[0])
-            empieza, acaba = g.pop("suena", False) and bool(xs), listos > g["hechos"] and not siguen
+            # Suena una vez por grupo: lo que se va sumando mientras tanto (una serie entera sale en varias vueltas) lo edita
+            empieza, acaba = g.pop("suena", False) and bool(xs) and not g.get("sono"), listos > g["hechos"] and not siguen
+            g["sono"] = g.get("sono") or empieza
             if all(map(hecho, xs)):
                 self.grupos.remove(g)
                 cambia = True

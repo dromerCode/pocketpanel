@@ -181,7 +181,8 @@ class Seguidas:
         salio = {(a, b): c for a, b, c in self._episodios(t, s["temporadas"])}
         for h, ep, tiene in await self.mejorables(iid, s.get("como")) if self.mejorables else []:
             edad = ahora - (salio.get(ep) or 0)
-            if edad < MEJORAR and not await self.poner(t, ep[0], [ep[1]], idioma=s["idioma"], edad=edad, malos=s["malos"], sustituye=h,
+            # Si no se oye en español, aunque haga más de una semana que salió
+            if (edad < MEJORAR or tiene[2:] == ("sin_es",)) and not await self.poner(t, ep[0], [ep[1]], idioma=s["idioma"], edad=edad, malos=s["malos"], sustituye=h,
                                                        como=s.get("como"), mejora=tiene):
                 edades.append(edad)
         if esperan or edades:

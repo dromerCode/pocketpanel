@@ -80,6 +80,16 @@ async def test_one_message_that_ends_ringing(tmp_path):
     assert await b.tick() == [] and b.a.grupos == []
 
 
+async def test_what_joins_later_does_not_ring_again(tmp_path):
+    b = Banco(tmp_path)
+    b.baja("a", 1)
+    assert await b.tick() == ["⬇ A & B 6x01 · descargando"]
+    for h, ep in (("b", 2), ("c", 3)):  # una serie entera sale en varias vueltas
+        b.baja(h, ep)
+        assert await b.tick() == []
+    assert b.tg.ve() == ["⬇ <b>A &amp; B</b> 6x01, 6x02, 6x03 · descargando"] and len(b.tg.sonados) == 1
+
+
 @pytest.mark.parametrize("sin_foto", [False, True])
 async def test_with_the_poster(tmp_path, sin_foto):
     b = Banco(tmp_path)
