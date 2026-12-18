@@ -42,6 +42,8 @@ def validate(m: dict) -> dict:
         from .parsers import episodios_de
         if "/" in p or "{serie}" not in p or (episodios_de(nombre(p, "Serie", 3, 7)) or ())[:2] != (3, 7):
             raise ValueError("plantilla: tiene que llevar {serie}, {temporada} y {episodio}, de forma que se entienda cuál es: «{serie} S{temporada}E{episodio}»")
+    if m["calidad_max"] not in (0, 720, 1080, 2160):
+        raise ValueError("calidad_max: tiene que ser 720, 1080, 2160 o 0 (sin límite)")
     if any(c in m["categoria"] for c in "\\\n") or m["categoria"].startswith("/"):
         raise ValueError("categoria: nombre no válido")
     if not re.match(r"[\d\s,]*\Z", m["telegram_usuarios"]):
@@ -81,6 +83,9 @@ MODULE = Module(
                        *([k, v] for k, v in NOMBRES.items() if k not in ("es", "lat"))],
               help="Solo salen las descargas que se oyen en uno de estos. Lo rodado en uno que no sea español (el anime, "
                    "en japonés) sale primero en su idioma, con subtítulos en español"),
+        field("calidad_max", "Calidad máxima al descargar solo", "int", default=1080, group="Idiomas",
+              options=[[720, "720p"], [1080, "1080p (Full HD)"], [2160, "4K"], [0, "sin límite"]],
+              help="Para las series que sigues y las temporadas enteras. En la lista salen todas, por si quieres una mejor"),
         field("subtitulos", "Al terminar, comprobar si hay subtítulos en español", "bool", default=True,
               group="Idiomas",
               help="Y añadirlos si hacen falta. Necesita ffprobe (paquete ffmpeg) en el servidor"),

@@ -34,6 +34,7 @@ MAX_TAREAS = 20
 VARIOS = 3  # si faltan tantos episodios de una temporada, mejor un pack
 NIVEL = {"480p": 1, "720p": 2, "1080p": 3, "2160p": 4}
 META = "1080p"  # hasta dónde se mejora solo lo de una serie seguida sin versión elegida
+TOPE = {720: 2, 1080: 3, 2160: 4, 0: 4}  # calidad_max, en NIVEL
 MAX_EPISODIOS = 40  # de una temporada, al mirar cuántos tienen subtítulos
 
 
@@ -241,14 +242,16 @@ def setup(ctx) -> APIRouter:
         seguro = perfil["id"] == "vos" and edad < 86400  # el primer día, solo si consta que trae subtítulos
         ep = episodios[0]
         todas, _ = await preguntar("series", f"{t['id']}:{temporada}:{ep}", t, perfil, esperar=True)
-        valen = [o for o in ordenar_solo(en_idiomas(todas, mios), len(episodios) >= VARIOS) if o["hash"] not in malos]
+        tope = max(TOPE.get(opts["calidad_max"], 4), NIVEL.get(como and como["calidad"], 0))  # la elegida a mano, aunque pase
+        valen = [o for o in ordenar_solo(en_idiomas(todas, mios), len(episodios) >= VARIOS)
+                 if o["hash"] not in malos and NIVEL.get(o["calidad"], 0) <= tope]
         o = None
         if como:
             suya = [o for o in valen if version(o) == (como["equipo"], como["calidad"])]
             o = max(suya, key=lambda o: parecido(o["nombre"], como["nombre"]), default=None)
             valen.sort(key=lambda o: o["calidad"] != como["calidad"])
         if mejora:
-            tiene, quiere = NIVEL.get(mejora[1], 0), NIVEL.get(como["calidad"] if como else META, 0)
+            tiene, quiere = NIVEL.get(mejora[1], 0), NIVEL.get(como["calidad"], 0) if como else min(NIVEL[META], tope)
             o = o if o and not o["pack"] and NIVEL.get(o["calidad"], 0) >= tiene else None
             valen = [x for x in valen if tiene and not x["pack"] and tiene < NIVEL.get(x["calidad"], 0) <= quiere]
             valen.sort(key=lambda x: -NIVEL[x["calidad"]])
@@ -287,7 +290,7 @@ def setup(ctx) -> APIRouter:
                     or x["estado"] in FUERA or x["pack"] or len(x.get("eps") or []) != 1):
                 continue
             v = version({"nombre": x["nombre"], "calidad": calidad(x["nombre"]), "fuente": ""})
-            if v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < NIVEL[META]:
+            if v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < min(NIVEL[META], TOPE.get(opts["calidad_max"], 4)):
                 out.append((h, tuple(x["eps"][0]), v))
         return out
 
@@ -566,7 +569,7 @@ def setup(ctx) -> APIRouter:
             while eps:
                 try:
                     x = await poner(t, temporada, eps, idioma, dudosas=True)
-                    error = "no hay ninguna opción con seeds en tus idiomas"
+                    error = "no hay ninguna opción con seeds en tus idiomas y hasta la calidad máxima"
                 except SinHueco as err:
                     j.log(f"{etiqueta(temporada, eps[0])}: {err}")
                     mal += [etiqueta(temporada, n) for n in eps]

@@ -808,3 +808,38 @@ def test_the_bot_asks_too(casa):
     d = pulsa(casa.p, d, "⬇ 1")
     assert "es anime" in d["texto"] and not casa.qb.ts
     assert "Añadido" in pulsa(casa.p, d, "Anime")["texto"] and next(iter(casa.qb.ts.values()))["_dir"].startswith("/downloads/Anime/")
+
+
+@pytest.mark.parametrize("tope,baja", [(1080, False), (720, False), (2160, True), (0, True)])
+def test_no_more_than_the_max_quality_on_its_own(casa, tope, baja):
+    casa.hook.opts["calidad_max"] = tope
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir()
+    casa.ofrece("e", "[A] Mi Serie - S06E05 [2160p]", ["E5.S06E05.mkv"], [(6, 5)], 900)
+    casa.pasa(DIA + HORA)
+    assert set(casa.bajando) == ({"e"} if baja else set())
+    assert [o["calidad"] for o in opciones(casa, 5)["opciones"]] == ["2160p"]  # en la lista sale igual
+
+
+def test_the_max_quality_caps_the_upgrade_too(casa):
+    casa.hook.opts["calidad_max"] = 720
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir()
+    a = casa.ofrece("a", "[C] Mi Serie - S06E05 [480p]", ["C5.S06E05.mkv"], [(6, 5)], 50)
+    casa.pasa(DIA + HORA)
+    casa.qb.baja(a)
+    casa.pasa(60)
+    casa.ofrece("b", "[A] Mi Serie - S06E05 [1080p]", ["B5.S06E05.mkv"], [(6, 5)], 90)
+    casa.pasa(HORA + 1)
+    assert set(casa.bajando) == {"a"}
+    casa.ofrece("c", "[A] Mi Serie - S06E05 [720p]", ["D5.S06E05.mkv"], [(6, 5)], 90)
+    casa.pasa(HORA + 1)
+    assert set(casa.bajando) == {"a", "c"}
+
+
+def test_a_version_picked_by_hand_passes_the_max(casa):
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir(como={"equipo": "A", "calidad": "2160p", "nombre": "[A] Mi Serie - S06E01 [2160p]"})
+    casa.ofrece("e", "[A] Mi Serie - S06E05 [2160p]", ["E5.S06E05.mkv"], [(6, 5)], 900)
+    casa.pasa(DIA + HORA)
+    assert set(casa.bajando) == {"e"}
