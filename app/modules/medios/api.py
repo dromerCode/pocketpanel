@@ -231,7 +231,7 @@ def setup(ctx) -> APIRouter:
         """Elige sin preguntar la mejor opción del primero de esos episodios y la manda. Si es un pack, se bajan de él solo los
         que se piden. `dudosas`: valen también las que no dicen en qué idioma están. `como`: la versión elegida al seguirla;
         si aún no está, vale otra, mejor de su misma calidad. `mejora`: (equipo, calidad) de lo que ya se tiene, y entonces solo
-        vale algo mejor (`mejorables`). None: no hay ninguna que valga."""
+        vale algo mejor (`mejorables`); con un tercero, "sin_es", vale cualquiera que se oiga seguro en español. None: no hay ninguna que valga."""
         if not ctx.downloads_qbit or not provs.activos():
             return None
         try:
@@ -251,6 +251,11 @@ def setup(ctx) -> APIRouter:
             o = max(suya, key=lambda o: parecido(o["nombre"], como["nombre"]), default=None)
             valen.sort(key=lambda o: o["calidad"] != como["calidad"])
         if mejora:
+            valen = [x for x in valen if not x["dudoso"]]  # para cambiarlo, que sea seguro
+        if mejora and mejora[2:] == ("sin_es",):  # se oye en otro idioma: vale cualquiera en español, de la calidad que sea
+            o = o if o and not o["pack"] and o["grupo"] in ("castellano", "latino", "doblaje") and not o["dudoso"] else None
+            valen = [x for x in valen if not x["pack"] and x["grupo"] in ("castellano", "latino", "doblaje")]
+        elif mejora:
             tiene, quiere = NIVEL.get(mejora[1], 0), NIVEL.get(como["calidad"], 0) if como else min(NIVEL[META], tope)
             o = o if o and not o["pack"] and NIVEL.get(o["calidad"], 0) >= tiene else None
             valen = [x for x in valen if tiene and not x["pack"] and tiene < NIVEL.get(x["calidad"], 0) <= quiere]
@@ -290,7 +295,9 @@ def setup(ctx) -> APIRouter:
                     or x["estado"] in FUERA or x["pack"] or len(x.get("eps") or []) != 1):
                 continue
             v = version({"nombre": x["nombre"], "calidad": calidad(x["nombre"]), "fuente": ""})
-            if v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < min(NIVEL[META], TOPE.get(opts["calidad_max"], 4)):
+            if x.get("sin_es"):
+                out.append((h, tuple(x["eps"][0]), (*v, "sin_es")))
+            elif v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < min(NIVEL[META], TOPE.get(opts["calidad_max"], 4)):
                 out.append((h, tuple(x["eps"][0]), v))
         return out
 
@@ -304,7 +311,7 @@ def setup(ctx) -> APIRouter:
         return {"opcion": opciones.guardar(o, t, temporada, episodio, perfil),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
                                      "proveedores", "fuente", "grupo", "necesita_subs", "audio", "subs_es", "tramo")},
-                "hash": o["hash"], "subs_por": o.get("subs_por"), "raro": o["raro"], "equipo": version(o)[0]}
+                "hash": o["hash"], "subs_por": o.get("subs_por"), "raro": o["raro"], "dudoso": o["dudoso"], "equipo": version(o)[0]}
 
     # ---------- buscar y descargar (también con una clave de API) ----------
 

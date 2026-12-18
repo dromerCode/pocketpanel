@@ -547,7 +547,9 @@ function marcas(o, mios) {
   const audio = mios ? o.audio.filter((k) => mios.includes(k)) : o.audio;
   const [txt, cls] = SUBS_ES[o.subs_es] || [];
   return [
-    ...(audio.length ? audio.map((k) => el("span", { class: "badge ok" }, idioma(k))) : [el("span", { class: "badge" }, "no dice el idioma")]),
+    ...(audio.length ? audio.map((k) => o.dudoso && (k === "es" || k === "lat")
+      ? el("span", { class: "badge warn", title: "Solo lo dicen las banderas del proveedor: pueden ser los subtítulos" }, `¿${idioma(k)}?`)
+      : el("span", { class: "badge ok" }, idioma(k))) : [el("span", { class: "badge" }, "no dice el idioma")]),
     txt ? el("span", { class: `badge ${cls}`, title: o.subs_por ? `Lo confirma ${o.subs_por}` : "Según lo que publica el proveedor" },
       o.subs_por ? `${txt} (${o.subs_por})` : txt) : null];
 }

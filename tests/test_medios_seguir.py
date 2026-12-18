@@ -168,13 +168,13 @@ class Casa:
         s, e = r.url.path.split(":")[1], r.url.path.split(":")[2].split(".")[0]
         return httpx.Response(200, json={"streams": self.hay.get((int(s), int(e)), [])})
 
-    def ofrece(self, letra, nombre, trae, eps, seeds=50):
+    def ofrece(self, letra, nombre, trae, eps, seeds=50, idioma=" Castellano"):
         """Un torrent: sale al buscar esos episodios, y dentro trae esos archivos."""
         h = letra * 40
         self.qb.trae[h] = trae
         for ep in eps:
             suyo = next((n for n in trae if (x := episodios_de(n)) and x[:2] == ep), trae[0])
-            x = stream(h, f"{nombre} Castellano\n{suyo}", seeds)
+            x = stream(h, f"{nombre}{idioma}\n{suyo}", seeds)
             self.hay.setdefault(ep, []).append(x)
         return h
 
@@ -843,3 +843,40 @@ def test_a_version_picked_by_hand_passes_the_max(casa):
     casa.ofrece("e", "[A] Mi Serie - S06E05 [2160p]", ["E5.S06E05.mkv"], [(6, 5)], 900)
     casa.pasa(DIA + HORA)
     assert set(casa.bajando) == {"e"}
+
+
+SUBS = "\n🇬🇧 / 🇵🇹 / 🇪🇸 / 🇫🇷"  # las banderas de sus subtítulos
+
+
+def test_the_language_comes_before_the_seeds(casa):
+    casa.ficha = {"country": "United States"}
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir()
+    casa.ofrece("a", "mi.serie.s06e05.1080p.web.h264-cakes", ["a.mkv"], [(6, 5)], 293, idioma=SUBS)
+    casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.605]", ["Mi Serie [HDTV 720p][Cap.605].mkv"], [(6, 5)], 3, idioma=" 🇪🇸")
+    r = opciones(casa, 5)["opciones"]
+    assert [(o["hash"][0], o["dudoso"]) for o in r] == [("b", False), ("a", True)]
+    casa.pasa(DIA + HORA)
+    assert set(casa.bajando) == {"b"}
+
+
+def test_if_it_is_not_in_spanish_another_is_looked_for(casa):
+    casa.ficha = {"country": "United States"}
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir()
+    a = casa.ofrece("a", "mi.serie.s06e05.1080p.web.h264-cakes", ["a.S06E05.mkv"], [(6, 5)], 293, idioma=SUBS)
+    casa.pasa(DIA + HORA)
+    casa.qb.baja(a)
+    casa.pasa(60)
+    casa.ofrece("c", "Mi Serie 1080p WEB", ["c.S06E05.mkv"], [(6, 5)], 90, idioma=SUBS)
+    casa.pasa(HORA + 1)
+    assert set(casa.bajando) == {"a"}  # lo de las banderas no lo arregla: no se cambia
+    casa.g.post.d[a]["sin_es"] = True  # lo que dice ffprobe al terminar
+    casa.pasa(DIA / 2)
+    assert set(casa.bajando) == {"a"}  # no hay otro en español: se queda
+    b = casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.605]", ["b.S06E05.mkv"], [(6, 5)], 3, idioma=" 🇪🇸")
+    casa.pasa(HORA + 1)
+    assert set(casa.bajando) == {"a", "b"}
+    casa.qb.baja(b)
+    casa.pasa(60)
+    assert set(casa.bajando) == {"b"}

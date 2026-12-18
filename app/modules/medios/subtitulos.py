@@ -326,6 +326,8 @@ class Post:
             p = pistas(json.loads(d.get("pistas") or ""))
         except (ValueError, AttributeError, TypeError):
             raise PostError("ffprobe no entiende el archivo") from None
+        if x.get("perfil") == "doblaje" and x.get("original") != "es" and p["audio_sabido"] and not p["audio_es"]:
+            x["sin_es"] = True  # se quería en español: si es de una serie seguida, se busca otro (api.mejorables)
         if p["subs_es"]:
             return "incluidos"
         if not hacen_falta(x, p):

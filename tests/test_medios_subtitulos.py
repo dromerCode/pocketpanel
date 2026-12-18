@@ -448,3 +448,11 @@ def test_accounts_are_connections(tmp_path):
     v = {x["name"]: x["connected"] for x in c.get("/api/connections").json()}
     assert v["opensubtitles"] and not v["tmdb"] and "CLAVE-OS" not in c.get("/api/connections").text
     assert next(h for h in c.app.state.ctx.hooks if hasattr(h, "post")).post.oss.oss.clave == "CLAVE-OS"
+
+
+async def test_wanted_in_spanish_but_it_is_not(tmp_path):
+    b = Banco(tmp_path)
+    b.descarga({"A.mkv": [*JA, pista("subtitle", "spa")]}, H1, perfil="doblaje", grupo="castellano", carpeta="a")
+    b.descarga({"B.mkv": [pista("video"), pista("audio", "spa")]}, H2, perfil="doblaje", grupo="castellano", carpeta="b")
+    await b.tick()
+    assert b.post.d[H1].get("sin_es") and not b.post.d[H2].get("sin_es")

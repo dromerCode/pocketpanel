@@ -113,11 +113,21 @@ def clasificar(o: dict, perfil: str, vo: str | None) -> tuple[str, bool | None]:
     return ("sin_subs" if "en" in audio else "otro"), True
 
 
+def es_dudoso(o: dict) -> bool:
+    """Español solo por las banderas del proveedor, junto a otros idiomas, y sin que el nombre diga nada: suelen ser los
+    subtítulos que trae («the.show.s01e02.1080p.web» con 🇬🇧🇵🇹🇪🇸🇫🇷)."""
+    texto = re.sub(r"[._]", " ", f"{o['nombre']} {o['archivo']}")
+    del_nombre = {*idiomas_del_nombre(o["nombre"]), *idiomas_del_nombre(o["archivo"])}
+    return not (o.get("consta") or ESPANOL & del_nombre or DOBLADO.search(texto) or set(o["idiomas"]) <= ESPANOL)
+
+
 def marcar(opciones: list[dict], perfil: str, vo: str | None) -> list[dict]:
-    """Pone a cada opción su grupo, sus subtítulos, en qué se oye y el puesto del grupo (para pool.ordenar)."""
+    """Pone a cada opción su grupo, sus subtítulos, en qué se oye y el puesto del grupo (para pool.ordenar). `dudoso`: va
+    en castellano o latino solo según las banderas (es_dudoso): detrás de las que lo dicen."""
     for o in opciones:
         g, subs = clasificar(o, perfil, vo)
         o.update(grupo=g, necesita_subs=subs, puesto=ORDEN["doblaje" if vo == "es" else perfil].index(g),
+                 dudoso=g in ("castellano", "latino", "doblaje") and es_dudoso(o),
                  audio=sorted(audio_de(o, vo)),
                  subs_es=None if g in ("castellano", "latino", "doblaje") or vo == "es" else "si" if subs is False
                  else "quiza" if subs is None else "no" if o["subs"] or INGLES.search(o["nombre"]) else "no_dice")
