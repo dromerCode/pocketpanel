@@ -41,9 +41,10 @@ LATINO = re.compile(r"\b(español|espanol|spanish|spa)[ -]*(latino|lat)\b", re.I
 # Donde acaba el título y empieza lo demás: el año, la temporada o el episodio
 MARCA = re.compile(r"\b(19|20)\d\d\b|\bs\d{1,2}\b|\bs\d{1,2}[ -]*e\d|\b\d{1,2}x\d{1,3}\b|\b(temporada|season)\b", re.I)
 
+# 1440p y 2K cuentan como 1080p: el salto de verdad es a 4K
 CALIDAD = [(re.compile(p, re.I), k) for p, k in (
     (r"\b(cam(rip)?|hd-?cam|hd-?ts|telesync|telecine|screener|dvdscr)\b", "cam"),
-    (r"\b(2160[pi]?|4k|uhd)\b", "2160p"), (r"\b1080[pi]?\b", "1080p"), (r"\b720[pi]?\b", "720p"),
+    (r"\b(2160[pi]?|4k|uhd)\b", "2160p"), (r"\b(1080[pi]?|1440[pi]?|2k)\b", "1080p"), (r"\b720[pi]?\b", "720p"),
     (r"\b(480|576)[pi]?\b", "480p"))]
 
 # «S01E02», «1x02», «6X6», «S01E01-E10», «S06E01-02-03», «S1E1-6 of 6». Lo de detrás no puede ser la calidad («- 720p»)
@@ -66,7 +67,7 @@ COLECCION = re.compile(r"(?<!criterion )\bcollection\b|\b(colecci[oó]n|(tri|qua
 SERIE_ENTERA = re.compile(r"\b(complete[ ._-]*series|serie[ ._-]*completa|all[ ._-]*seasons)\b", re.I)
 
 
-CALIDAD_SUELTA = re.compile(r"\b(\d{3,4}p|4k|uhd|web|hdtv|bluray|x26[45])\b", re.I)
+CALIDAD_SUELTA = re.compile(r"\b(\d{3,4}p|[24]k|uhd|web|hdtv|bluray|x26[45])\b", re.I)
 
 
 def bytes_de(num: str, unidad: str) -> int | None:

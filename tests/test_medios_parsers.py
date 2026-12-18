@@ -129,6 +129,7 @@ def test_quality():
     assert calidad("X.2020.1080p.BluRay") == "1080p" and calidad("X 4K UHDremux") == "2160p"
     assert calidad("X.2020.HDCAM.1080p") == "cam" and calidad("", "", "Torrentio\n720p") == "720p"
     assert calidad("Camino a casa 2020") is None
+    assert calidad("X.2020.1440p.WEB") == calidad("X 2K HDR") == "1080p" and calidad("Y2K 2024 720p") == "720p"
 
 
 def test_trackers_never_point_home():
