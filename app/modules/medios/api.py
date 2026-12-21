@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import posixpath
 import secrets
 import shlex
@@ -18,7 +19,7 @@ from .ayudas import AYUDAS, Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
 from .descargas import SIN_QBIT, Carpetas, DownloadsError, Opciones, anadir, carpeta, parece_anime, subcarpetas
-from .gestor import Gestor
+from .gestor import Gestor, Muertos
 from .opensubtitles import OpenSubtitles, SubsError
 from .parsers import FORMATOS, calidad, parecido, version
 from .perfiles import ESPANOL, decidir, en_idiomas, marcar, por_pais
@@ -29,6 +30,8 @@ from .seguidas import MAX as MAX_SEGUIDAS, Seguidas, etiqueta
 from .subtitulos import VIDEO, Post, PostError
 from .titulos import marcar_raros, partir
 from .tmdb import Tmdb, TmdbError
+
+log = logging.getLogger("pocketpanel.medios")
 
 MAX_TAREAS = 20
 VARIOS = 3  # si faltan tantos episodios de una temporada, mejor un pack
@@ -65,7 +68,9 @@ def setup(ctx) -> APIRouter:
     biblio = Biblioteca(opts, ctx.ssh, a_medias=lambda: gestor.a_medias())
     seguidas = Seguidas(ctx.cfg.data_dir, lambda iid: cine.titulo("series", iid), lambda t: tengo_seguro(t), lambda i: atascados(i),
                         lambda *a, **k: poner(*a, **k), lambda *a: mejorables(*a))
-    gestor = Gestor(opts, post, lambda: ctx.downloads_qbit, biblio, seguidas.devolver, seguidas.mirar_ya)
+    muertos = Muertos(ctx.cfg.data_dir)
+    gestor = Gestor(opts, post, lambda: ctx.downloads_qbit, biblio, seguidas.devolver, seguidas.mirar_ya,
+                    al_atascar=lambda h: relevar(h), muertos=muertos)
     avisos = Avisos(opts, ctx.cfg.data_dir, post, ctx.telegram, push_fin=not ctx.cfg.notify_downloads)
     opciones, carpetas = Opciones(), Carpetas(ctx.cfg.data_dir)
     tareas: dict[str, Job] = {}
@@ -145,6 +150,7 @@ def setup(ctx) -> APIRouter:
         async def sabido():
             return await neko.de(t["titulo"]) if perfil["anime"] and "nekobt" in ayudas.on else {}
         (todas, quien), s = await asyncio.gather(pool.buscar(tipo, vid, esperar), sabido())
+        todas = [o for o in todas if o["hash"] not in muertos]  # nadie los comparte
         neko.aplicar(todas, s)
         marcar(todas, perfil["id"], perfil["idioma_original"])
         marcar_raros(todas, [t["titulo"]])
@@ -273,6 +279,41 @@ def setup(ctx) -> APIRouter:
             post.d[o["hash"]]["mejora"] = True
             post.guardar()
         return {"nombre": o["nombre"], "episodios": suyos, "necesita_subs": o["necesita_subs"]}
+
+    async def relevar(h: str) -> None:
+        """Uno pedido a mano lleva una hora sin bajar nada: se cambia por otro igual (mismo idioma, seguro, y si era un pack,
+        otro pack) de la calidad más parecida. El viejo se quita cuando el nuevo empieza a bajar (gestor.py)."""
+        x = post.d.get(h)
+        if not x or x["estado"] != "bajando" or not ctx.downloads_qbit:
+            return
+        try:
+            t = await cine.titulo(x["tipo"], x["id"])
+            perfil = await perfil_de(t)
+            perfil["id"] = x.get("perfil") or perfil["id"]
+            temporada, vid = x["temporada"], x["id"]
+            if x["tipo"] == "series":
+                eps = x.get("quiere") or x.get("eps")
+                ep = x["episodio"] if x["episodio"] is not None else eps[0][1] if eps else next(
+                    (s["episodios"][0]["episodio"] for s in t["temporadas"] if s["temporada"] == temporada and s["episodios"]), 1)
+                vid = f"{x['id']}:{temporada}:{ep}"
+            todas, _ = await preguntar(x["tipo"], vid, t, perfil, esperar=True)
+            malos, nivel = {*x.get("malos", []), h}, NIVEL.get(calidad(x["nombre"]) or "", 0)
+            valen = [o for o in ordenar_solo(todas, bool(x["pack"])) if o["hash"] not in malos and o["grupo"] == x["grupo"]
+                     and not o["dudoso"] and o["pack"] == x["pack"]]
+            valen.sort(key=lambda o: abs(NIVEL.get(o["calidad"], 0) - nivel))  # sort estable: dentro, el orden de siempre
+            if not valen:
+                x["detalle"] = "no arranca y no hay otra opción igual: elige otra"
+                post.guardar()
+                gestor.avisos.append(f"{post.titulo(x)}: no arranca y no hay otra opción igual. Puedes elegir otra en el Indexador")
+                return
+            o = valen[0]
+            await a_qbit({"opcion": o, "titulo": t, "temporada": temporada, "episodio": x["episodio"], "perfil": perfil},
+                         [tuple(e) for e in x["quiere"]] if o["pack"] and x.get("quiere") else None, False, h)
+            post.d[o["hash"]].update(malos=sorted(malos)[-10:], **{k: x[k] for k in ("de", "de_nombre", "pedido") if k in x})
+            post.guardar()
+            gestor.avisos.append(f"{post.titulo(x)}: no arrancaba, nadie lo comparte. Lo cambio por «{o['nombre']}»")
+        except (DownloadsError, CinemetaError, HTTPException, KeyError) as e:
+            log.info("relevo de %s: %s", h, e)
 
     async def atascados(iid: str) -> list[tuple[str, list]]:
         """Los que eligió una serie seguida y no avanzan, si aún no han terminado ningún episodio."""
@@ -421,6 +462,7 @@ def setup(ctx) -> APIRouter:
             x = post.d.get(o["hash"])
             return bool(x) and x["id"] == id and x["estado"] not in FUERA and (
                 tipo == "movie" or entera or [temporada, episodio] in [list(e) for e in x.get("eps") or x.get("quiere") or []])
+        ven = [o for o in ven if o["seeds"] != 0 or mia(o)]  # sin nadie que lo comparta no se puede bajar
         # La que ya se tiene, delante: así se ve aunque no esté entre las mejores
         mejores = sorted(ordenar(ven, prefiere_pack=entera), key=lambda o: not mia(o))[:max(1, min(limite, 50))]
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
@@ -641,7 +683,7 @@ def setup(ctx) -> APIRouter:
             eps = x.get("eps") or x.get("quiere") or ([[x["temporada"], x["episodio"]]] if x.get("episodio") is not None and not x.get("pack") else None)
             v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
                                    "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")), "sustituye": x.get("sustituye"),
-                                   "cambia": gestor.cambia(t) if x.get("auto") and not x.get("parado") else None,
+                                   "cambia": gestor.cambia(t) if x.get("auto") and not x.get("parado") else gestor.relevo(t, x),
                                    "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": post.vista(h),
                                    "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
         for s in seguidas.vista():

@@ -903,3 +903,36 @@ def test_dual_is_not_spanish_and_old_ones_are_fixed_too(casa):
     casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.605]", ["b.S06E05.mkv"], [(6, 5)], 3, idioma=" 🇪🇸")
     casa.pasa(DIA / 2)
     assert set(casa.bajando) == {"a", "b"}
+
+
+def test_one_asked_by_hand_that_nobody_shares_is_changed_for_one_alike(casa):
+    casa.ofrece("a", "Mi.Serie.S06E04.1080p.A", ["a.S06E04.mkv"], [(6, 4)], 90)
+    casa.ofrece("b", "Mi.Serie.S06E04.720p", ["b.S06E04.mkv"], [(6, 4)], 900)
+    casa.ofrece("c", "Mi.Serie.S06E04.1080p.C", ["c.S06E04.mkv"], [(6, 4)], 20)
+    casa.ofrece("d", "Mi.Serie.S06E04.1080p.D", ["d.S06E04.mkv"], [(6, 4)], 0)
+    r = opciones(casa, 4)["opciones"]
+    assert "d" not in [o["hash"][0] for o in r]  # sin seeds, ni sale
+    a = "a" * 40
+    casa.qb.mudos.add(a)
+    assert casa.p.post("/api/medios/anadir", json={"opcion": next(o["opcion"] for o in r if o["hash"] == a)}).status_code == 200
+    casa.pasa(60)
+    casa.pasa(SIN_METADATOS + 60)
+    assert set(casa.bajando) == {"a"}  # parado, pero aún no ha pasado la hora
+    assert casa.pasa(PARADO) == ["Mi Serie 6x04: no arrancaba, nadie lo comparte. Lo cambio por «Mi.Serie.S06E04.1080p.C Castellano»"]
+    assert set(casa.bajando) == {"a", "c"}  # el de la misma calidad, no el de más seeds
+    casa.qb.baja("c" * 40, 0.1)
+    casa.pasa(60)
+    assert set(casa.bajando) == {"c"} and not casa.g.post.d["c" * 40].get("auto")
+    assert "a" not in [o["hash"][0] for o in opciones(casa, 4)["opciones"]]  # ese ya no se enseña
+
+
+def test_if_there_is_none_alike_it_says_so(casa):
+    casa.ofrece("a", "Mi.Serie.S06E04.1080p.A", ["a.S06E04.mkv"], [(6, 4)], 90)
+    casa.ofrece("b", "Mi.Serie.S06E04.1080p.B", ["b.S06E04.mkv"], [(6, 4)], 90, idioma="\n🇬🇧 / 🇵🇹 / 🇪🇸 / 🇫🇷")
+    a = "a" * 40
+    casa.qb.mudos.add(a)
+    casa.p.post("/api/medios/anadir", json={"opcion": next(o["opcion"] for o in opciones(casa, 4)["opciones"] if o["hash"] == a)})
+    casa.pasa(60)
+    casa.pasa(SIN_METADATOS + 60)
+    assert casa.pasa(PARADO) == ["Mi Serie 6x04: no arranca y no hay otra opción igual. Puedes elegir otra en el Indexador"]
+    assert set(casa.bajando) == {"a"}  # la de banderas dudosas no vale

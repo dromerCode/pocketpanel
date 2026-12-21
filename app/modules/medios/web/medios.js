@@ -440,7 +440,7 @@ function cumplido() {
 }
 
 const hora = (s) => new Date(s * 1000).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-const comoVa = (d) => (pidiendo.has(d.hash) ? PIDIENDO(pidiendo.get(d.hash)) : d.eligiendo ? "preparando" : `${Math.floor(d.progress * 100)}%${d.paused ? " · en pausa" : d.parado ? (d.auto ? " · parado, buscando otro" : " · parado") : d.cambia ? ` · parado, se cambia a las ${hora(d.cambia)}` : d.state?.startsWith("queued") ? " · en cola" : ""}`);
+const comoVa = (d) => (pidiendo.has(d.hash) ? PIDIENDO(pidiendo.get(d.hash)) : d.eligiendo ? "preparando" : `${Math.floor(d.progress * 100)}%${d.paused ? " · en pausa" : d.parado && d.cambia && !d.auto ? ` · parado, se cambia a las ${hora(d.cambia)}` : d.parado ? (d.auto ? " · parado, buscando otro" : " · parado") : d.cambia ? ` · parado, se cambia a las ${hora(d.cambia)}` : d.state?.startsWith("queued") ? " · en cola" : ""}`);
 
 function queTrae(d) {
   if (!d.episodios) return d.pack === "varias" ? "Varias temporadas" : d.temporada != null ? temp(d.temporada) : "Película";
@@ -518,7 +518,7 @@ function enCurso(t, s, e, emitidos) {
         d.done ? el("button", { class: "btn btn-sm", onclick: () => quita(d, false, "Quitado de qBittorrent") }, "Solo quitar de qBittorrent") : null,
         el("button", { class: "btn btn-sm", onclick: () => { quitando = null; caja.refresca(); } }, "Cancelar")) : null,
       cambio?.hash === d.hash ? otras() : null,
-      d.parado && !d.paused ? el("span", { class: "muted small" }, d.auto ? "No avanza. Se está buscando otro para cambiarlo." : `No avanza. ${entera ? "Puedes cambiarlo por otro." : "Puedes cambiarlo por otra opción de abajo."}`) : null,
+      d.parado && !d.paused ? el("span", { class: "muted small" }, d.auto ? "No avanza. Se está buscando otro para cambiarlo." : d.cambia ? `No avanza. Si sigue así, a las ${hora(d.cambia)} se cambia por otra opción igual.` : `No avanza. ${entera ? "Puedes cambiarlo por otro." : "Puedes cambiarlo por otra opción de abajo."}`) : null,
       bien(d) ? null : subs(d));
   }
 

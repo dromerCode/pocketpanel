@@ -4,10 +4,12 @@ darse cuenta de que uno se ha parado; y, cuando se cambia un torrent por otro, q
 El pack se añade con `stopCondition`: qBittorrent lo deja parado en cuanto sabe qué archivos trae. Entonces se marcan y se
 pone en marcha. Las fichas son las de subtitulos.Post (data/medios/descargas.json)."""
 import asyncio
+import json
 import logging
 import posixpath
 import shlex
 import time
+from pathlib import Path
 
 from ...base.downloads.downloads import DownloadsError
 from ...ssh import SSHError
@@ -21,6 +23,29 @@ SIN_METADATOS = 1800      # ni siquiera se sabe qué archivos trae: no hay nadie
 METADATOS = ("metaDL", "forcedMetaDL")
 ESPERA = ("queuedDL", "checkingDL", "checkingResumeData", "allocating", "moving")
 INSISTIR = 900             # en ponerle su nombre a uno que no se deja
+MUERTO = 30 * 86400       # lo que se recuerda que un torrent no lo tiene nadie
+
+
+class Muertos:
+    """Torrents que en qBittorrent no han llegado ni a saber qué archivos traen: nadie los comparte. No se enseñan ni se
+    eligen durante un mes (data/medios/muertos.json, {hash: cuándo})."""
+    def __init__(self, data_dir: str, clock=time.time):
+        self.path, self.clock = Path(data_dir) / "medios" / "muertos.json", clock
+        try:
+            self.d = {h: float(c) for h, c in json.loads(self.path.read_text()).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            self.d = {}
+
+    def __contains__(self, h: str) -> bool:
+        return self.clock() - self.d.get(h, -MUERTO) < MUERTO
+
+    def poner(self, h: str) -> None:
+        self.d = {k: c for k, c in self.d.items() if self.clock() - c < MUERTO}
+        self.d[h] = self.clock()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.d))
+        tmp.replace(self.path)
 
 
 def episodios_en(archivos: list[dict], x: dict) -> dict[str, tuple[int, int]]:
@@ -46,10 +71,11 @@ def _episodios(nombres: list[str], x: dict) -> dict[str, tuple[int, int]]:
 
 class Gestor:
     """`al_fallar(id, episodios, hash)`: un torrent elegido solo no sirve para esos episodios, hay que buscarlos en otro.
-    `al_parar(id)`: uno se ha atascado."""
-    def __init__(self, opts: dict, post, qbit, biblio, al_fallar, al_parar, clock=time.time):
+    `al_parar(id)`: uno se ha atascado. `al_atascar(hash)`: uno pedido a mano lleva PARADO sin moverse, hay que buscarle
+    relevo. `muertos`: dónde apuntar los que nadie comparte."""
+    def __init__(self, opts: dict, post, qbit, biblio, al_fallar, al_parar, clock=time.time, al_atascar=None, muertos=None):
         self.opts, self.post, self.qbit, self.biblio, self.clock = opts, post, qbit, biblio, clock
-        self.al_fallar, self.al_parar = al_fallar, al_parar
+        self.al_fallar, self.al_parar, self.al_atascar, self.muertos = al_fallar, al_parar, al_atascar, muertos
         self.avisos: list[str] = []
         self.tarea: asyncio.Task | None = None
         self._mov: dict[str, tuple[float, float]] = {}  # hash → (cuánto llevaba, cuándo cambió)
@@ -94,7 +120,8 @@ class Gestor:
                 return
         if "bytes" not in x and x.get("elegido", True) and t["state"] not in METADATOS and t.get("size"):
             x["bytes"] = t["size"]
-        self._vigilar(h, x, t)
+        if self._vigilar(h, x, t):
+            await self.al_atascar(h)
         if x.get("mejora") and x.get("parado") and (v := ts.get(x.get("sustituye"))) and v["done"]:
             await self.quitar(h, True)  # una mejora que no avanza: se queda lo que había y se prueba con otra
             self.al_fallar(x["id"], [], h)
@@ -168,20 +195,33 @@ class Gestor:
             return None
         return m[1] + self._limite(t)
 
-    def _vigilar(self, h: str, x: dict, t: dict) -> None:
+    def relevo(self, t: dict, x: dict) -> float | None:
+        """Cuándo se le buscará otro a uno pedido a mano que no avanza."""
+        m = self._mov.get(t["hash"].lower())
+        return m[1] + PARADO if m and x.get("parado") and not x.get("relevado") and not x.get("auto") else None
+
+    def _vigilar(self, h: str, x: dict, t: dict) -> bool:
+        """True: es uno pedido a mano y hay que buscarle relevo."""
         antes, ahora = self._mov.get(h), self.clock()
         if not antes and 0 < t.get("activo", 0) < ahora:  # el panel se acaba de abrir: qBittorrent sabe desde cuándo no se mueve
             antes = self._mov[h] = (t["progress"], t["activo"])
         if t["done"] or t["paused"] or t["state"] in ESPERA or not antes or t["progress"] != antes[0]:
             self._mov[h] = (t["progress"], ahora)
             if x.get("parado") and antes:
-                x["parado"] = False
+                x.update(parado=False, relevado=False)
                 self.post.guardar()
         elif not x.get("parado") and ahora - antes[1] > self._limite(t):
             x["parado"] = True
             self.post.guardar()
             if x.get("auto"):
                 self.al_parar(x["id"])
+        elif x.get("parado") and not x.get("relevado") and ahora - antes[1] > PARADO:
+            x["relevado"] = True
+            if t["state"] in METADATOS and self.muertos is not None:
+                self.muertos.poner(h)
+            self.post.guardar()
+            return not x.get("auto") and not x.get("mejora") and self.al_atascar is not None
+        return False
 
     async def _elegir(self, h: str, x: dict) -> bool:
         """Ya se sabe qué trae. True si el torrent se ha quitado."""
