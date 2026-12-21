@@ -1,7 +1,7 @@
 // Buscar un título, elegir qué bajar y mandarlo a qBittorrent.
 import { api, el, fmtBytes, toast } from "/js/api.js";
 import { openModuleSettings } from "/js/modules.js";
-import { idioma, luz } from "./comun.js";
+import { idioma } from "./comun.js";
 import { cargar as cargarProveedores, montar, tmdb } from "./proveedores.js";
 
 const $ = (id) => document.getElementById(id);
@@ -858,15 +858,44 @@ async function descargas() {
 
 /* ---------- Tarjeta de Estado ---------- */
 
+const POR_PAGINA = 3;
+let pagVigila = 0;
+
+/** Cuándo sale el próximo episodio: «1x12 · sáb 26 dic». */
+function proximo(s) {
+  if (s.buscando?.length) return [`buscando ${s.buscando[0]}`, "warn"];
+  if (!s.proximo) return ["sin fecha del próximo", ""];
+  const f = new Date(s.proximo.cuando * 1000).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
+  return [`${s.proximo.episodio} · ${f}`, ""];
+}
+
+/** Tarjeta de Estado: un buscador, las series que sigues y siguen en emisión (de tres en tres) y cómo van los proveedores. */
 export async function loadCard() {
   try {
-    const d = await api("/api/medios/estado");
-    $("med-card").replaceChildren(...(d.proveedores.length ? d.proveedores.map((p) => el("li", {}, luz(p),
-      el("span", { class: "ellipsis" }, p.nombre),
-      el("span", { class: "muted small mono" }, p.ms != null ? `${p.ms} ms` : "")))
-      : [el("li", { class: "muted small" }, "Elige dónde buscar →")]));
+    const [d, s] = await Promise.all([api("/api/medios/estado"), api("/api/medios/seguidas")]);
+    const series = s.series.filter((x) => x.emision);
+    const paginas = Math.max(1, Math.ceil(series.length / POR_PAGINA));
+    pagVigila = Math.min(pagVigila, paginas - 1);
+    const pinta = () => {
+      const trozo = series.slice(pagVigila * POR_PAGINA, (pagVigila + 1) * POR_PAGINA);
+      $("med-vigila").replaceChildren(...(trozo.length ? trozo.map((x) => {
+        const [txt, cls] = proximo(x);
+        return el("a", { class: "med-vig", href: `#medios/serie/${x.id}`, title: x.titulo },
+          x.poster ? el("img", { src: x.poster, alt: "", loading: "lazy" }) : el("span", { class: "med-vig-sin" }, "▷"),
+          el("span", { class: "med-vig-tit" }, x.titulo),
+          el("span", { class: `med-vig-sub ${cls}` }, txt));
+      }) : [el("span", { class: "muted small" }, s.series.length ? "Ninguna de las que sigues está en emisión" : "No sigues ninguna serie")]));
+      const flecha = (txt, paso, etiqueta) => el("button", { class: "btn btn-sm btn-ghost", "aria-label": etiqueta, disabled: pagVigila + paso < 0 || pagVigila + paso >= paginas,
+        onclick: () => { pagVigila += paso; pinta(); } }, txt);
+      $("med-vig-flechas").replaceChildren(...(paginas > 1 ? [flecha("‹", -1, "Anteriores"), el("span", { class: "muted small" }, `${pagVigila + 1}/${paginas}`), flecha("›", 1, "Siguientes")] : []));
+    };
+    pinta();
+    const caidos = d.proveedores.filter((p) => p.ok === false || p.apartado_s).length;
+    $("med-card-sub").replaceChildren(...(d.proveedores.length
+      ? [el("span", {}, `${d.proveedores.length} proveedores`), caidos ? el("span", { class: "warn" }, ` · ${caidos} sin contestar`) : el("span", { class: "muted" }, " · todos bien")]
+      : ["Elige dónde buscar →"]));
   } catch (e) {
-    if (e.message !== "no autenticado") $("med-card").replaceChildren(el("li", { class: "muted small" }, e.message));
+    if (e.message !== "no autenticado") $("med-vigila").replaceChildren(el("span", { class: "muted small" }, e.message));
   }
 }
 
@@ -949,7 +978,10 @@ export function init() {
 
 export function show(args = []) {
   if (args[0]) history.replaceState(null, "", "#medios");  // que «atrás» no repita la búsqueda
-  if (args[0] === "buscar" && args[1]) pedir(decodeURIComponent(args[1]));
+  if (args[0] === "serie" && /^tt\d+$/.test(args[1] || "")) {
+    ver("buscar");
+    abrir({ tipo: "series", id: args[1] });
+  } else if (args[0] === "buscar" && args[1]) pedir(decodeURIComponent(args[1]));
   else if (!turno) verPopulares();
   if (args[0] === "proveedores") {
     ver("proveedores");

@@ -47,6 +47,9 @@ class Seguidas:
             self.d = {k: v for k, v in json.loads(self.path.read_text()).items() if isinstance(v, dict) and "temporadas" in v}
         except (OSError, ValueError, AttributeError):
             self.d = {}
+        for s in self.d.values():
+            if "emision" not in s:  # de antes de saberlo: se mira al arrancar
+                s["cuando"] = 0
 
     def guardar(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,7 +106,8 @@ class Seguidas:
         return {"episodio": etiqueta(x[1], x[2]), "cuando": x[0]} if x else None
 
     def vista(self) -> list[dict]:
-        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando", "como")}}
+        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando", "como")},
+                        "emision": s.get("emision", bool(s.get("proximo")))}
                        for k, s in self.d.items()), key=lambda s: ((s["proximo"] or {}).get("cuando") or 9e12, s["titulo"]))
 
     async def tick(self, now: float) -> list[str]:
@@ -134,7 +138,7 @@ class Seguidas:
 
     async def _una(self, iid: str, s: dict) -> float:
         t, ahora = await self.titulo(iid), self.clock()
-        s["proximo"] = self._proximo(t, s)
+        s["proximo"], s["emision"] = self._proximo(t, s), t.get("estado") != "Ended"
         if s["nuevas"]:
             s["temporadas"] = sorted({*s["temporadas"], *(x["temporada"] for x in t["temporadas"] if x["temporada"] > s["hasta"])})
             s["hasta"] = max([s["hasta"], *(x["temporada"] for x in t["temporadas"])])

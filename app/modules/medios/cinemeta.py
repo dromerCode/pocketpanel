@@ -79,7 +79,8 @@ class Cinemeta:
         if not isinstance(m, dict) or not m.get("name"):
             raise CinemetaError("Cinemeta no conoce ese título")
         out = {"id": iid, "tipo": tipo, "titulo": m["name"], "anio": anio(m.get("year") or m.get("releaseInfo")),
-               "poster": m.get("poster"), "generos": m.get("genres") or m.get("genre") or [], "pais": m.get("country")}
+               "poster": m.get("poster"), "generos": m.get("genres") or m.get("genre") or [], "pais": m.get("country"),
+               "estado": m.get("status") if m.get("status") in ("Continuing", "Ended") else None}  # el de una serie
         if tipo == "series":
             ahora = datetime.fromtimestamp(self.clock(), timezone.utc)
             temps: dict[int, dict[int, dict]] = {}

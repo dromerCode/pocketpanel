@@ -936,3 +936,13 @@ def test_if_there_is_none_alike_it_says_so(casa):
     casa.pasa(SIN_METADATOS + 60)
     assert casa.pasa(PARADO) == ["Mi Serie 6x04: no arranca y no hay otra opción igual. Puedes elegir otra en el Indexador"]
     assert set(casa.bajando) == {"a"}  # la de banderas dudosas no vale
+
+
+@pytest.mark.parametrize("estado,emision", [("Continuing", True), ("Ended", False), (None, True)])
+def test_whether_it_is_still_airing(casa, estado, emision):
+    casa.ficha = {"status": estado} if estado else {}
+    casa.tengo(*((6, n) for n in (1, 2, 3, 4)))
+    casa.seguir()
+    casa.pasa(60)
+    s = casa.p.get("/api/medios/seguidas").json()["series"][0]
+    assert s["emision"] is emision and s["proximo"]["episodio"] == "6x05"
