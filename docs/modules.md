@@ -24,9 +24,10 @@ always on: they have no switch and no options of their own.
 ## Accounts of other programs (`app/connections.py`)
 
 Don't ask for a qBittorrent or Nginx Proxy Manager account in your module: `ctx.cfg.conn("qbittorrent")` gives the one
-the user entered in *Ajustes generales → Conexiones*, with its secrets (`url` is empty if it isn't connected). For a
-new program, add an entry to `CONNECTIONS` with its fields, an async `check` for the «Probar» button and, optionally, a
-`suggest` like the ones below. Link to it with `#modules/conexiones/<name>`. Never log or return what `conn()` gives.
+the user entered in *Ajustes generales → Conexiones*, with its secrets (`url` is empty if it isn't connected). Say
+which ones you use with `uses=("qbittorrent",)` in the manifest. For a new program, declare it there too:
+`connections={"weatherly": Connection(…)}`, with its fields, an async `check` for the «Probar» button and, optionally, a
+`suggest` like the ones below (see `app/base/downloads/conexiones.py`; keep it light, the manifest is always imported). Link to it with `#modules/conexiones/<name>`. Never log or return what `conn()` gives.
 
 ## Manifest (`__init__.py`)
 

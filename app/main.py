@@ -428,6 +428,8 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         if request.state.api_key and (set(b) != {"enabled"} or not isinstance(b["enabled"], bool)):
             raise HTTPException(403, "con una clave de API solo se puede activar o desactivar ({\"enabled\": true}): las "
                                      "opciones de un módulo se cambian desde el panel")
+        if request.state.api_key and not modules.REGISTRY[name].api_keys:  # abriría en el panel algo que la clave no puede usar
+            raise HTTPException(403, "ese módulo ejecuta órdenes en el servidor: solo se activa o desactiva desde el panel")
         values = b.get("values") or {}
         if not isinstance(values, dict):
             raise HTTPException(400, "values no válido")

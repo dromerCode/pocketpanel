@@ -57,6 +57,14 @@ def test_cannot_configure_them(panel, tmp_path, body):  # noqa: F811
     assert (tmp_path / "config.yml").read_text() == before
 
 
+@pytest.mark.parametrize("name", ["terminal", "asistente"])
+def test_cannot_switch_what_runs_commands(panel, tmp_path, name):  # noqa: F811
+    before = (tmp_path / "config.yml").read_text()
+    for on in (True, False):
+        assert todo(panel, write=True).put(f"/api/modules/{name}", json={"enabled": on}).status_code == 403
+    assert (tmp_path / "config.yml").read_text() == before
+
+
 def test_read_only_todo_only_looks(panel):  # noqa: F811
     a = todo(panel)
     assert a.get("/api/modules").status_code == 200

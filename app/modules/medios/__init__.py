@@ -1,6 +1,7 @@
 import re
 
 from ...module import Module, field
+from .conexiones import CONNECTIONS
 
 PRUEBA_RE = re.compile(r"^tt\d{7,10}(:\d{1,3}:\d{1,4})?\Z")
 PRUEBA = "tt0063350"  # con qué se prueba un proveedor: «La noche de los muertos vivientes», de dominio público
@@ -60,6 +61,8 @@ MODULE = Module(
     icon="▷", title="Indexador",
     desc="Busca películas y series, en los idiomas que elijas, y las manda a qBittorrent con sus subtítulos.",
     order=85,
+    connections=CONNECTIONS,
+    uses=("qbittorrent", "telegram"),
     after=("downloads",),  # usa su conexión con qBittorrent (ctx.downloads_qbit)
     validate=validate,
     fields=[

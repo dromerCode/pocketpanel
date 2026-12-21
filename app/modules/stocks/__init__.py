@@ -6,6 +6,7 @@ MODULE = Module(
          "«Descubrir», los tops de ETFs y de cripto y avisos por Telegram cuando cambia algo. No compra ni vende nada: apunta "
          "lo que haces en tu bróker o exchange.",
     order=85,
+    uses=("telegram",),
     fields=[
         field("broker", "Bróker", default="Trade Republic", help="Solo para recordarte dónde operas."),
         field("max_positions", "Máximo de posiciones a la vez", "int", default=3, help="En acciones y ETFs (la cripto va aparte)."),

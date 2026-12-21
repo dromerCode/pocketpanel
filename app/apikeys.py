@@ -11,7 +11,7 @@ siempre: la cookie puede con todo) o una clave, y con una clave decide por la fu
   `api_keys=False` en su manifiesto (los que ejecutan órdenes en el host: terminal, acciones, asistente);
 - las partes fijas del panel (app/base: Descargas, ntfy, Paquetes, Actualizaciones) van con «estado»;
 - una clave con «Todo» (`all`) lleva todos los módulos que admiten claves, también los que se activen después, y puede
-  activar y desactivar módulos. Configurarlos no: sus opciones llevan rutas, órdenes y direcciones de cuentas;
+  activar y desactivar esos mismos. Configurarlos no: sus opciones llevan rutas, órdenes y direcciones de cuentas;
 - lo marcado con `@panel_only` no vale nunca con clave (guardar cuentas o claves, cambiar cómo se publica algo…);
 - del núcleo, solo lo marcado con `@scope("estado")` (leer el estado del servidor); el resto (ajustes generales,
   conexiones, claves, avisos push…) no vale nunca con clave. Lo que no está marcado, tampoco: se niega por defecto.
