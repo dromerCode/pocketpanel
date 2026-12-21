@@ -126,10 +126,10 @@ class Motor:
         minimo = self.opts["libre_min"] * GB
         if not minimo or (libre := await self.qbit().libre()) is None:
             return
-        for t in await self.qbit().torrents():  # lo que aún está bajando también lo va a ocupar
+        for t in await self.qbit().torrents():  # `libre` ya descuenta lo que está bajando, menos los que aún no saben cuánto ocupan
             x = self.fichas.d.get(t["hash"].lower())
-            if x and x.bajando and not t["done"]:
-                libre -= int((x["bytes"] or x["previsto"]) * (1 - t["progress"]))
+            if x and x.bajando and x["bytes"] is None:
+                libre -= x["previsto"]
         if libre - n < minimo:
             raise SinSitio(f"en el disco de las descargas quedarían menos de {self.opts['libre_min']} GB libres")
 

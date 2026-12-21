@@ -228,15 +228,17 @@ def test_nothing_alone_when_the_disk_is_nearly_full(casa):  # noqa: F811
     assert set(casa.bajando) == {"a"}
 
 
-def test_what_is_still_coming_counts(casa):  # noqa: F811
+def test_what_has_no_size_yet_counts(casa):  # noqa: F811
     casa.hook.opts["libre_min"] = 20
     f = casa.hook.fichas
     f.apuntar(pedida("a" * 40))["previsto"] = 10 * GB
-    casa.qb.ts["a" * 40] = {"hash": "a" * 40, "done": False, "progress": .5}
-    casa.qb.sitio = 28 * GB
+    casa.qb.ts["a" * 40] = {"hash": "a" * 40, "done": False, "progress": 0}
+    casa.qb.sitio = 33 * GB
     casa.p.portal.call(casa.hook.hay_sitio, 2 * GB)
     with pytest.raises(DownloadsError):
         casa.p.portal.call(casa.hook.hay_sitio, 4 * GB)
+    f.d["a" * 40]["bytes"] = 9 * GB  # qBittorrent ya lo sabe, y lo descuenta él
+    casa.p.portal.call(casa.hook.hay_sitio, 4 * GB)
 
 
 # ---------- preferencias ----------
