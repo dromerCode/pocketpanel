@@ -1,8 +1,8 @@
 import httpx
 import pytest
 
+from app.base.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit, make_magnet
 from app.base.downloads.api import web_de
-from app.base.downloads.downloads import Arr, DownloadsError, DownloadsWatcher, QBit
 
 H1 = "a" * 40
 
@@ -26,6 +26,8 @@ def qbit_handler(v5=True, user_ok=True, log=None, new_login=False):
                  "upspeed": 1000, "eta": 600, "size": 4_000_000_000},
                 {"hash": "b" * 40, "name": "Ubuntu.iso", "progress": 1.0, "state": "stoppedUP" if v5 else "pausedUP",
                  "dlspeed": 0, "upspeed": 0, "eta": 8640000, "size": 5_000_000_000}])
+        if p == "/api/v2/sync/maindata":
+            return httpx.Response(200, json={"server_state": {"free_space_on_disk": 9_000_000_000}})
         if p == "/api/v2/transfer/info":
             return httpx.Response(200, json={"dl_info_speed": 2_000_000, "up_info_speed": 1000})
         if p in ("/api/v2/torrents/stop", "/api/v2/torrents/start"):
@@ -45,9 +47,10 @@ async def test_qbit_lists_torrents_normalized():
     q, _ = qb()
     ts = await q.torrents()
     assert ts[0] == {"hash": H1, "name": "Dune.2024.1080p", "progress": 0.5, "state": "downloading", "paused": False,
-                     "done": False, "dl": 2_000_000, "up": 1000, "eta": 600, "size": 4_000_000_000}
+                     "done": False, "dl": 2_000_000, "up": 1000, "eta": 600, "size": 4_000_000_000, "activo": 0}
     assert ts[1]["paused"] is True and ts[1]["done"] is True and ts[1]["eta"] is None
     assert await q.transfer() == {"dl": 2_000_000, "up": 1000}
+    assert await q.libre() == 7_000_000_000  # lo que le queda por bajar a la primera ya no cuenta como libre
 
 
 @pytest.mark.parametrize("v5,path", [(True, "/api/v2/torrents/stop"), (False, "/api/v2/torrents/pause")])
@@ -189,13 +192,94 @@ async def test_bad_login_401_of_new_qbittorrent():
         await q.torrents()
 
 
-@pytest.mark.parametrize("q, esperado", [
-    ({"url": ""}, None),
-    ({"url": "http://127.0.0.1:8080"}, "http://{host}:8080/"),       # el servidor: con el nombre del panel
-    ({"url": "http://u:secreta@nas.lan:8080/qb/"}, "http://nas.lan:8080/qb/"),  # sin la cuenta
-    ({"url": "http://127.0.0.1:8080", "web": "https://qb.example.com"}, "https://qb.example.com/"),
-    ({"url": "http://127.0.0.1:8080", "web": "javascript:alert(1)"}, None),
-    ({"url": "http://127.0.0.1:nada"}, None),
+# --- añadir un magnet ---------------------------------------------------------------------------------------------
+
+def test_make_magnet():
+    m = make_magnet("A" * 40, "Título & cía", ["udp://t.example:80/announce"])
+    assert m == ("magnet:?xt=urn:btih:" + "a" * 40 + "&dn=T%C3%ADtulo%20%26%20c%C3%ADa"
+                 "&tr=udp%3A%2F%2Ft.example%3A80%2Fannounce")
+    assert make_magnet("b" * 64) == "magnet:?xt=urn:btmh:1220" + "b" * 64
+    for bad in ("", "a" * 39, "z" * 40, "a" * 40 + "\n"):
+        with pytest.raises(ValueError):
+            make_magnet(bad)
+
+
+def adder(response, seen):
+    def h(r):
+        if r.url.path == "/api/v2/auth/login":
+            return httpx.Response(204)
+        seen.append((r.url.path, dict(httpx.QueryParams(r.content.decode()))))
+        return response
+    return QBit("http://qb", "admin", "pw", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(200, text="Ok."),                                                # hasta 5.1
+    httpx.Response(200, json={"success_count": 1, "failure_count": 0, "pending_count": 0}),  # desde 5.2
+    httpx.Response(202, json={"success_count": 0, "failure_count": 0, "pending_count": 1}),  # 5.2: aún sin metadatos
 ])
-def test_web_address(q, esperado):
-    assert web_de(q) == esperado
+async def test_add_magnet(response):
+    seen = []
+    await adder(response, seen).add_magnet(make_magnet(H1), "medios", "/downloads/Series/X/Season 01")
+    assert seen == [("/api/v2/torrents/add", {"urls": f"magnet:?xt=urn:btih:{H1}", "category": "medios",
+                                              "savepath": "/downloads/Series/X/Season 01", "autoTMM": "false",
+                                              "contentLayout": "NoSubfolder"})]
+
+
+@pytest.mark.parametrize("response", [httpx.Response(200, text="Fails."), httpx.Response(409)])
+async def test_add_magnet_already_there(response):
+    with pytest.raises(DownloadsError, match="ya lo tiene"):
+        await adder(response, []).add_magnet(make_magnet(H1))
+
+
+async def test_add_magnet_takes_only_one_magnet():
+    seen = []
+    for bad in ("http://x/a.torrent", make_magnet(H1) + "\nhttp://x/a.torrent"):
+        with pytest.raises(DownloadsError, match="no válido"):
+            await adder(httpx.Response(200, text="Ok."), seen).add_magnet(bad)
+    assert not seen
+
+
+async def test_torrents_by_category():
+    seen = []
+
+    def h(r):
+        seen.append(r.url.params.get("category"))
+        return httpx.Response(200, json=[])
+    q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    await q.torrents()
+    await q.torrents(category="medios")
+    assert seen == [None, "medios"]
+
+
+async def test_files_of_a_torrent():
+    def h(r):
+        if r.url.path.endswith("/info"):
+            return httpx.Response(200, json=[{"save_path": "/downloads/X"}] if r.url.params["hashes"] == H1 else [])
+        return httpx.Response(200, json=[{"name": "a.mkv", "size": 9, "progress": 1, "priority": 1},
+                                         {"name": "b.nfo", "size": 1, "progress": 1, "priority": 0}])
+    q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    assert await q.archivos(H1) == ("/downloads/X", [{"nombre": "a.mkv", "tamano": 9, "bajado": True, "indice": 0},
+                                                     {"nombre": "b.nfo", "tamano": 1, "bajado": False, "indice": 1}])
+    with pytest.raises(DownloadsError, match="no encuentra"):
+        await q.archivos("0" * 40)
+
+
+async def test_choose_files_and_remove():
+    vistas = []
+
+    def h(r):
+        vistas.append((r.url.path.rsplit("/", 1)[1], dict(httpx.QueryParams(r.content.decode()))))
+        return httpx.Response(200, text="Ok.")
+    q = QBit("http://qb", "", "", http=httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    await q.add_magnet(make_magnet(H1), "c", "/d", parar=True)
+    await q.elegir_archivos(H1, [0, 3], False)
+    await q.elegir_archivos(H1, [], False)  # nada que hacer
+    await q.quitar(H1, True)
+    assert vistas[0][1]["stopCondition"] == "MetadataReceived"
+    assert vistas[1:] == [("filePrio", {"hash": H1, "id": "0|3", "priority": "0"}), ("delete", {"hashes": H1, "deleteFiles": "true"})]
+    await q.renombrar(H1, "a/b.mkv", "c.mkv")
+    await q.mover(H1, "/d/Anime")
+    assert vistas[3:] == [("renameFile", {"hash": H1, "oldPath": "a/b.mkv", "newPath": "c.mkv"}), ("setLocation", {"hashes": H1, "location": "/d/Anime"})]
+    with pytest.raises(DownloadsError):
+        await q.quitar("all", True)

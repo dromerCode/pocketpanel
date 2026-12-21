@@ -1,14 +1,36 @@
 """qBittorrent (WebUI API v2) y Sonarr/Radarr (API v3): lo justo para verlo y pausarlo desde el móvil."""
+import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 import httpx
 
 PAUSED = {"pausedDL", "pausedUP", "stoppedDL", "stoppedUP"}  # qBittorrent 5 renombró paused → stopped
 NO_ETA = 8640000  # lo que devuelve qBittorrent cuando no hay tiempo estimado
 
+HASH_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})\Z")
+
 
 class DownloadsError(Exception):
     pass
+
+
+class NoAceptado(DownloadsError):
+    """qBittorrent contesta, pero no quiere ese torrent. Con otro puede ir bien."""
+
+
+class YaEsta(NoAceptado):
+    """Seguramente porque ya lo tiene."""
+
+
+def make_magnet(info_hash: str, name: str = "", trackers=()) -> str:
+    """El magnet de un infoHash (v1, 40 hex, o v2, 64). ValueError si no lo es."""
+    h = (info_hash or "").lower()
+    if not HASH_RE.match(h):
+        raise ValueError("infoHash no válido")
+    xt = f"urn:btih:{h}" if len(h) == 40 else f"urn:btmh:1220{h}"
+    return "".join([f"magnet:?xt={xt}", f"&dn={quote(name, safe='')}" if name else "",
+                    *(f"&tr={quote(t, safe='')}" for t in trackers)])
 
 
 class QBit:
@@ -45,15 +67,51 @@ class QBit:
             return r
         return r
 
-    async def torrents(self) -> list:
-        r = await self._req("GET", "torrents/info", params={"sort": "added_on", "reverse": "true"})
+    async def torrents(self, category: str | None = None) -> list:
+        params = {"sort": "added_on", "reverse": "true", **({"category": category} if category else {})}
+        r = await self._req("GET", "torrents/info", params=params)
         if r.status_code != 200:
             raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
         return [{"hash": t["hash"], "name": t["name"], "progress": round(t.get("progress", 0), 4),
                  "state": t.get("state"), "paused": t.get("state") in PAUSED, "done": t.get("progress", 0) >= 1,
                  "dl": t.get("dlspeed", 0), "up": t.get("upspeed", 0),
-                 "eta": None if t.get("eta", NO_ETA) >= NO_ETA else t.get("eta"), "size": t.get("size")}
+                 "eta": None if t.get("eta", NO_ETA) >= NO_ETA else t.get("eta"), "size": t.get("size"),
+                 "activo": t.get("last_activity") or 0}
                 for t in r.json()]
+
+    async def archivos(self, h: str) -> tuple[str, list[dict]]:
+        """(carpeta donde está, sus archivos con la ruta dentro de ella) de un torrent."""
+        info, files = await self._req("GET", "torrents/info", params={"hashes": h}), \
+            await self._req("GET", "torrents/files", params={"hash": h})
+        if info.status_code != 200 or files.status_code != 200 or not info.json():
+            raise DownloadsError("qBittorrent no encuentra ese torrent")
+        return info.json()[0].get("save_path") or "", [
+            {"nombre": f["name"], "tamano": f.get("size", 0), "bajado": f.get("progress", 0) >= 1 and f.get("priority", 1) != 0,
+             "indice": f.get("index", i)} for i, f in enumerate(files.json())]
+
+    async def _post(self, path: str, data: dict) -> None:
+        r = await self._req("POST", path, data=data)
+        if r.status_code != 200:
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
+
+    async def elegir_archivos(self, h: str, indices: list[int], si: bool) -> None:
+        """Bajar o no esos archivos del torrent."""
+        if indices:
+            await self._post("torrents/filePrio", {"hash": h, "id": "|".join(map(str, indices)), "priority": "1" if si else "0"})
+
+    async def quitar(self, h: str, archivos: bool) -> None:
+        """Quita un torrent, con lo que haya bajado o dejándolo en el disco."""
+        if not HASH_RE.match(h):  # «all» los quitaría todos
+            raise DownloadsError("hash no válido")
+        await self._post("torrents/delete", {"hashes": h, "deleteFiles": "true" if archivos else "false"})
+
+    async def mover(self, h: str, carpeta: str) -> None:
+        """Lleva un torrent, con sus archivos, a otra carpeta (tal como la ve qBittorrent)."""
+        await self._post("torrents/setLocation", {"hashes": h, "location": carpeta})
+
+    async def renombrar(self, h: str, viejo: str, nuevo: str) -> None:
+        """Un archivo de un torrent, con la ruta dentro de él. Se sigue compartiendo. Tarda un momento en verse."""
+        await self._post("torrents/renameFile", {"hash": h, "oldPath": viejo, "newPath": nuevo})
 
     async def transfer(self) -> dict:
         r = await self._req("GET", "transfer/info")
@@ -61,6 +119,27 @@ class QBit:
             raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
         j = r.json()
         return {"dl": j.get("dl_info_speed", 0), "up": j.get("up_info_speed", 0)}
+
+    async def con_red(self) -> bool:
+        """¿Llega a alguien? Con la VPN o la conexión caída todos los torrents parecen muertos, y no lo están."""
+        r = await self._req("GET", "transfer/info")
+        if r.status_code != 200:
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
+        j = r.json()
+        if j.get("connection_status") == "disconnected":
+            return False
+        if j.get("dht_nodes") or j.get("dl_info_speed") or j.get("up_info_speed"):
+            return True
+        r = await self._req("GET", "app/preferences")  # sin nadie en la DHT: ¿porque no hay red, o porque está apagada?
+        return r.status_code != 200 or not r.json().get("dht")
+
+    async def libre(self) -> int | None:
+        """Bytes que quedarán libres en el disco de las descargas cuando acabe lo que está bajando."""
+        r = await self._req("GET", "sync/maindata")
+        if r.status_code != 200:
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
+        n = r.json().get("server_state", {}).get("free_space_on_disk")
+        return None if n is None else n - int(sum((t["size"] or 0) * (1 - t["progress"]) for t in await self.torrents()))
 
     async def set_paused(self, hashes: str, paused: bool) -> None:
         """hashes: uno o varios separados por | (o "all"). Prueba la API de v5 y, si no existe, la de v4."""
@@ -71,6 +150,27 @@ class QBit:
                     raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
                 return
         raise DownloadsError("qBittorrent no sabe pausar (¿versión muy antigua?)")
+
+    async def add_magnet(self, magnet: str, category: str = "", savepath: str = "", parar: bool = False) -> None:
+        """Añade un magnet. `savepath` es la carpeta tal como la ve qBittorrent; los archivos van directos a ella.
+        `parar`: se queda parado en cuanto se sabe qué archivos trae, para elegir cuáles (desde qBittorrent 4.5)."""
+        if not magnet.startswith("magnet:?xt=urn:bt") or "\n" in magnet:  # `urls` admite varias, una por línea
+            raise DownloadsError("magnet no válido")
+        data = {"urls": magnet, "contentLayout": "NoSubfolder"}
+        if category:
+            data["category"] = category
+        if parar:
+            data["stopCondition"] = "MetadataReceived"
+        if savepath:
+            data |= {"savepath": savepath, "autoTMM": "false"}  # con la gestión automática ignoraría la carpeta
+        r = await self._req("POST", "torrents/add", data=data)
+        # Hasta 5.1: 200 «Ok.» o «Fails.». Desde 5.2: JSON con 200 o 202 (pendiente de metadatos), y 409 si no añade nada
+        if r.status_code == 409 or (r.status_code == 200 and r.text.strip() == "Fails."):
+            raise YaEsta("qBittorrent no lo ha añadido: seguramente ya lo tiene")
+        if 400 <= r.status_code < 500 and r.status_code not in (401, 403, 404, 429):
+            raise NoAceptado(f"qBittorrent no acepta ese torrent (HTTP {r.status_code})")
+        if r.status_code not in (200, 202):
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
 
 
 def _ep(ep: dict) -> str:

@@ -56,6 +56,7 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | `jellyfin` | Manage Jellyfin accounts and invites through [jfa-go](https://github.com/hrfee/jfa-go) | jfa-go |
 | `stocks` | Stock and crypto portfolio: prices, rule-based buy/hold/sell verdicts (RSI, MACD, Bollinger, ATR stops, entry zones), watchlist, a "discover" scan of ~50 large caps, a top 10/20 of the largest cryptocurrencies by market cap (in euros, 24/7, technical verdict only, no stablecoins), a «Top ETFs» of 16 UCITS ETFs in euros (world, S&P 500, Nasdaq 100, emerging, Europe, some sectors) whose verdict combines the ETF's own technicals with its top 10 holdings weighted by weight (and says so when those cover too little: then it is technical only), and Telegram/push alerts when a verdict changes. Under «Todo», a single «Mejores entradas ahora» list mixes the real candidates of the three kinds (buy zone or possible entry only, at most 5 per kind, no filler) with a common score: signal level, then what backs it beyond the chart (analysts for a stock, its companies for an ETF, nothing for crypto), then timing, with ETF > stock > crypto only as a tie-break. What you hold or watch never appears in any discovery list and comes back when you drop it. Crypto and ETF cards look different, a Todo/Acciones/ETFs/Cripto filter shows each kind's own list, and adding by symbol or name (BTC, bitcoin, VWCE, world, s&p) finds the coin or ETF, listing the coin first when a stock or ETF shares the ticker. ETFs share the stocks' position limit; crypto has its own and records the exact amount you received. It only records what you do at your broker or exchange | downloads `curl_cffi` (~38 MB) when enabled |
 | `cobros` | What your clients owe you (for freelancers): programs with yearly plans, subscribers per plan (green = paid until the next date, red = overdue), loose debts, staged payments for projects and recent payments. When a client charge is fully paid its invoice is made by filling your own `.xlsx` template, and saved in `data/cobros/facturas/<year>/`. Push at 9:00 for new and overdue charges | – |
+| `medios` (Indexador) | Search films and series (Cinemeta), compare torrents from public Stremio-protocol providers (or any by URL, all off until you switch them on), only in the languages you choose, and send one to qBittorrent in Jellyfin-style folders (anime in its own, if you want: it goes by the tags and asks when they are not clear). Finished episodes are renamed to a template, `Series S01E02`, and keep seeding. It says which ones carry Spanish subtitles, which titles and episodes you already have (from the files and, optionally, Jellyfin's database), and can follow the seasons you pick: it downloads what is missing and each new episode, taking only those files when all there is is a season pack, and switching to another torrent when one gets stuck. When a download ends it checks for Spanish subtitles and, if they are needed, gets them from OpenSubtitles (no key required) and leaves them next to the video. With the panel's Telegram bot (in Conexiones) it can also be used by chat: search, pick a torrent, see how downloads go, and get the notices (new episodes, finished downloads, a provider that goes down). It only answers you and the IDs you add, who see only what they asked for and can have a limit of GB every 7 days | qBittorrent (in Conexiones); `ffprobe` on the host for the subtitles, `sqlite3` to read Jellyfin Preferences (quality, size per episode or film, codec, HDR, unwanted words) decide what goes first and what is never picked alone, and a followed series can have its own. Fake torrents are dropped, and nothing is downloaded alone when the disk is nearly full. Its state is in `data/medios/medios.db` |
 
 On a wide screen it switches to a sidebar layout:
 
@@ -90,7 +91,7 @@ and save. The panel rewrites `config.yml` (keeping your comments) and restarts i
 <p align="center"><img src="docs/screenshots/modules.png" alt="Modules screen" width="320"></p>
 
 **General settings**, on the same screen, has three parts: *General* (name, disks, alerts…), *Conexiones* (the programs
-the panel uses: qBittorrent, Sonarr, Radarr, Nginx Proxy Manager, Telegram and ntfy, each entered once, with a «Probar» button)
+the panel uses: qBittorrent, Sonarr, Radarr, Nginx Proxy Manager, ntfy, TMDB and OpenSubtitles, each entered once, with a «Probar» button)
 and *API keys*. If your `config.yml` comes from when downloads, ntfy, packages, updates and quick actions were modules,
 it is converted on the first start (a copy stays in `config.yml.bak-conexiones`, next to it or in `data/`).
 
@@ -256,6 +257,20 @@ How it works and why (`app/apikeys.py`):
   guessed, and a limit would let anyone lock real agents out.
 - **Within those limits, a key does what the app does there.** Give each agent only what it needs, read-only if
   that is enough.
+
+## Telegram bot
+
+One bot for the whole panel. Bolsa uses it for its alerts and the Indexador for notices and for searching and downloading by chat.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It gives you a **token**.
+2. Open your new bot and send it any message: a bot can't write first.
+3. Get your numeric ID from [@userinfobot](https://t.me/userinfobot).
+4. In the panel, **General settings → Conexiones → Telegram**: paste the token and your ID, press «Probar» and save.
+5. Switch it on in each module that should use it (the Indexador's is off by default).
+
+- The bot must not be used by another program at the same time: Telegram gives each message to only one reader. If that happens, it tells you in the chat.
+- It answers only you. To let others use the Indexador, add their IDs in its options, separated by commas; if they write to the bot, it tells them theirs. They see only what they asked for and have a limit of GB every 7 days.
+- The panel asks Telegram for messages, so there is nothing to open to the internet. The token is kept in `data/secrets.json`.
 
 ## Security notes
 

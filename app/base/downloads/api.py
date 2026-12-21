@@ -1,13 +1,10 @@
 import asyncio
-import re
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from ... import auth
-from .downloads import Arr, DownloadsError, DownloadsWatcher, QBit
-
-HASH_RE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+from .downloads import HASH_RE, Arr, DownloadsError, DownloadsWatcher, QBit
 
 
 async def _safe(coro):

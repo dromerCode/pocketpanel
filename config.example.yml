@@ -107,3 +107,22 @@ modules:
     enabled: false
     script: ~/bin/clientes/panel.sh
     test_domain: ""            # dominio de las pruebas (tienda-test.<este>); vacío: se escribe a mano
+
+  medios:                      # busca películas y series en proveedores de Stremio y las manda a qBittorrent
+    enabled: false             # los proveedores se añaden desde la app y vienen todos apagados
+    carpeta_base: /downloads   # como la ve qBittorrent
+    carpeta_host: ""           # esa misma carpeta vista desde el servidor (vacío: la misma ruta)
+    jellyfin_db: ""            # opcional: ruta de jellyfin.db, para marcar lo que ya tienes (solo se lee)
+    carpeta_peliculas: Películas
+    carpeta_series: Series
+    carpeta_anime: ""      # p. ej. Anime, para no mezclarlo con las series
+    calidad_pref: 1080         # la que va delante, y hasta la que se mejora lo de las series: 720, 1080 o 2160
+    calidad_max: 1080          # lo que se baja solo (series seguidas, temporadas): 720, 1080, 2160 o 0 (sin límite)
+    gb_capitulo: 8             # lo que pase de esto no se elige solo (0: sin límite). Cada serie puede tener el suyo
+    gb_pelicula: 25
+    codec: da igual            # da igual, x265 o x264
+    hdr: da igual              # da igual, mejor con HDR o mejor sin HDR
+    vetadas: ''                # palabras que no quieres en el nombre, separadas por comas
+    libre_min: 20              # con menos GB libres no se baja nada solo (0: no mirarlo)
+    categoria: medios
+    idiomas: [es, lat, ja]     # solo salen las descargas que se oyen en uno de estos (castellano, latino, japonés…)

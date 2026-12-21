@@ -10,6 +10,7 @@ from app.connections import CONNECTIONS, ConnectionFailed
 from app.secrets import load_secrets, save_secrets
 from app.telegram import Telegram, TelegramError
 from tests.test_connections import load
+from tests.test_modules import client
 
 TOKEN = "123:SECRETO"
 
@@ -136,3 +137,13 @@ def test_the_bot_of_stocks_becomes_a_connection(tmp_path, conexiones):
 def test_stocks_without_telegram_moves_too(tmp_path):
     cfg = load(tmp_path, "modules:\n  stocks: {enabled: true, telegram_chat: ''}\n")
     assert cfg.conn("telegram") == {"chat": ""} and "telegram" not in (tmp_path / "config.yml").read_text()
+
+
+def test_each_module_has_its_switch(tmp_path):
+    save_secrets(str(tmp_path / "data"), "telegram", {"token": TOKEN})
+    yml = "connections: {telegram: {chat: '7'}}\nmodules:\n  medios: {enabled: true, telegram: %s, telegram_usuarios: '8, 9'}\n"
+    ctx = client(tmp_path, yml % "true").app.state.ctx
+    assert ctx.telegram.contesta and ctx.telegram.usuarios == {"7", "8", "9"}
+    c = client(tmp_path, yml % "false")
+    assert c.app.state.ctx.telegram.contesta is None
+    assert TOKEN not in c.get("/api/connections").text

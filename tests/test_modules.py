@@ -22,6 +22,7 @@ modules:
   cobros: {enabled: true}
   servidores: {enabled: true}
   clientes: {enabled: true}
+  medios: {enabled: true}
 """
 NONE = """
 name: casa-ramon
