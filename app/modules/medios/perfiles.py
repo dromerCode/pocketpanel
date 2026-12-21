@@ -121,9 +121,10 @@ def es_dudoso(o: dict) -> bool:
     cuál: «SPANiSH» a secas puede ser latino."""
     if o.get("consta"):
         return False
+    if CASTELLANO.search(re.sub(r"[._]", " ", f"{o['nombre']} {o['archivo']}")):
+        return False
     del_nombre = {*idiomas_del_nombre(o["nombre"]), *idiomas_del_nombre(o["archivo"])}
-    if ESPANOL <= set(o["idiomas"]) and "lat" not in del_nombre \
-            and not CASTELLANO.search(re.sub(r"[._]", " ", f"{o['nombre']} {o['archivo']}")):
+    if ESPANOL <= set(o["idiomas"]) and "lat" not in del_nombre:
         return True
     return not (ESPANOL & del_nombre or set(o["idiomas"]) <= ESPANOL)
 

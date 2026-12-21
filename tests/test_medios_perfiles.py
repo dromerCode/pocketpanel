@@ -185,8 +185,9 @@ def test_spanish_alone_with_both_flags_may_be_latino():
     """Sonic, 2020: «SPANiSH» con las banderas de España y de Latinoamérica, y la pista era latina."""
     ops = [op("Sonic.2020.SPANiSH.1080p.BluRay.x264-dem3nt3", ["es", "lat", "en"], seeds=90),
            op("Sonic 2020 [BluRay 1080p][AC3 5.1 Castellano]", ["es", "lat"], seeds=8),
-           op("Otra.2020.SPANiSH.1080p", ["es"], seeds=50)]
-    assert [o["dudoso"] for o in marcar(ops, "doblaje", "en")] == [True, False, False]
+           op("Otra.2020.SPANiSH.1080p", ["es"], seeds=50),
+           op("Sonic.2020.Bluray.1080p.H265.Cast.AC3.5.Ing.AAC.5.1.Subs", ["es", "lat", "en"], seeds=4)]
+    assert [o["dudoso"] for o in marcar(ops, "doblaje", "en")] == [True, False, False, False]
     assert [n[:12] for n in nombres(ops, "doblaje", "en")] [-1] == "Sonic.2020.S"  # la dudosa, la última
 
 
