@@ -20,6 +20,7 @@ MULTISUB = re.compile(r"\b(multi(ple)?[ -]*sub(s|titles?|t[ií]tulos?)?|m-?subs)
 SPANISH = re.compile(r"\b(spanish|spa)\b", re.I)
 DUAL = re.compile(r"\b(dual|multi)[ -]*audio\b|\bdual\b", re.I)
 DICE_ES = re.compile(r"\b(castellano|español|espanol|latino|lat|doblad[oa]|dub(bed)?)\b", re.I)
+CASTELLANO = re.compile(r"\b(castellano|cast|esp)\b", re.I)  # «Spanish» o «Español» a secas los usan también los latinos
 VOST = re.compile(r"\bvost(fr)?\b", re.I)  # versión original con subtítulos en francés
 MUCHOS = 5
 DOBLADO = re.compile(r"\b(castellano|español|espanol|latino|lat|dual|doblad[oa]|dub(bed)?|audio)\b", re.I)
@@ -116,9 +117,15 @@ def clasificar(o: dict, perfil: str, vo: str | None) -> tuple[str, bool | None]:
 def es_dudoso(o: dict) -> bool:
     """Español solo por las banderas del proveedor, junto a otros idiomas, y sin que el nombre diga nada: suelen ser los
     subtítulos que trae («the.show.s01e02.1080p.web» con 🇬🇧🇵🇹🇪🇸🇫🇷). «DUAL» no basta: dice que hay dos audios, no cuáles
-    (portugués e inglés, a veces)."""
+    (portugués e inglés, a veces). Y con las banderas de España y de Latinoamérica a la vez, solo vale si el nombre dice
+    cuál: «SPANiSH» a secas puede ser latino."""
+    if o.get("consta"):
+        return False
     del_nombre = {*idiomas_del_nombre(o["nombre"]), *idiomas_del_nombre(o["archivo"])}
-    return not (o.get("consta") or ESPANOL & del_nombre or set(o["idiomas"]) <= ESPANOL)
+    if ESPANOL <= set(o["idiomas"]) and "lat" not in del_nombre \
+            and not CASTELLANO.search(re.sub(r"[._]", " ", f"{o['nombre']} {o['archivo']}")):
+        return True
+    return not (ESPANOL & del_nombre or set(o["idiomas"]) <= ESPANOL)
 
 
 def marcar(opciones: list[dict], perfil: str, vo: str | None) -> list[dict]:
