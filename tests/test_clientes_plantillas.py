@@ -233,3 +233,38 @@ def test_panel_sh_jobs(box):
     job = parse_job(r)
     assert job["status"] == "failed" and job["name"] == "Reiniciar noexiste"
     assert "No existe 'noexiste'" in "\n".join(job["lines"])
+
+
+FINGIDO = """
+vm() { cat >/dev/null; echo "vm" >> "$HOME/hecho"; }
+dc_vm() { echo "vm $*" >> "$HOME/hecho"; }
+dc_casa() { echo "casa $*" >> "$HOME/hecho"; }
+sincronizar_config() { :; }; subir_codigo() { :; }
+check_en() { [[ $2 == "${ROTO:-}" ]] && { echo 502; return 1; }; echo 200; }
+flag_off() { [[ -n ${SIN_CF:-} ]] || touch "$HOME/sin-marca"; }
+flag_get() { [[ -z ${SIN_CF:-} ]] || return 1; [[ -f $HOME/sin-marca ]] || echo on; }
+dns_set_a() { [[ $1 == "${DNS_ROTO:-}" ]] && return 1; echo "dns $1 $3" >> "$HOME/hecho"; }
+"""
+
+
+@pytest.mark.parametrize("falla", ["ROTO=folleto", "SIN_CF=1"])
+def test_back_to_the_vm_is_all_or_nothing(box, falla):
+    """Si falla uno, los que ya se habían parado vuelven a arrancar en casa y no se toca el DNS."""
+    bin_, _ = box
+    with open(bin_ / "comun.sh", "a") as f:
+        f.write(FINGIDO)
+    r = sh(box, f'source ./comun.sh; mkdir -p "$CASA_DIR/data/tienda"; touch "$EN_CASA_FILE"; {falla} ./a-la-vm.sh; echo "rc $?"; ls "$EN_CASA_FILE"; cat $HOME/hecho')
+    assert "rc 1" in r.stdout and "siguen en casa" in r.stdout and "en-casa" in r.stdout
+    hecho = r.stdout.splitlines()
+    assert hecho.index("casa stop -t 20 tienda") < hecho.index("casa start tienda")
+    assert not any(x.startswith("dns ") for x in hecho) and "casa stop" not in hecho
+
+
+def test_back_to_the_vm(box):
+    bin_, _ = box
+    with open(bin_ / "comun.sh", "a") as f:
+        f.write(FINGIDO)
+    r = sh(box, 'source ./comun.sh; mkdir -p "$CASA_DIR/data/tienda"; touch "$EN_CASA_FILE"; ./a-la-vm.sh; echo "rc $?"; [[ -f $EN_CASA_FILE ]] || echo fuera; cat $HOME/hecho')
+    assert "rc 0" in r.stdout and "fuera" in r.stdout and "dns tienda.example.com 203.0.113.10" in r.stdout and "casa start" not in r.stdout
+    r = sh(box, 'DNS_ROTO=folleto.example.org ./a-la-vm.sh; echo "rc $?"')
+    assert "rc 1" in r.stdout and "no se pudo cambiar el DNS de folleto.example.org" in r.stdout
