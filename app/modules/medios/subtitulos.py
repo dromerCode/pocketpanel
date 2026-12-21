@@ -9,12 +9,10 @@ import base64
 import binascii
 import json
 import logging
-import os
 import posixpath
 import re
 import shlex
 import time
-from pathlib import Path
 
 from ...ssh import SSHError
 from ...base.downloads.downloads import DownloadsError
@@ -22,8 +20,6 @@ from .opensubtitles import SubsError, hash_video
 from .parsers import episodios_de, sueltos_de
 
 log = logging.getLogger("pocketpanel.medios")
-FILE = "descargas.json"
-MAX = 300                # descargas que se recuerdan
 MAX_VIDEOS = 120         # de un torrent
 MIN_BYTES = 20 * 1024 ** 2
 VIDEO = re.compile(r"\.(mkv|mp4|avi|m4v|ts|webm|mov|wmv)\Z", re.I)
@@ -157,68 +153,24 @@ def guion_copiar(origen: str, destino: str) -> str:
 
 
 class Post:
-    """Lo que se ha añadido desde aquí, y lo que pasa con sus subtítulos al terminar (data/medios/descargas.json)."""
-    def __init__(self, opts: dict, data_dir: str, qbit, ssh, oss, clock=time.time):
-        self.opts, self.qbit, self.ssh, self.oss, self.clock = opts, qbit, ssh, oss, clock
-        self.path = Path(data_dir) / "medios" / FILE
+    """Lo que pasa con los subtítulos de cada descarga (fichas.py) al terminar."""
+    def __init__(self, opts: dict, fichas, qbit, ssh, oss, clock=time.time):
+        self.opts, self.fichas, self.qbit, self.ssh, self.oss, self.clock = opts, fichas, qbit, ssh, oss, clock
         self.tarea: asyncio.Task | None = None
-        self.d: dict[str, dict] = {}
-        try:
-            d = json.loads(self.path.read_text())
-            self.d = {k: v for k, v in d.items() if isinstance(v, dict) and v.get("estado")}
-        except (OSError, ValueError, AttributeError):
-            pass
-
-    def guardar(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        for k in list(self.d)[:max(0, len(self.d) - MAX)]:  # las más antiguas
-            del self.d[k]
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
-        os.replace(tmp, self.path)
-
-    def apuntar(self, x: dict, quiere: list | None = None, auto: bool = False, sustituye: str | None = None,
-                existia: bool = False) -> None:
-        """Se acaba de mandar a qBittorrent. `quiere`: de un pack, solo esos [(temporada, episodio)]; None, entero.
-        `auto`: lo ha elegido una serie que se sigue. `sustituye`: el hash del que se quita cuando este empiece a bajar."""
-        o, t = x["opcion"], x["titulo"]
-        self.d.pop(o["hash"], None)
-        self.d[o["hash"]] = {
-            "id": t["id"], "tipo": t["tipo"], "titulo": t["titulo"], "anio": t.get("anio"), "temporada": x["temporada"],
-            "episodio": x["episodio"], "pack": o["pack"], "nombre": o["nombre"], "grupo": o.get("grupo"),
-            "perfil": (x.get("perfil") or {}).get("id"), "original": (x.get("perfil") or {}).get("idioma_original"),
-            "estado": "bajando", "cuando": 0, "intentos": 0, "videos": {}, "detalle": "", "poster": t.get("poster"),
-            # Lo que sigue lo lleva gestor.py. `eps`: los episodios que trae, en cuanto se sabe
-            "quiere": [list(e) for e in quiere] if quiere else None, "auto": auto, "sustituye": sustituye, "existia": existia,
-            "eps": [[x["temporada"], x["episodio"]]] if x["episodio"] is not None and not o["pack"] else None,
-            "avisa": True,  # lo lleva avisos.py
-            "pista": [o.get("archivo") or "", x["temporada"], x["episodio"]], "elegido": not o["pack"] or t["tipo"] == "movie"}
-        self.guardar()
-
-    def bajando(self, iid: str) -> list[tuple[int | None, int | None]]:
-        """Lo que está en camino de un título: (temporada, episodio); sin episodio, la temporada entera."""
-        return [tuple(e) for x in self.d.values() if x["id"] == iid and x["estado"] == "bajando"
-                for e in x.get("eps") or x.get("quiere")
-                or ([] if x["pack"] == "varias" else [(x["temporada"], None if x["pack"] else x["episodio"])])]
-
-    def vista(self, h: str) -> dict | None:
-        """{"estado", "detalle"} de los subtítulos de una descarga. None: no se añadió desde aquí."""
-        x = self.d.get(h)
-        return {"estado": x["estado"], "detalle": x["detalle"]} if x else None
 
     def repetir(self, h: str) -> bool:
-        x = self.d.get(h)
-        if not x or x["estado"] == "bajando":
+        x = self.fichas.d.get(h)
+        if not x or x.bajando or x.fuera:
             return False
         # Los que ya los tienen no se vuelven a mirar
-        x.update(estado="pendiente", cuando=0, intentos=0,
+        x.pasa("pendiente", cuando=0, intentos=0,
                  videos={k: v for k, v in x["videos"].items() if v in ("incluidos", "bajados")})
-        self.guardar()
+        self.fichas.guardar()
         return True
 
     async def tick(self, now: float) -> None:
         """Cada 30 s. El trabajo va aparte: un pack entero puede llevar minutos."""
-        por_hacer = [h for h, x in self.d.items() if x["estado"] in ("bajando", "pendiente") and x["cuando"] <= now]
+        por_hacer = [h for h, x in self.fichas.d.items() if x["estado"] in ("bajando", "pendiente") and x["cuando"] <= now]
         if por_hacer and self.opts["subtitulos"] and self.qbit() and (self.tarea is None or self.tarea.done()):
             self.tarea = asyncio.create_task(self.mirar(por_hacer))
 
@@ -228,16 +180,16 @@ class Post:
         except DownloadsError:
             return  # ya lo cuenta Descargas
         for h in hashes:
-            t, x = ts.get(h), self.d.get(h)
+            t, x = ts.get(h), self.fichas.d.get(h)
             if not x:
                 continue
             if not t:
-                if x["estado"] == "pendiente" or x.get("visto"):  # lo han quitado de qBittorrent
-                    x.update(estado="quitado", detalle="")
-                    self.guardar()
+                if x["estado"] == "pendiente" or x["visto"]:  # lo han quitado de qBittorrent
+                    x.pasa("quitado", detalle="")
+                    self.fichas.guardar()
                 continue
             x["visto"] = True
-            if not t["done"] or t["state"] in OCUPADO or x.get("quiere") and not x["elegido"] or x.get("nombrar"):
+            if not t["done"] or t["state"] in OCUPADO or x["quiere"] and not x["elegido"] or x["nombrar"]:
                 continue
             try:
                 await self.procesar(h, x)
@@ -246,27 +198,20 @@ class Post:
             except Exception as e:  # noqa: BLE001 — una descarga rara no deja sin mirar a las demás
                 log.warning("subtítulos de %s: %s", h, type(e).__name__)
                 self._dejar(x, f"error al mirarlo ({type(e).__name__})")
-            self.guardar()
-
-    def titulo(self, x: dict) -> str:
-        if x["tipo"] == "movie":
-            return f"{x['titulo']} ({x['anio']})" if x.get("anio") else x["titulo"]
-        if x["episodio"] is not None:
-            return f"{x['titulo']} {x['temporada']}x{x['episodio']:02d}"
-        return f"{x['titulo']} T{x['temporada']}" if x["pack"] != "varias" else x["titulo"]
+            self.fichas.guardar()
 
     def _dejar(self, x: dict, por_que: str, hasta: float | None = None) -> None:
         """No se ha podido. Con fecha (la cuota, un corte suyo) se repite entonces; si no, se queda para repetir a mano."""
         if hasta and x["intentos"] < 10:
-            x.update(estado="pendiente", cuando=hasta, detalle=por_que, intentos=x["intentos"] + 1)
+            x.pasa("pendiente", cuando=hasta, detalle=por_que, intentos=x["intentos"] + 1)
         else:
-            x.update(estado="error", detalle=por_que)
+            x.pasa("error", detalle=por_que)
 
     async def procesar(self, h: str, x: dict) -> None:
         carpeta, archivos = await self.qbit().archivos(h)
         vs = videos(archivos, x)
         if not vs:
-            x.update(estado="sin_mirar", detalle="es una colección de películas" if x["pack"] and x["tipo"] == "movie"
+            x.pasa("sin_mirar", detalle="es una colección de películas" if x["pack"] and x["tipo"] == "movie"
                      else "no se reconoce ningún vídeo")
             return
         parar = None
@@ -278,7 +223,7 @@ class Post:
             except SubsError as e:
                 parar = e  # clave mala, cuota…: con los demás pasaría lo mismo
                 break
-            self.guardar()
+            self.fichas.guardar()
         hechos = [x["videos"].get(v["nombre"]) for v in vs]
         bajados, faltan = hechos.count("bajados"), hechos.count("faltan")
         if parar:
@@ -287,18 +232,18 @@ class Post:
         if faltan:
             que = f"faltan en {faltan} de {len(vs)} episodios" if len(vs) > 1 else "no los trae"
             if not self.oss.clave:
-                x.update(estado="faltan", detalle=f"{que}. Para buscarlos, enciende OpenSubtitles en Proveedores")
+                x.pasa("faltan", detalle=f"{que}. Para buscarlos, enciende OpenSubtitles en Proveedores")
             elif x["intentos"] < len(REINTENTOS):
-                x.update(estado="pendiente", cuando=self.clock() + REINTENTOS[x["intentos"]], intentos=x["intentos"] + 1,
+                x.pasa("pendiente", cuando=self.clock() + REINTENTOS[x["intentos"]], intentos=x["intentos"] + 1,
                          detalle=f"{que} y aún no hay en OpenSubtitles: se volverá a mirar")
             else:
-                x.update(estado="faltan", detalle=f"{que} y no hay en OpenSubtitles")
+                x.pasa("faltan", detalle=f"{que} y no hay en OpenSubtitles")
         elif bajados:
-            x.update(estado="bajados", detalle=f"añadidos{de}")
+            x.pasa("bajados", detalle=f"añadidos{de}")
         elif "incluidos" in hechos:
-            x.update(estado="incluidos", detalle="")
+            x.pasa("incluidos", detalle="")
         else:
-            x.update(estado="no_hacen_falta", detalle="")
+            x.pasa("no_hacen_falta", detalle="")
 
     def anadidos(self, x: dict, carpeta: str) -> list[str]:
         """Los subtítulos que se han dejado junto a sus vídeos: qBittorrent no sabe de ellos."""

@@ -86,7 +86,7 @@ def test_others_have_a_limit_and_see_only_theirs(panel, c):
     assert "poco sitio" in pulsa(c, d, f"⬇ {3 - grande}", quien="8")["texto"] and not panel.qbit.puestos
     panel.qbit.sitio *= 10
     assert "Añadido" in pulsa(c, d, f"⬇ {3 - grande}", quien="8")["texto"]
-    x = next(h for h in panel.ctx.hooks if hasattr(h, "avisos")).post.d[H1]
+    x = next(h for h in panel.ctx.hooks if hasattr(h, "avisos")).fichas.d[H1]
     assert (x["de"], x["de_nombre"]) == ("8", "Ana")
     assert "Te quedan 24,0 GB" in habla(c, "/descargas", quien="8")["texto"]
     assert "Living Dead" in habla(c, "/descargas", quien="8")["texto"] and "Living Dead" not in habla(c, "/descargas", quien="9")["texto"]

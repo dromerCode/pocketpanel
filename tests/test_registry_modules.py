@@ -59,9 +59,10 @@ def test_every_folder_is_registered():
 
 
 def test_manifests_dont_import_module_code():
-    # La tienda lee todos los manifiestos; el código de un módulo (api.py y lo suyo) solo se importa si está activo
+    # La tienda lee todos los manifiestos; el código de un módulo (api.py y lo suyo) solo se importa si está activo.
+    # conexiones.py es parte del manifiesto
     out = subprocess.run([sys.executable, "-c", "import sys, app.modules; print(sorted(k for k in sys.modules "
-                          "if k.startswith('app.modules.') and k.count('.') > 2))"],
+                          "if k.startswith('app.modules.') and k.count('.') > 2 and not k.endswith('.conexiones')))"],
                          cwd=MODS.parent.parent, capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]"
 

@@ -10,6 +10,8 @@ import pytest
 from app.modules.medios import subtitulos as S
 from app.connections import CONNECTIONS, ConnectionFailed
 from app.modules.medios.checks import script
+from app.modules.medios.almacen import Almacen
+from app.modules.medios.fichas import Fichas
 from app.modules.medios.opensubtitles import OpenSubtitles, SubsError, a_texto, elegir, hash_video
 from tests.medios_fakes import H1, H2, MB, Reloj, opts
 from tests.test_medios_api import panel  # noqa: F401 — fixture
@@ -243,7 +245,8 @@ class Banco:
         self.nuevo()
 
     def nuevo(self):
-        self.post = S.Post(self.opts, self.data, lambda: self.qb, self.ssh,
+        self.fichas = Fichas(Almacen(self.data))
+        self.post = S.Post(self.opts, self.fichas, lambda: self.qb, self.ssh,
                            OpenSubtitles(self.os.http, *self.claves, clock=self.reloj), clock=self.reloj)
 
     def descarga(self, archivos, h=H1, done=True, pack=None, tipo="movie", perfil="vos", grupo="vo", temporada=None,
@@ -261,7 +264,7 @@ class Banco:
             fs.append(arch(n, 300 if not isinstance(x, str) else 1))
         self.qb.files[h] = (f"/downloads/{carpeta}", fs)
         self.qb.ts.append({"hash": h, "done": done, "state": "uploading" if done else "downloading"})
-        self.post.apuntar({"opcion": {"hash": h, "nombre": "X.1968.1080p", "pack": pack, "grupo": grupo},
+        self.fichas.apuntar({"opcion": {"hash": h, "nombre": "X.1968.1080p", "pack": pack, "grupo": grupo},
                            "titulo": {"id": "tt0063350", "tipo": tipo, "titulo": "Título", "anio": 1968},
                            "temporada": temporada, "episodio": episodio, "perfil": {"id": perfil, "idioma_original": "ja"}})
         return self.dir / carpeta
@@ -271,11 +274,11 @@ class Banco:
         await self.post.tick(self.reloj.t)
         if self.post.tarea:
             await self.post.tarea
-        x = self.post.vista(next(iter(self.post.d)))
+        x = self.fichas.vista(next(iter(self.fichas.d)))
         return x["estado"], x["detalle"]
 
     def estado(self, h=H1):
-        return self.post.vista(h)["estado"]
+        return self.fichas.vista(h)["estado"]
 
 
 async def test_downloads_and_writes_them(tmp_path):
@@ -360,7 +363,7 @@ async def test_without_key_it_only_says_so(tmp_path):
     b = Banco(tmp_path, clave=False)
     b.descarga({"Peli.mkv": JA})
     await b.tick()
-    assert b.estado() == "faltan" and "enciende OpenSubtitles" in b.post.vista(H1)["detalle"] and not b.os.vistas
+    assert b.estado() == "faltan" and "enciende OpenSubtitles" in b.fichas.vista(H1)["detalle"] and not b.os.vistas
 
 
 async def test_pack_stops_at_the_quota_and_goes_on_the_next_day(tmp_path):
@@ -425,7 +428,7 @@ def test_what_is_added_is_followed(panel):  # noqa: F811
     d = panel.get("/api/medios/descargas").json()["titulos"][0]["descargas"][0]
     assert d["subs"] == {"estado": "bajando", "detalle": ""}
     assert panel.post("/api/medios/subtitulos", json={"hash": H1}).status_code == 404  # aún está bajando
-    x = next(h for h in panel.ctx.hooks if hasattr(h, "post")).post.d[H1]
+    x = next(h for h in panel.ctx.hooks if hasattr(h, "post")).fichas.d[H1]
     assert (x["id"], x["temporada"], x["episodio"], x["perfil"], x["grupo"]) == ("tt1748166", 1, 1, "vos", "vo")
 
 
@@ -455,4 +458,4 @@ async def test_wanted_in_spanish_but_it_is_not(tmp_path):
     b.descarga({"A.mkv": [*JA, pista("subtitle", "spa")]}, H1, perfil="doblaje", grupo="castellano", carpeta="a")
     b.descarga({"B.mkv": [pista("video"), pista("audio", "spa")]}, H2, perfil="doblaje", grupo="castellano", carpeta="b")
     await b.tick()
-    assert b.post.d[H1].get("sin_es") and not b.post.d[H2].get("sin_es")
+    assert b.fichas.d[H1].get("sin_es") and not b.fichas.d[H2].get("sin_es")

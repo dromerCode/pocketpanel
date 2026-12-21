@@ -1,4 +1,4 @@
-"""Series que se siguen (data/medios/seguidas.json): de las temporadas elegidas, se descarga solo lo que falte.
+"""Series que se siguen : de las temporadas elegidas, se descarga solo lo que falte.
 
 - Qué temporadas, y si también las que salgan nuevas, se elige al seguirla. También si se quiere lo que ya ha salido o solo
   lo que salga desde entonces.
@@ -7,12 +7,9 @@
   remplaza. Lo elegido a mano no se toca.
 - Si un torrent elegido no sirve o se atasca, se busca otro. Si en 30 días no hay ninguno, se avisa y se deja."""
 import asyncio
-import json
 import logging
-import os
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 log = logging.getLogger("pocketpanel.medios")
 HORA, DIA = 3600, 86400
@@ -38,24 +35,18 @@ class Seguidas:
     """`titulo(id)` da la serie con sus episodios; `tengo(t)`, los que ya están o vienen de camino; `atascados(id)`, los que
     se eligieron solos y no avanzan: [(hash, [(temporada, episodio)])]. `poner(t, temporada, episodios, **más)` manda la mejor
     opción del primero, con los demás que traiga, y devuelve {"nombre", "episodios"}, o None si no hay ninguna que valga."""
-    def __init__(self, data_dir: str, titulo, tengo, atascados, poner, mejorables=None, clock=time.time):
-        self.path = Path(data_dir) / "medios" / "seguidas.json"
+    def __init__(self, almacen, titulo, tengo, atascados, poner, mejorables=None, clock=time.time):
+        self.tabla = almacen.series
         self.titulo, self.tengo, self.atascados, self.poner, self.mejorables, self.clock = titulo, tengo, atascados, poner, mejorables, clock
         self.avisos: list[str] = []
         self.tarea: asyncio.Task | None = None
-        try:
-            self.d = {k: v for k, v in json.loads(self.path.read_text()).items() if isinstance(v, dict) and "temporadas" in v}
-        except (OSError, ValueError, AttributeError):
-            self.d = {}
+        self.d = {k: v for k, v in self.tabla.cargar().items() if "temporadas" in v}
         for s in self.d.values():
             if "emision" not in s:  # de antes de saberlo: se mira al arrancar
                 s["cuando"] = 0
 
     def guardar(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.d, ensure_ascii=False, indent=1))
-        os.replace(tmp, self.path)
+        self.tabla.guardar(self.d)
 
     def seguir(self, t: dict, temporadas: list[int], nuevas: bool, idioma: str, faltan: bool, como: dict | None = None,
                omitidos: list | None = None) -> None:

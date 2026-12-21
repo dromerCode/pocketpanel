@@ -1,6 +1,7 @@
 """Los avisos de las descargas y lo que puede bajar cada persona del bot (app/modules/medios/avisos.py)."""
 import pytest
 
+from app.modules.medios.almacen import Almacen
 from app.modules.medios.avisos import GB, Avisos, SinHueco, ocupa
 from app.telegram import TelegramError
 from tests.medios_fakes import Reloj, opts
@@ -49,7 +50,7 @@ class Tg:
 class Banco:
     def __init__(self, tmp_path, **kw):
         self.post, self.tg, self.reloj = Post(), Tg(), Reloj()
-        self.nuevo = lambda: Avisos(opts(telegram=True, **kw), str(tmp_path), self.post, self.tg, clock=self.reloj)
+        self.nuevo = lambda: Avisos(opts(telegram=True, **kw), Almacen(str(tmp_path)), self.post, self.tg, clock=self.reloj)
         self.a = self.nuevo()
 
     def baja(self, h, ep=None, **kw):

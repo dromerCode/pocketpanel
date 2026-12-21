@@ -1,26 +1,24 @@
-"""Lo que se avisa de cada descarga y lo que puede bajar cada persona del bot (data/medios/avisos.json).
+"""Lo que se avisa de cada descarga y lo que puede bajar cada persona del bot .
 
 De cada título hay un solo mensaje de Telegram mientras baja. Editarlo no suena, así que eso se deja para los cambios sin
 importancia: al terminar se borra y se manda otro. El dueño recibe lo de todos; los demás, solo cuando acaba lo que pidieron.
-Se mira todo en las fichas de subtitulos.Post: quien manda una descarga no tiene que avisar a nadie."""
+Se mira todo en las fichas (fichas.py): quien manda una descarga no tiene que avisar a nadie."""
 import asyncio
 import html
 import json
 import logging
-import os
 import time
 from collections import deque
 from contextvars import ContextVar
-from pathlib import Path
 
 from ...base.downloads.downloads import DownloadsError
 from ...telegram import TelegramError
+from .fichas import FUERA
 from .seguidas import etiqueta
 
 log = logging.getLogger("pocketpanel.medios")
 SEMANA = 7 * 86400
 GB = 1024 ** 3
-FUERA = ("quitado", "descartado")
 COMO = (("✅", "listo"), ("⬇", "descargando"), ("⏸", "parado"))
 # Quién pide lo que se está haciendo, {"id", "nombre"}: None si es el dueño o el panel. Lo hereda la tarea que se lance
 QUIEN: ContextVar[dict | None] = ContextVar("quien", default=None)
@@ -53,25 +51,21 @@ def ocupa(x: dict, quiere: list | None) -> int:
 
 
 class Avisos:
-    def __init__(self, opts: dict, data_dir: str, post, tg, push_fin: bool = True, clock=time.time):
+    def __init__(self, opts: dict, almacen, fichas, tg, push_fin: bool = True, clock=time.time):
         """`push_fin`: si el push de «terminada» es cosa de aquí (no, si ya lo manda Descargas)."""
-        self.opts, self.post, self.tg, self.push_fin, self.clock = opts, post, tg, push_fin, clock
-        self.path = Path(data_dir) / "medios" / "avisos.json"
+        self.opts, self.almacen, self.fichas, self.tg, self.push_fin, self.clock = opts, almacen, fichas, tg, push_fin, clock
         self.cola: deque = deque(maxlen=200)  # (grupo o None, chat, texto, "manda" | "edita" | "borra")
         self.tarea: asyncio.Task | None = None
         try:
-            d = json.loads(self.path.read_text())
+            d = almacen.leer("avisos")
             self.grupos, self.usos = list(d["grupos"]), dict(d["usos"])
             for g, *resto in d.get("cola", []):  # lo que no llegó a salir, con su grupo si sigue abierto
                 self.cola.append((next((x for x in self.grupos if x == g), g), *resto))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError):
             self.grupos, self.usos = [], {}
 
     def guardar(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"grupos": self.grupos, "usos": self.usos, "cola": list(self.cola)}, ensure_ascii=False))
-        os.replace(tmp, self.path)
+        self.almacen.poner("avisos", {"grupos": self.grupos, "usos": self.usos, "cola": list(self.cola)})
 
     # ---------- lo que puede bajar cada uno ----------
 
@@ -115,12 +109,12 @@ class Avisos:
         for quien, us in self.usos.items():
             ultimos = {u["hash"]: u for u in us}
             for u in us:
-                x = self.post.d.get(u["hash"])
+                x = self.fichas.d.get(u["hash"])
                 if ultimos[u["hash"]] is not u or (not x or x.get("de") != quien) and u["cuando"] < self.clock() - 600:
                     u["medido"] = True  # lo ha vuelto a pedir, o ya no hay ficha: se queda en lo que se sabía
                 elif x and x.get("de") == quien:
                     fuera = x["estado"] in FUERA and not hecho(x)
-                    u["bytes"], u["medido"] = 0 if fuera else x.get("bytes", u["bytes"]), fuera or hecho(x) or "bytes" in x
+                    u["bytes"], u["medido"] = 0 if fuera else u["bytes"] if x.get("bytes") is None else x["bytes"], fuera or hecho(x) or x.get("bytes") is not None
         return json.dumps(self.usos) != antes
 
     # ---------- los mensajes ----------
@@ -148,7 +142,7 @@ class Avisos:
         yo = self.tg.chat if self.tg and self.tg.listo and self.opts["telegram"] else None
         if yo:
             self.cola.extend((None, yo, html.escape(t, quote=False), "manda") for t in otros)
-        nuevas = [(h, x) for h, x in self.post.d.items() if x.get("avisa", x["estado"] == "bajando" and not x.get("terminado"))]
+        nuevas = [(h, x) for h, x in self.fichas.d.items() if x.get("avisa", x["estado"] == "bajando" and not x.get("terminado"))]
         for h, x in nuevas:
             g = next((g for g in self.grupos if g["id"] == x["id"] and g["de"] == x.get("de")), None)
             if not g and x.get("mejora"):  # ya se dijo que el capítulo estaba: que mejore no se cuenta
@@ -162,7 +156,7 @@ class Avisos:
             g["suena"] = g.get("suena") or x.get("avisa") is True and x.get("auto") and not x.get("pedido") and not x.get("sustituye")
             x["avisa"] = False
         for g in list(self.grupos):
-            xs = [x for h in g["hashes"] if (x := self.post.d.get(h)) and (x["estado"] not in FUERA or hecho(x))]
+            xs = [x for h in g["hashes"] if (x := self.fichas.d.get(h)) and (x["estado"] not in FUERA or hecho(x))]
             listos = sum(map(hecho, xs))
             siguen = any(not hecho(x) and (x.get("auto") or not x.get("parado")) for x in xs)
             texto = self._texto(g, xs, False) if xs else ""
@@ -187,7 +181,7 @@ class Avisos:
             if yo and g["de"] in self.tg.usuarios and g["de"] != yo and acaba:
                 self.cola.append((g, g["de"], texto, "manda"))
         if nuevas:
-            self.post.guardar()
+            self.fichas.guardar()
         if cambia or nuevas:
             self.guardar()
         if self.cola and (self.tarea is None or self.tarea.done()):

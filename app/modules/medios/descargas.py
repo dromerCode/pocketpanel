@@ -1,11 +1,8 @@
 """Mandar una opción a qBittorrent, con las carpetas como las espera Jellyfin. La conexión es la del panel (Descargas)."""
-import json
-import os
 import posixpath
 import re
 import secrets
 import time
-from pathlib import Path
 
 from ...base.downloads.downloads import DownloadsError, make_magnet
 
@@ -48,20 +45,14 @@ def parece_anime(t: dict, info: dict | None) -> bool | None:
 
 
 class Carpetas:
-    """Los títulos a los que se les ha elegido la carpeta a mano (data/medios/carpetas.json): {id: si va con el anime}."""
-    def __init__(self, data_dir: str):
-        self.path = Path(data_dir) / "medios" / "carpetas.json"
-        try:
-            self.d = {k: v for k, v in json.loads(self.path.read_text()).items() if isinstance(v, bool)}
-        except (OSError, ValueError, AttributeError):
-            self.d = {}
+    """Los títulos a los que se les ha elegido la carpeta a mano: {id: si va con el anime}."""
+    def __init__(self, almacen):
+        self.almacen = almacen
+        self.d = {k: v for k, v in almacen.leer("carpetas").items() if isinstance(v, bool)}
 
     def poner(self, iid: str, anime: bool) -> None:
         self.d[iid] = anime
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.d))
-        os.replace(tmp, self.path)
+        self.almacen.poner("carpetas", self.d)
 
 
 class Opciones:

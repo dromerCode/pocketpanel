@@ -161,7 +161,7 @@ class Casa:
     async def sin_cache(self):
         """Los proveedores y el catálogo se preguntan cada vez: aquí pasan días en un momento."""
         self.hook.pool._cache.clear()
-        self.s.titulo.__closure__[0].cell_contents._cache.clear()
+        self.hook.cine._cache.clear()
 
     def meta(self):
         f = {k: datetime.fromtimestamp(self.base + d * DIA, timezone.utc).isoformat() for k, d in self.fechas.items()}
@@ -187,6 +187,12 @@ class Casa:
     def seguir(self, estado=200, **b):
         r = self.p.put(f"/api/medios/seguidas/{IID}", json={"temporadas": [6], "nuevas": False, "faltan": True, **b})
         assert r.status_code == estado, r.text
+        self.p.portal.call(self._acaba)
+
+    async def _acaba(self):
+        """Seguir una serie la mira ya, por detrás: que termine antes de que el test mueva el reloj."""
+        if self.s.tarea:
+            await self.s.tarea
 
     def tengo(self, *eps):
         for s, e in eps:
@@ -518,7 +524,7 @@ def test_not_improved_after_a_week_nor_if_picked_by_hand(casa):
     casa.tengo((6, 1), (6, 2), (6, 3))
     casa.seguir()
     casa.pasa(DIA + HORA)
-    casa.g.post.d["c" * 40]["pedido"] = True
+    casa.g.fichas.d["c" * 40]["pedido"] = True
     for h in "ac":
         casa.qb.baja(h * 40)
     casa.ofrece("b", "[B] Mi Serie - S06E04 [1080p]", ["B4.S06E04.mkv"], [(6, 4)], 90)
@@ -718,9 +724,9 @@ def test_a_guest_does_not_take_over_what_is_there(casa):
             return (await contesta({"id": quien, "nombre": "Ana"}, None, boton))["texto"]
         return casa.p.portal.call(f)
     assert "Añadido" in pide("8", 1)
-    antes = dict(casa.g.post.d[a])
+    antes = dict(casa.g.fichas.d[a])
     assert "ya está en el servidor" in pide("9", 2) and "ya está en el servidor" in pide("8", 1)
-    assert casa.g.post.d[a] == antes and len(casa.hook.avisos.usos["8"]) == 1 and not casa.hook.avisos.usos["9"]
+    assert casa.g.fichas.d[a] == antes and len(casa.hook.avisos.usos["8"]) == 1 and not casa.hook.avisos.usos["9"]
     assert "Añadido" in pide("8", 2)  # otro capítulo de su mismo pack, sí
 
 
@@ -761,9 +767,9 @@ def test_never_over_another_file(casa):
     casa.pasa()
     casa.qb.baja(a)
     casa.pasa(60)
-    assert casa.bajando["a"] == ["a.S06E04.mkv"] and casa.hook.post.d[a]["nombrar"]
+    assert casa.bajando["a"] == ["a.S06E04.mkv"] and casa.hook.fichas.d[a]["nombrar"]
     casa.pasa(INSISTIR + 1)
-    assert casa.bajando["a"] == ["a.S06E04.mkv"] and not casa.hook.post.d[a]["nombrar"]
+    assert casa.bajando["a"] == ["a.S06E04.mkv"] and not casa.hook.fichas.d[a]["nombrar"]
 
 
 def anime(casa, **ficha):
@@ -785,7 +791,7 @@ def test_anime_goes_to_its_folder(casa):
     assert f.exists()
     # Se cambia de idea: lo que hay se va con ella, y los subtítulos que se le añadieron también
     f.with_suffix(".es.srt").write_text("x")
-    casa.hook.post.d[a]["videos"] = {suyo(4): "bajados"}
+    casa.hook.fichas.d[a]["videos"] = {suyo(4): "bajados"}
     u = f"/api/medios/carpeta/series/{IID}"
     assert bot(casa.p).put(u, json={"anime": False}).status_code == 403 and casa.p.put(u, json={"anime": 1}).status_code == 400
     assert casa.p.put(u, json={"anime": False}).json() == {"carpeta": {"anime": False, "nombres": ["Series", "Anime"]}, "movidas": 1}
@@ -877,7 +883,7 @@ def test_if_it_is_not_in_spanish_another_is_looked_for(casa):
     casa.ofrece("c", "Mi Serie 1080p WEB", ["c.S06E05.mkv"], [(6, 5)], 90, idioma=SUBS)
     casa.pasa(HORA + 1)
     assert set(casa.bajando) == {"a"}  # lo de las banderas no lo arregla: no se cambia
-    casa.g.post.d[a]["sin_es"] = True  # lo que dice ffprobe al terminar
+    casa.g.fichas.d[a]["sin_es"] = True  # lo que dice ffprobe al terminar
     casa.pasa(DIA / 2)
     assert set(casa.bajando) == {"a"}  # no hay otro en español: se queda
     b = casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.605]", ["b.S06E05.mkv"], [(6, 5)], 3, idioma=" 🇪🇸")
@@ -899,7 +905,7 @@ def test_dual_is_not_spanish_and_old_ones_are_fixed_too(casa):
     casa.qb.baja(a)
     casa.pasa(60)
     assert opciones(casa, 5)["opciones"][0]["dudoso"]
-    casa.g.post.d[a]["sin_es"] = True  # ffprobe: portugués e inglés
+    casa.g.fichas.d[a]["sin_es"] = True  # ffprobe: portugués e inglés
     casa.ofrece("b", "Mi Serie [HDTV 720p][Cap.605]", ["b.S06E05.mkv"], [(6, 5)], 3, idioma=" 🇪🇸")
     casa.pasa(DIA / 2)
     assert set(casa.bajando) == {"a", "b"}
@@ -922,7 +928,7 @@ def test_one_asked_by_hand_that_nobody_shares_is_changed_for_one_alike(casa):
     assert set(casa.bajando) == {"a", "c"}  # el de la misma calidad, no el de más seeds
     casa.qb.baja("c" * 40, 0.1)
     casa.pasa(60)
-    assert set(casa.bajando) == {"c"} and not casa.g.post.d["c" * 40].get("auto")
+    assert set(casa.bajando) == {"c"} and not casa.g.fichas.d["c" * 40].get("auto")
     assert "a" not in [o["hash"][0] for o in opciones(casa, 4)["opciones"]]  # ese ya no se enseña
 
 
