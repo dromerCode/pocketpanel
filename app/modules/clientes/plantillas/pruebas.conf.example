@@ -1,0 +1,4 @@
+# Proyectos en desarrollo (servidos desde casa). Lo mantiene pruebas.sh (panel › Clientes › En desarrollo):
+# no hace falta escribirlo a mano. Copia este archivo a pruebas.conf o deja que pruebas.sh lo cree.
+# nombre    | repo                     | tipo   | puerto | rama            | dominio                     | datos | ruta | extras (opcional: más dominios)
+# tienda    | usuario/tienda           | docker | 9081   | nueva-portada   | tienda-test.example.com     | si    | /
