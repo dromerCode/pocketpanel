@@ -43,15 +43,26 @@ def test_every_widget_has_icon_and_one_line():
     assert len(re.findall(r'class="w" data-w="', html)) == len(re.findall(r'data-icon="[^"]+" data-desc="[^"]{5,70}"', html)) > 5
 
 
+@pytest.mark.parametrize("name", MODULES)
+def test_form_helpers_include_the_defaults(name):
+    """Lo que se ofrece para elegir es del tipo de la opción y trae marcado lo que viene de serie."""
+    for f in REGISTRY[name].fields:
+        if "options" in f:
+            valores = [v for v, _ in f["options"]]
+            assert f["type"] in ("int", "list"), f["key"]
+            assert set(f["default"] if f["type"] == "list" else [f["default"]]) <= set(valores), f["key"]
+
+
 def test_every_folder_is_registered():
     folders = {p.name for p in MODS.iterdir() if (p / "__init__.py").is_file()}
     assert folders == set(MODULES)
 
 
 def test_manifests_dont_import_module_code():
-    # La tienda lee todos los manifiestos; el código de un módulo (api.py y lo suyo) solo se importa si está activo
+    # La tienda lee todos los manifiestos; el código de un módulo (api.py y lo suyo) solo se importa si está activo.
+    # conexiones.py es parte del manifiesto
     out = subprocess.run([sys.executable, "-c", "import sys, app.modules; print(sorted(k for k in sys.modules "
-                          "if k.startswith('app.modules.') and k.count('.') > 2))"],
+                          "if k.startswith('app.modules.') and k.count('.') > 2 and not k.endswith('.conexiones')))"],
                          cwd=MODS.parent.parent, capture_output=True, text=True, check=True).stdout
     assert out.strip() == "[]"
 

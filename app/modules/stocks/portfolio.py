@@ -5,7 +5,6 @@ import logging
 import re
 from datetime import datetime, timezone
 
-import httpx
 
 from ...monitor import due_daily
 from . import engine as E
@@ -47,12 +46,11 @@ def ticker_of(t: str) -> str:
 
 
 class Stocks:
-    def __init__(self, opts: dict, data_dir: str, secrets: dict, yahoo: Yahoo | None = None, http=None, tz=None):
+    def __init__(self, opts: dict, data_dir: str, telegram=None, yahoo: Yahoo | None = None, tz=None):
         self.opts, self.tz = opts, tz
         self.store = Store(data_dir)
         self.y = yahoo or Yahoo()
-        self.http = http or httpx.AsyncClient(timeout=30)
-        self.token = secrets.get("telegram_token") or ""
+        self.telegram = telegram if telegram and telegram.listo and opts.get("telegram", True) else None
         self.lock = asyncio.Lock()   # una compra/venta a la vez: los JSON se leen y reescriben enteros
         self._digest_day = None
 
@@ -588,16 +586,11 @@ class Stocks:
 
     # ---------- Avisos ----------
 
-    async def _telegram(self, method: str, **kw) -> None:
-        r = await self.http.post(f"https://api.telegram.org/bot{self.token}/{method}", **kw)
-        if r.status_code != 200:
-            raise RuntimeError(f"Telegram {method}: HTTP {r.status_code} {r.text[:200]}")
-
     async def notify(self, caption: str, ticker: str | None = None, zone=None, entry=None) -> None:
         """Mensaje a Telegram, con la gráfica del último mes si se puede. Sin Telegram configurado no hace nada."""
-        chat = str(self.opts.get("telegram_chat") or "").strip()
-        if not (self.token and chat):
+        if not self.telegram:
             return
+        chat = self.telegram.chat
         png = None
         if ticker:
             try:
@@ -607,12 +600,12 @@ class Stocks:
                 log.warning("gráfica de %s: %s", ticker, e)
         if png:
             try:
-                await self._telegram("sendPhoto", data={"chat_id": chat, "caption": caption[:1000], "parse_mode": "HTML"},
+                await self.telegram.call("sendPhoto", data={"chat_id": chat, "caption": caption[:1000], "parse_mode": "HTML"},
                                      files={"photo": ("chart.png", png, "image/png")})
                 return
             except Exception as e:  # noqa: BLE001
                 log.warning("foto a Telegram: %s", e)
-        await self._telegram("sendMessage", json={"chat_id": chat, "text": caption, "parse_mode": "HTML"})
+        await self.telegram.call("sendMessage", json={"chat_id": chat, "text": caption, "parse_mode": "HTML"})
 
     @staticmethod
     def caption(t: str, rec: dict, m: dict) -> str:

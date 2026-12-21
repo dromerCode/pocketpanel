@@ -3,7 +3,7 @@ sola vez en Ajustes → Conexiones y al alcance de cualquier parte o módulo: `c
 
 Lo que no es secreto va en config.yml (`connections:`) y lo secreto en data/secrets.json, en una sección con el nombre de
 la conexión; nunca sale por la API. Cada parte o módulo declara las suyas en su manifiesto (`connections=`, y en `uses=` las
-de otros que usa); aquí solo está la de Nginx Proxy Manager, que es del núcleo. Las rutas (solo con el PIN: una clave
+de otros que usa); aquí solo están las del núcleo: Nginx Proxy Manager y Telegram. Las rutas (solo con el PIN: una clave
 de API que pudiera cambiar una dirección se llevaría la contraseña guardada) están al final."""
 import re
 
@@ -23,12 +23,30 @@ async def _find_npm(env) -> dict:
     return {"api": {"value": url, "why": c.where(81)}} if c and (url := c.url(81)) else {}
 
 
+async def _telegram(v: dict, http) -> None:
+    from .telegram import Telegram, TelegramError
+    t = Telegram(v["token"], v["chat"], http)
+    try:
+        await t.call("getMe")
+    except TelegramError as e:
+        raise ConnectionFailed("no acepta el token: ¿está bien copiado?" if e.codigo in (401, 404) else str(e)) from None
+    try:
+        await t.call("getChat", json={"chat_id": t.chat})
+    except TelegramError:
+        raise ConnectionFailed("el token va, pero no encuentra ese chat: escríbele algo al bot y revisa el ID") from None
+
+
 CORE = {
     "npm": Connection(
         "⇄", "Nginx Proxy Manager", "Crear y cambiar direcciones públicas con HTTPS.",
         [field("api", "Dirección", default=DEFAULT_API, help="La de su página de administración"),
          field("email", "Correo"), field("pass", "Contraseña", "secret")],
         None, _find_npm, ("email", "pass")),  # su cuenta la lleva app/npm.py
+    "telegram": Connection(
+        "✈", "Telegram", "Tu bot: manda los avisos y contesta a lo que le escribas. Cada módulo tiene su interruptor.",
+        [field("token", "Token del bot", "secret", "El que te da @BotFather. Que no lo esté usando otro programa"),
+         field("chat", "Tu ID de Telegram", help="Un número; @userinfobot te lo dice. Antes, escríbele algo a tu bot")],
+        _telegram, None, ("token", "chat")),
 }
 
 
@@ -51,7 +69,9 @@ CONNECTIONS = _all()
 def used_by(name: str) -> str:
     """«Archivos, Bolsa y Clientes»: quién la usa."""
     ts = [m.title for m in PARTS.values() if name in m.connections or name in m.uses]
-    return " y ".join([", ".join(ts[:-1]), ts[-1]] if len(ts) > 1 else ts)
+    if len(ts) < 2:
+        return "".join(ts)
+    return f"{', '.join(ts[:-1])} {'e' if re.match('h?i', ts[-1], re.I) else 'y'} {ts[-1]}"
 
 
 def parse(raw) -> dict:

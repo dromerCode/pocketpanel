@@ -42,6 +42,12 @@ def hidden(tmp_path) -> dict:
     return {w["id"]: w["hidden"] for w in load_layout(str(tmp_path / "data"))["widgets"]}
 
 
+def test_a_half_written_connection_keeps_the_old_address(tmp_path):
+    cfg = load(tmp_path, OLD + "connections:\n  qbittorrent: {web: 'http://qb.example'}\n")
+    assert cfg.conn("qbittorrent")["url"] == "http://127.0.0.1:8080" and cfg.conn("qbittorrent")["web"] == "http://qb.example"
+    assert (tmp_path / "config.yml.bak-conexiones").stat().st_mode == (tmp_path / "config.yml").stat().st_mode
+
+
 # --- de módulos a partes fijas ------------------------------------------------------------------------------------
 
 def test_old_config_is_moved_once(tmp_path):
@@ -145,7 +151,7 @@ def test_save_keeps_secrets_out_of_config_and_api(tmp_path):
 def test_state_of_each(tmp_path):
     c, _, _ = make(tmp_path, "connections: {sonarr: {url: 'http://s'}}\n")
     st = {x["name"]: x["connected"] for x in c.get("/api/connections").json()}
-    assert st == {"qbittorrent": False, "sonarr": False, "radarr": False, "npm": False, "ntfy": True}  # a Sonarr le falta la clave
+    assert st == {"qbittorrent": False, "sonarr": False, "radarr": False, "npm": False, "telegram": False, "ntfy": True}  # a Sonarr le falta la clave
 
 
 @pytest.mark.parametrize("name, values, code", [
@@ -233,4 +239,4 @@ def test_each_part_brings_its_own():
     from app.connections import used_by
     from app.modules import PARTS
     assert {"qbittorrent", "sonarr", "radarr"} <= set(PARTS["downloads"].connections)
-    assert used_by("npm") == "Archivos y Clientes" and "Descargas" in used_by("qbittorrent") and used_by("ntfy") == "ntfy"
+    assert used_by("npm") == "Archivos y Clientes" and used_by("telegram") == "Bolsa" and "Descargas" in used_by("qbittorrent") and used_by("ntfy") == "ntfy"

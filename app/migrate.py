@@ -24,6 +24,7 @@ def rewrite(path: Path, data_dir: str, what: str, change) -> None:
     except OSError:
         bak = Path(data_dir) / bak.name
         bak.write_text(text)
+    bak.chmod(path.stat().st_mode & 0o777)  # la copia no la lee nadie que no pudiera leer el original
     with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero
         fh.write(buf.getvalue())
     log.info("config.yml: actualizado al formato nuevo (copia en %s)", bak)
@@ -64,7 +65,7 @@ def base_parts(path: Path, raw: dict, data_dir: str) -> dict:
         top["updates_at"] = old["updates"]["check_at"]
     top = {k: v for k, v in top.items() if k not in raw}
     given = raw.get("connections") if isinstance(raw.get("connections"), dict) else {}
-    conns = {**conns, **given}
+    conns = {**conns, **{k: {**conns.get(k, {}), **v} if isinstance(v, dict) else v for k, v in given.items()}}
     out = {**raw, **top, "modules": {k: v for k, v in mods.items() if k not in WERE_MODULES}}
     if conns:
         out["connections"] = conns
@@ -94,6 +95,43 @@ def base_parts(path: Path, raw: dict, data_dir: str) -> dict:
         if new:
             save_layout(data_dir, items + new)
         rewrite(path, data_dir, "conexiones", change)
+    except Exception as e:  # noqa: BLE001 — sin poder escribir, vale solo en memoria
+        log.warning("config.yml: no se pudo pasar al formato nuevo (%s: %s); vale solo en memoria", type(e).__name__, e)
+    return out
+
+
+def telegram_bot(path: Path, raw: dict, data_dir: str) -> dict:
+    """El bot de Telegram era de Bolsa y ahora es una conexión del panel: su chat y su token pasan a `connections`."""
+    from .secrets import load_secrets, save_secrets
+    mods = raw.get("modules")
+    old = mods.get("stocks") if isinstance(mods, dict) else None
+    if not isinstance(old, dict) or "telegram_chat" not in old:
+        return raw
+    conns = raw.get("connections") if isinstance(raw.get("connections"), dict) else {}
+    chat = str(old["telegram_chat"] or "").strip()
+    new = {**conns, "telegram": {"chat": chat}} if chat and "telegram" not in conns else conns
+    out = {**raw, "modules": {**mods, "stocks": {k: v for k, v in old.items() if k != "telegram_chat"}}}
+    if new:
+        out["connections"] = new
+
+    def change(data) -> None:
+        from .config import yaml_safe
+        data["modules"]["stocks"].pop("telegram_chat", None)
+        if new is conns:
+            return
+        if isinstance(data.get("connections"), dict):
+            data["connections"]["telegram"] = yaml_safe(new["telegram"])
+        elif "connections" in data:
+            data["connections"] = yaml_safe(new)
+        else:
+            data.insert(list(data).index("modules"), "connections", yaml_safe(new))
+    try:
+        token = (load_secrets(data_dir).get("stocks") or {}).get("telegram_token")
+        if token:
+            if not (load_secrets(data_dir).get("telegram") or {}).get("token"):
+                save_secrets(data_dir, "telegram", {"token": token})
+            save_secrets(data_dir, "stocks", {}, clear={"telegram_token"})
+        rewrite(path, data_dir, "telegram", change)
     except Exception as e:  # noqa: BLE001 — sin poder escribir, vale solo en memoria
         log.warning("config.yml: no se pudo pasar al formato nuevo (%s: %s); vale solo en memoria", type(e).__name__, e)
     return out
