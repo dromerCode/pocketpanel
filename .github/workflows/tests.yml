@@ -15,6 +15,7 @@ jobs:
         with:
           python-version: "3.12"  # la de la imagen (Dockerfile)
           cache: pip
+          cache-dependency-path: requirements*.txt
       - run: sudo apt-get update && sudo apt-get install -y sqlite3
-      - run: pip install -r requirements.txt pytest pytest-asyncio pytest-xdist
+      - run: pip install -r requirements-dev.txt
       - run: pytest -q -n auto

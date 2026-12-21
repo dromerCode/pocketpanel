@@ -1,0 +1,5 @@
+# Para pasar los tests (también en .github/workflows/tests.yml): pip install -r requirements-dev.txt
+-r requirements.txt
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-xdist==3.9.0

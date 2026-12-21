@@ -243,7 +243,7 @@ How it works and why (`app/apikeys.py`):
 ## Development
 
 ```sh
-python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest-asyncio
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest
 ```
 
