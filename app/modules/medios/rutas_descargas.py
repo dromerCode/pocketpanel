@@ -93,7 +93,7 @@ def montar(r, m) -> SimpleNamespace:
                                    "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
         for s in m.seguidas.vista():
             v = out.setdefault(s["id"], {"id": s["id"], "tipo": "series", "titulo": s["titulo"], "anio": None, "poster": portada(s), "descargas": []})
-            v["siguiendo"] = {c: s[c] for c in ("idioma", "temporadas", "nuevas", "proximo", "buscando", "como")}
+            v["siguiendo"] = {c: s.get(c) for c in ("idioma", "temporadas", "nuevas", "proximo", "buscando", "como", "prefs")}
         # Primero lo que baja, luego lo que se sigue, luego lo demás (lo último añadido, antes)
         return {"idiomas": m.opts["idiomas"], "titulos": sorted(out.values(), key=lambda v: 0 if any(not d["done"] for d in v["descargas"]) else 1 if v["siguiendo"] else 2)}
 
