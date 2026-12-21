@@ -2,94 +2,20 @@
 sola vez en Ajustes → Conexiones y al alcance de cualquier parte o módulo: `ctx.cfg.conn("qbittorrent")`.
 
 Lo que no es secreto va en config.yml (`connections:`) y lo secreto en data/secrets.json, en una sección con el nombre de
-la conexión; nunca sale por la API. Añadir una es añadir una entrada a CONNECTIONS. Las rutas (solo con el PIN: una clave
+la conexión; nunca sale por la API. Cada parte o módulo declara las suyas en su manifiesto (`connections=`, y en `uses=` las
+de otros que usa); aquí solo está la de Nginx Proxy Manager, que es del núcleo. Las rutas (solo con el PIN: una clave
 de API que pudiera cambiar una dirección se llevaría la contraseña guardada) están al final."""
 import re
-from dataclasses import dataclass
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from . import auth
 from .core import json_body
-from .module import field
+from .module import Connection, ConnectionFailed, field
+from .modules import PARTS
 from .npm import DEFAULT_API, NPMError
 from .secrets import load_secrets, save_secrets
-
-
-class ConnectionFailed(Exception):
-    """Por qué no conecta, para enseñárselo al usuario (sin claves)."""
-
-
-@dataclass(frozen=True)
-class Connection:
-    icon: str
-    title: str
-    desc: str
-    used_by: str
-    fields: list
-    check: object             # async (valores, http): no devuelve nada; ConnectionFailed si no conecta
-    suggest: object = None    # async (env) -> {campo: {"value", "why"}}, ver app/suggest.py
-    needs: tuple = ("url",)   # sin esto está sin conectar
-    optional: bool = False    # funciona sin poner nada (ntfy.sh)
-
-    def secret_keys(self) -> set:
-        return {f["key"] for f in self.fields if f["type"] == "secret"}
-
-    def defaults(self) -> dict:
-        return {f["key"]: f["default"] for f in self.fields if f["type"] != "secret"}
-
-
-async def _qbittorrent(v: dict, http) -> None:
-    from .base.downloads.downloads import DownloadsError, QBit
-    try:
-        await QBit(v["url"], v.get("user") or "", v.get("pass") or "", http=http).torrents()
-    except DownloadsError as e:
-        raise ConnectionFailed(str(e)) from None
-
-
-def _arr(kind: str):
-    async def check(v: dict, http) -> None:
-        from .base.downloads.downloads import Arr, DownloadsError
-        try:
-            await Arr(kind, v["url"], v.get("key") or "", http=http).health()
-        except DownloadsError as e:
-            raise ConnectionFailed(str(e)) from None
-    return check
-
-
-async def _ntfy(v: dict, http) -> None:
-    server = v["server"].strip().rstrip("/")
-    try:
-        r = await http.get(f"{server}/v1/health")
-        if r.status_code != 200 or r.json().get("healthy") is not True:
-            raise ConnectionFailed(f"{server} respondió {r.status_code}")
-        if v.get("token"):
-            r = await http.get(f"{server}/v1/account", headers={"Authorization": f"Bearer {v['token']}"})
-            if r.status_code != 200:
-                raise ConnectionFailed(f"no acepta el token (respondió {r.status_code})")
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError, AttributeError) as e:
-        raise ConnectionFailed(f"{server} no responde como ntfy ({type(e).__name__})") from None
-
-
-KEY_RE = re.compile(r"<ApiKey>([0-9A-Za-z]{20,64})</ApiKey>")
-
-
-async def _find_qbittorrent(env) -> dict:
-    c = await env.find("qbittorrent")
-    return {"url": {"value": url, "why": c.where(8080)}} if c and (url := c.url(8080)) else {}
-
-
-def _find_arr(kind: str, port: int):
-    async def suggest(env) -> dict:
-        c = await env.find(kind)
-        if not c or not (url := c.url(port)):
-            return {}
-        out = {"url": {"value": url, "why": c.where(port)}}
-        if (conf := c.mounts.get("/config")) and (m := KEY_RE.search(await env.read(f"{conf}/config.xml"))):
-            out["key"] = {"value": m[1], "why": f"de {conf}/config.xml"}
-        return out
-    return suggest
 
 
 async def _find_npm(env) -> dict:
@@ -97,35 +23,35 @@ async def _find_npm(env) -> dict:
     return {"api": {"value": url, "why": c.where(81)}} if c and (url := c.url(81)) else {}
 
 
-CONNECTIONS = {
-    "qbittorrent": Connection(
-        "↓", "qBittorrent", "Ver las descargas, pausarlas y añadir otras.", "Descargas",
-        [field("url", "Dirección", help="p. ej. http://127.0.0.1:8080"),
-         field("user", "Usuario", "secret"), field("pass", "Contraseña", "secret"),
-         field("web", "Dirección para abrirlo en el navegador",
-               help="Vacío: la misma, con el nombre por el que entras al panel si está en este servidor")],
-        _qbittorrent, _find_qbittorrent),
-    "sonarr": Connection(
-        "S", "Sonarr", "La cola de series y los próximos estrenos.", "Descargas",
-        [field("url", "Dirección", help="p. ej. http://127.0.0.1:8989"),
-         field("key", "API key", "secret", "Sonarr → Settings → General")],
-        _arr("sonarr"), _find_arr("sonarr", 8989), ("url", "key")),
-    "radarr": Connection(
-        "R", "Radarr", "La cola de películas y los próximos estrenos.", "Descargas",
-        [field("url", "Dirección", help="p. ej. http://127.0.0.1:7878"),
-         field("key", "API key", "secret", "Radarr → Settings → General")],
-        _arr("radarr"), _find_arr("radarr", 7878), ("url", "key")),
+CORE = {
     "npm": Connection(
-        "⇄", "Nginx Proxy Manager", "Crear y cambiar direcciones públicas con HTTPS.", "Archivos (compartir) y Clientes",
+        "⇄", "Nginx Proxy Manager", "Crear y cambiar direcciones públicas con HTTPS.",
         [field("api", "Dirección", default=DEFAULT_API, help="La de su página de administración"),
          field("email", "Correo"), field("pass", "Contraseña", "secret")],
         None, _find_npm, ("email", "pass")),  # su cuenta la lleva app/npm.py
-    "ntfy": Connection(
-        "✉", "ntfy", "Solo si usas tu propio servidor o temas protegidos: con ntfy.sh no hace falta nada.", "ntfy",
-        [field("server", "Servidor", default="https://ntfy.sh"),
-         field("token", "Token de acceso", "secret", "Solo si tus temas están protegidos (tk_…)")],
-        _ntfy, None, ("server",), optional=True),
 }
+
+
+def _all() -> dict[str, Connection]:
+    out = dict(CORE)
+    for part, m in PARTS.items():
+        for name, c in m.connections.items():
+            if name in out:
+                raise RuntimeError(f"{part}: la conexión {name!r} ya la trae otra parte")
+            out[name] = c
+    for part, m in PARTS.items():
+        if unknown := set(m.uses) - set(out):
+            raise RuntimeError(f"{part}: uses={sorted(unknown)[0]!r} no existe")
+    return out
+
+
+CONNECTIONS = _all()
+
+
+def used_by(name: str) -> str:
+    """«Archivos, Bolsa y Clientes»: quién la usa."""
+    ts = [m.title for m in PARTS.values() if name in m.connections or name in m.uses]
+    return " y ".join([", ".join(ts[:-1]), ts[-1]] if len(ts) > 1 else ts)
 
 
 def parse(raw) -> dict:
@@ -191,7 +117,7 @@ def setup(ctx, save) -> APIRouter:
 
     async def view(name: str) -> dict:
         c, v = CONNECTIONS[name], await current(name)
-        return {"name": name, "icon": c.icon, "title": c.title, "desc": c.desc, "used_by": c.used_by, "fields": c.fields,
+        return {"name": name, "icon": c.icon, "title": c.title, "desc": c.desc, "used_by": used_by(name), "fields": c.fields,
                 "optional": c.optional, "connected": all(v.get(k) for k in c.needs),
                 "values": {f["key"]: {"set": bool(v.get(f["key"]))} if f["type"] == "secret" else v[f["key"]]
                            for f in c.fields}}

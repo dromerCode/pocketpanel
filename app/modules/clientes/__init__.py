@@ -6,6 +6,7 @@ MODULE = Module(
          "los despliegues, el DNS y las tareas programadas, y sus acciones (pasar a casa, restaurar, alta y baja de "
          "proyectos). Necesita los scripts de ~/bin/clientes en este servidor.",
     order=97,
+    uses=("npm",),
     fields=[
         field("script", "Script del panel", default="~/bin/clientes/panel.sh", required=True,
               help="El script que lee el estado y lanza las acciones."),

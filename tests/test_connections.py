@@ -227,3 +227,10 @@ def test_only_with_the_pin(tmp_path):
     c.cookies.clear()
     assert c.get("/api/connections").status_code == 401
     assert c.put("/api/connections/sonarr", json={"values": {}}).status_code == 401
+
+
+def test_each_part_brings_its_own():
+    from app.connections import used_by
+    from app.modules import PARTS
+    assert {"qbittorrent", "sonarr", "radarr"} <= set(PARTS["downloads"].connections)
+    assert used_by("npm") == "Archivos y Clientes" and "Descargas" in used_by("qbittorrent") and used_by("ntfy") == "ntfy"

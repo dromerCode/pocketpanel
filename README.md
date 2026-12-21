@@ -273,7 +273,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest-
 ```
 
 Backend in `app/`, frontend in `web/` (no build step). The base widgets are in `app/base/` and the accounts of other
-programs in `app/connections.py`. Each optional module is a self-contained folder in
+programs in the manifest of whatever uses them (`app/connections.py` gathers them). Each optional module is a self-contained folder in
 `app/modules/<name>/` (manifest, API, checks and its own interface) that is only loaded when enabled; adding a
 module means adding a folder. See [Writing a module](docs/modules.md).
 
