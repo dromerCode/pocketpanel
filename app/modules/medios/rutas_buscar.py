@@ -104,9 +104,12 @@ def montar(r, m) -> SimpleNamespace:
             x = m.fichas.d.get(o["hash"])
             return bool(x) and x["id"] == id and not x.fuera and (
                 tipo == "movie" or entera or [temporada, episodio] in [list(e) for e in x.get("eps") or x.get("quiere") or []])
+        gustos = m.gustos(id)
+        for o in ven:
+            o["pega"] = gustos.pega(o, tipo, len(temp["episodios"]) if tipo == "series" else 0)
         ven = [o for o in ven if o["seeds"] != 0 or mia(o)]  # sin nadie que lo comparta no se puede bajar
         # La que ya se tiene, delante: así se ve aunque no esté entre las mejores
-        mejores = sorted(ordenar(ven, prefiere_pack=entera), key=lambda o: not mia(o))[:max(1, min(limite, 50))]
+        mejores = sorted(ordenar(ven, gustos, prefiere_pack=entera), key=lambda o: not mia(o))[:max(1, min(limite, 50))]
         return {"titulo": {k: t[k] for k in ("id", "tipo", "titulo", "anio")}, "temporada": temporada,
                 "episodio": episodio, "perfil": perfil, "carpeta": await m.carpeta_de(t), "total": len(ven), "packs": n_packs, "otros_idiomas": otros,
                 "idiomas": m.opts["idiomas"], "proveedores": quien,

@@ -4,22 +4,20 @@ import logging
 
 from fastapi import HTTPException
 
-from ...base.downloads.downloads import DownloadsError
+from ...base.downloads.downloads import DownloadsError, NoAceptado, YaEsta
 from ...jobs import Job
-from .avisos import SinHueco
+from .avisos import SinHueco, ocupa
 from .cinemeta import CinemetaError
 from .parsers import calidad, parecido, version
 from .perfiles import en_idiomas
 from .pool import ordenar_solo
+from .preferencias import NIVEL
 from .seguidas import etiqueta
 from .subtitulos import VIDEO
 
 log = logging.getLogger("pocketpanel.medios")
 
 VARIOS = 3  # si faltan tantos episodios de una temporada, mejor un pack
-NIVEL = {"480p": 1, "720p": 2, "1080p": 3, "2160p": 4}
-META = "1080p"  # hasta dónde se mejora solo lo de una serie seguida sin versión elegida
-TOPE = {720: 2, 1080: 3, 2160: 4, 0: 4}  # calidad_max, en NIVEL
 
 
 class Automatico:
@@ -42,21 +40,23 @@ class Automatico:
         seguro = perfil["id"] == "vos" and edad < 86400  # el primer día, solo si consta que trae subtítulos
         ep = episodios[0]
         todas, _ = await self.m.preguntar("series", f"{t['id']}:{temporada}:{ep}", t, perfil, esperar=True)
-        tope = max(TOPE.get(self.m.opts["calidad_max"], 4), NIVEL.get(como and como["calidad"], 0))  # la elegida a mano, aunque pase
-        valen = [o for o in ordenar_solo(en_idiomas(todas, mios), len(episodios) >= VARIOS)
+        gustos, emiten = self.m.gustos(t["id"]), next((len(s["episodios"]) for s in t["temporadas"] if s["temporada"] == temporada), 0)
+        tope = max(gustos.tope, NIVEL.get(como and como["calidad"], 0))  # la elegida a mano, aunque pase
+        valen = [o for o in ordenar_solo(en_idiomas(todas, mios), gustos, len(episodios) >= VARIOS)
                  if o["hash"] not in malos and NIVEL.get(o["calidad"], 0) <= tope]
         o = None
         if como:
             suya = [o for o in valen if version(o) == (como["equipo"], como["calidad"])]
             o = max(suya, key=lambda o: parecido(o["nombre"], como["nombre"]), default=None)
             valen.sort(key=lambda o: o["calidad"] != como["calidad"])
+        valen = [o for o in valen if not gustos.pega(o, "series", emiten)]  # la versión elegida a mano, aunque pase
         if mejora:
             valen = [x for x in valen if not x["dudoso"]]  # para cambiarlo, que sea seguro
         if mejora and mejora[2:] == ("sin_es",):  # se oye en otro idioma: vale cualquiera en español, de la calidad que sea
             o = o if o and not o["pack"] and o["grupo"] in ("castellano", "latino", "doblaje") and not o["dudoso"] else None
             valen = [x for x in valen if not x["pack"] and x["grupo"] in ("castellano", "latino", "doblaje")]
         elif mejora:
-            tiene, quiere = NIVEL.get(mejora[1], 0), NIVEL.get(como["calidad"], 0) if como else min(NIVEL[META], tope)
+            tiene, quiere = NIVEL.get(mejora[1], 0), NIVEL.get(como["calidad"], 0) if como else gustos.meta
             o = o if o and not o["pack"] and NIVEL.get(o["calidad"], 0) >= tiene else None
             valen = [x for x in valen if tiene and not x["pack"] and tiene < NIVEL.get(x["calidad"], 0) <= quiere]
             valen.sort(key=lambda x: -NIVEL[x["calidad"]])
@@ -67,8 +67,14 @@ class Automatico:
         if o["pack"]:  # los que diga su nombre; si no lo dice, se sabrá al ver sus archivos
             ini, fin = o["tramo"] or (0, 9999)
             suyos += [n for n in episodios[1:] if ini <= n <= fin]
-        await self.m.mandar({"opcion": o, "titulo": t, "temporada": temporada, "episodio": ep, "perfil": perfil},
-                     [(temporada, n) for n in suyos] if o["pack"] else None, True, sustituye)
+        x, quiere = {"opcion": o, "titulo": t, "temporada": temporada, "episodio": ep, "perfil": perfil}, [(temporada, n) for n in suyos] if o["pack"] else None
+        await self.m.hay_sitio(ocupa(x, quiere))
+        try:
+            await self.m.mandar(x, quiere, True, sustituye)
+        except YaEsta:
+            raise
+        except NoAceptado:  # ese no lo quiere: el siguiente
+            return await self.poner(t, temporada, episodios, idioma, edad, {*malos, o["hash"]}, sustituye, dudosas, como, mejora)
         if mejora:
             self.m.fichas.d[o["hash"]]["mejora"] = True
             self.m.fichas.guardar()
@@ -91,9 +97,10 @@ class Automatico:
                     (s["episodios"][0]["episodio"] for s in t["temporadas"] if s["temporada"] == temporada and s["episodios"]), 1)
                 vid = f"{x['id']}:{temporada}:{ep}"
             todas, _ = await self.m.preguntar(x["tipo"], vid, t, perfil, esperar=True)
+            gustos = self.m.gustos(x["id"])
             malos, nivel = {*(x["malos"] or []), h}, NIVEL.get(calidad(x["nombre"]) or "", 0)
-            valen = [o for o in ordenar_solo(todas, bool(x["pack"])) if o["hash"] not in malos and o["grupo"] == x["grupo"]
-                     and not o["dudoso"] and o["pack"] == x["pack"]]
+            valen = [o for o in ordenar_solo(todas, gustos, bool(x["pack"])) if o["hash"] not in malos and o["grupo"] == x["grupo"]
+                     and not o["dudoso"] and o["pack"] == x["pack"] and not gustos.pega(o, x["tipo"])]
             valen.sort(key=lambda o: abs(NIVEL.get(o["calidad"], 0) - nivel))  # sort estable: dentro, el orden de siempre
             if not valen:
                 x["detalle"] = "no arranca y no hay otra opción igual: elige otra"
@@ -101,8 +108,11 @@ class Automatico:
                 self.m.gestor.avisos.append(f"{self.m.fichas.titulo(x)}: no arranca y no hay otra opción igual. Puedes elegir otra en el Indexador")
                 return
             o = valen[0]
-            await self.m.a_qbit({"opcion": o, "titulo": t, "temporada": temporada, "episodio": x["episodio"], "perfil": perfil},
-                         [tuple(e) for e in x["quiere"]] if o["pack"] and x["quiere"] else None, False, h)
+            y = {"opcion": o, "titulo": t, "temporada": temporada, "episodio": x["episodio"], "perfil": perfil}
+            quiere = [tuple(e) for e in x["quiere"]] if o["pack"] and x["quiere"] else None
+            await self.m.a_qbit(y, quiere, False, h)
+            if x["de"]:
+                self.m.avisos.releva(x["de"], h, o["hash"], ocupa(y, quiere))
             self.m.fichas.d[o["hash"]].update(malos=sorted(malos)[-10:], **{k: x[k] for k in ("de", "de_nombre", "pedido") if k in x})
             self.m.fichas.guardar()
             self.m.gestor.avisos.append(f"{self.m.fichas.titulo(x)}: no arrancaba, nadie lo comparte. Lo cambio por «{o['nombre']}»")
@@ -122,7 +132,7 @@ class Automatico:
 
     async def mejorables(self, iid: str, como: dict | None) -> list[tuple[str, tuple, tuple]]:
         """De una serie seguida, los capítulos sueltos que se eligieron solos y no son de la versión elegida (o, sin ella, no
-        llegan a META): [(hash, (temporada, episodio), (equipo, calidad))]."""
+        llegan a la calidad que se prefiere): [(hash, (temporada, episodio), (equipo, calidad))]."""
         out, hay = [], {t["hash"].lower() for t in await self.m.qbit().torrents()} if self.m.ctx.downloads_qbit else set()
         con_relevo = self.m.fichas.con_relevo()
         for h, x in self.m.fichas.d.items():
@@ -132,7 +142,7 @@ class Automatico:
             v = version({"nombre": x["nombre"], "calidad": calidad(x["nombre"]), "fuente": ""})
             if x["sin_es"]:
                 out.append((h, tuple(x["eps"][0]), (*v, "sin_es")))
-            elif v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < min(NIVEL[META], TOPE.get(self.m.opts["calidad_max"], 4)):
+            elif v != (como["equipo"], como["calidad"]) if como else 0 < NIVEL.get(v[1], 0) < self.m.gustos(iid).meta:
                 out.append((h, tuple(x["eps"][0]), v))
         return out
 

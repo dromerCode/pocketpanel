@@ -15,6 +15,14 @@ class DownloadsError(Exception):
     pass
 
 
+class NoAceptado(DownloadsError):
+    """qBittorrent contesta, pero no quiere ese torrent. Con otro puede ir bien."""
+
+
+class YaEsta(NoAceptado):
+    """Seguramente porque ya lo tiene."""
+
+
 def make_magnet(info_hash: str, name: str = "", trackers=()) -> str:
     """El magnet de un infoHash (v1, 40 hex, o v2, 64). ValueError si no lo es."""
     h = (info_hash or "").lower()
@@ -112,6 +120,19 @@ class QBit:
         j = r.json()
         return {"dl": j.get("dl_info_speed", 0), "up": j.get("up_info_speed", 0)}
 
+    async def con_red(self) -> bool:
+        """¿Llega a alguien? Con la VPN o la conexión caída todos los torrents parecen muertos, y no lo están."""
+        r = await self._req("GET", "transfer/info")
+        if r.status_code != 200:
+            raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
+        j = r.json()
+        if j.get("connection_status") == "disconnected":
+            return False
+        if j.get("dht_nodes") or j.get("dl_info_speed") or j.get("up_info_speed"):
+            return True
+        r = await self._req("GET", "app/preferences")  # sin nadie en la DHT: ¿porque no hay red, o porque está apagada?
+        return r.status_code != 200 or not r.json().get("dht")
+
     async def libre(self) -> int | None:
         """Bytes que quedarán libres en el disco de las descargas cuando acabe lo que está bajando."""
         r = await self._req("GET", "sync/maindata")
@@ -145,7 +166,9 @@ class QBit:
         r = await self._req("POST", "torrents/add", data=data)
         # Hasta 5.1: 200 «Ok.» o «Fails.». Desde 5.2: JSON con 200 o 202 (pendiente de metadatos), y 409 si no añade nada
         if r.status_code == 409 or (r.status_code == 200 and r.text.strip() == "Fails."):
-            raise DownloadsError("qBittorrent no lo ha añadido: seguramente ya lo tiene")
+            raise YaEsta("qBittorrent no lo ha añadido: seguramente ya lo tiene")
+        if 400 <= r.status_code < 500 and r.status_code not in (401, 403, 404, 429):
+            raise NoAceptado(f"qBittorrent no acepta ese torrent (HTTP {r.status_code})")
         if r.status_code not in (200, 202):
             raise DownloadsError(f"qBittorrent: HTTP {r.status_code}")
 

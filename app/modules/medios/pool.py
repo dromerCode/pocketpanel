@@ -8,11 +8,11 @@ from collections import deque
 import httpx
 
 from .parsers import idiomas_del_nombre, parsear
+from .preferencias import Gustos
 
 MAX_BYTES = 8 * 1024 * 1024   # una respuesta más grande no es una lista de streams
 VACIO_TTL = 120               # «no hay nada» se recuerda menos: puede ser que aún no lo haya encontrado
 UA = "pocketpanel-medios"
-ORDEN_CALIDAD = {"1080p": 0, "720p": 1, "2160p": 2, "480p": 3, None: 4, "cam": 9}
 
 
 class Fallo(Exception):
@@ -81,26 +81,26 @@ def fusionar(listas: list[list[dict]], nombres: list[str]) -> list[dict]:
 POCOS = 5  # con menos seeds que estos, puede no terminar nunca
 
 
-def ordenar(opciones: list[dict], prefiere_pack: bool = False) -> list[dict]:
+def ordenar(opciones: list[dict], gustos: Gustos, prefiere_pack: bool = False) -> list[dict]:
     """Sin seeds, al final. Luego el idioma (ver perfiles.marcar), lo que se ha pedido (episodio suelto o pack), que
-    tenga seeds de sobra, la calidad (1080p primero) y los seeds: un 1080p con un seed no va delante de un 720p con
+    tenga seeds de sobra, lo que se prefiere (preferencias.py) y los seeds: un 1080p con un seed no va delante de un 720p con
     veinte. El idioma manda sobre el pack: en castellano, muchas series solo están por temporadas."""
     def clave(o):
         pack = {None: 2, "temporada": 0, "varias": 1}[o["pack"]] if prefiere_pack else {None: 0}.get(o["pack"], 1)
         puesto = o.get("puesto", 0)
         if o["pack"] and not prefiere_pack and o.get("necesita_subs") is None:
             puesto += 1  # bajarse una temporada entera por unos subtítulos que a lo mejor no están, no
-        return (bool(o.get("raro")), o["seeds"] == 0, o["calidad"] == "cam", puesto, bool(o.get("dudoso")), pack, (o["seeds"] or POCOS) < POCOS,
-                ORDEN_CALIDAD.get(o["calidad"], 4), -(o["seeds"] or 0))
+        return (bool(o.get("raro")), o["seeds"] == 0, o["calidad"] == "cam", bool(o.get("pega")), puesto, bool(o.get("dudoso")), pack, (o["seeds"] or POCOS) < POCOS,
+                *gustos.orden(o), -(o["seeds"] or 0))
     return sorted(opciones, key=clave)
 
 
-def ordenar_solo(opciones: list[dict], varios: bool) -> list[dict]:
+def ordenar_solo(opciones: list[dict], gustos: Gustos, varios: bool) -> list[dict]:
     """Para elegir sin preguntar, sabiendo que de un pack se bajan solo los episodios que hagan falta: ya no es peor que un
     episodio suelto. `varios`: faltan unos cuantos, así que mejor todos del mismo sitio."""
     def clave(o):
         pack = {"temporada": 0, "varias": 1, None: 2}[o["pack"]] if varios else int(o["pack"] == "varias")
-        return o.get("puesto", 0), bool(o.get("dudoso")), (o["seeds"] or POCOS) < POCOS, pack, ORDEN_CALIDAD.get(o["calidad"], 4), -(o["seeds"] or 0)
+        return o.get("puesto", 0), bool(o.get("dudoso")), (o["seeds"] or POCOS) < POCOS, pack, *gustos.orden(o), -(o["seeds"] or 0)
     return sorted((o for o in opciones if o["seeds"] != 0 and o["calidad"] != "cam" and not o["raro"]), key=clave)
 
 

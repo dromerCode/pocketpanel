@@ -225,6 +225,9 @@ class QBit:
     def __init__(self):
         self.ts, self.files = [], {}
 
+    async def con_red(self):
+        return True
+
     async def torrents(self, category=None):
         return self.ts
 

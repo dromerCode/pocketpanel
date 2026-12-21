@@ -22,6 +22,13 @@ def lista(*valores, u: str = "") -> list:
 
 
 def validate(m: dict) -> dict:
+    if m["libre_min"] < 0:
+        raise ValueError("libre_min: no puede ser negativo")
+    if m["calidad_pref"] not in (720, 1080, 2160):
+        raise ValueError("calidad_pref: tiene que ser 720, 1080 o 2160")
+    for k in ("gb_capitulo", "gb_pelicula"):
+        if m[k] < 0:
+            raise ValueError(f"{k}: no puede ser negativo")
     for k, (lo, hi) in RANGOS.items():
         if not lo <= m[k] <= hi:
             raise ValueError(f"{k}: tiene que estar entre {lo} y {hi}")
@@ -78,6 +85,9 @@ MODULE = Module(
               help="Vacío: con las demás películas"),
         field("plantilla", "Nombre de cada episodio al terminar", default="{serie} S{temporada}E{episodio}", group="Carpetas",
               help="El archivo se cambia en qBittorrent y se sigue compartiendo. Vacío: se queda como venga"),
+        field("libre_min", "No descargar nada solo si quedan menos de", "int", default=20, group="Carpetas",
+              options=[*lista(10, 20, 50, 100, 200, u="GB"), [0, "no mirarlo"]],
+              help="Espacio libre en el disco. Para las series que sigues y las temporadas enteras: lo que elijas a mano se baja igual"),
         field("jellyfin_db", "Base de datos de Jellyfin", group="Carpetas",
               help="Opcional: la ruta de jellyfin.db en el servidor, para marcar lo que ya tienes aunque se llame de otra "
                    "forma. Solo se lee (necesita sqlite3)"),
@@ -86,9 +96,24 @@ MODULE = Module(
                        *([k, v] for k, v in NOMBRES.items() if k not in ("es", "lat"))],
               help="Solo salen las descargas que se oyen en uno de estos. Lo rodado en uno que no sea español (el anime, "
                    "en japonés) sale primero en su idioma, con subtítulos en español"),
-        field("calidad_max", "Calidad máxima al descargar solo", "int", default=1080, group="Idiomas",
+        field("calidad_pref", "Calidad que prefieres", "int", default=1080, group="Preferencias",
+              options=[[720, "720p"], [1080, "1080p (Full HD)"], [2160, "4K"]],
+              help="Sale primero en la lista. Lo que se baje solo en una peor se cambia si en una semana aparece en esta"),
+        field("calidad_max", "Calidad máxima al descargar solo", "int", default=1080, group="Preferencias",
               options=[[720, "720p"], [1080, "1080p (Full HD)"], [2160, "4K"], [0, "sin límite"]],
               help="Para las series que sigues y las temporadas enteras. En la lista salen todas, por si quieres una mejor"),
+        field("gb_capitulo", "Lo más que puede ocupar un capítulo", "int", default=8, group="Preferencias",
+              options=[*lista(1, 2, 3, 5, 8, 15, 30, u="GB"), [0, "sin límite"]],
+              help="Lo que pase no se elige solo, y en la lista sale detrás. Cada serie que sigas puede tener el suyo"),
+        field("gb_pelicula", "Lo más que puede ocupar una película", "int", default=25, group="Preferencias",
+              options=[*lista(3, 5, 10, 15, 25, 50, 80, u="GB"), [0, "sin límite"]]),
+        field("codec", "Códec de vídeo", "choice", default="da igual", group="Preferencias", choices=["da igual", "x265", "x264"],
+              help="A igualdad de lo demás. x265 ocupa menos; x264 va en cualquier tele"),
+        field("hdr", "HDR y Dolby Vision", "choice", default="da igual", group="Preferencias",
+              choices=["da igual", "mejor con HDR", "mejor sin HDR"],
+              help="En una pantalla que no lo admite se ve descolorido"),
+        field("vetadas", "Palabras que no quieres", default="", group="Preferencias",
+              help="Separadas por comas: un grupo, un formato… Lo que lleve una en el nombre no se elige solo, y en la lista sale detrás"),
         field("subtitulos", "Al terminar, comprobar si hay subtítulos en español", "bool", default=True,
               group="Idiomas",
               help="Y añadirlos si hacen falta. Necesita ffprobe (paquete ffmpeg) en el servidor"),

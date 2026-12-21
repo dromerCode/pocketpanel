@@ -22,6 +22,7 @@ TTL = 300
 NO_ESTA = "PPNOESTA"
 MAX_ARCHIVOS = 30000
 TEMPORADA = re.compile(r"^(?:season|temporada|s|t)[ ._-]*(\d{1,2})\b", re.I)
+CON_ANIO = re.compile(r"\S \(((?:19|20)\d\d)\)\Z")
 GENERICAS = {"series", "peliculas", "pelis", "movies", "tv", "tv shows", "shows", "anime", "peliculas anime", "downloads", "descargas"}
 SQL = """select 'P' t, p.ProviderValue i, b.Name n, b.OriginalTitle o, b.ProductionYear a, null s, null e, b.Path r
 from BaseItems b left join BaseItemProviders p on p.ItemId=b.Id and p.ProviderId='Imdb'
@@ -36,15 +37,15 @@ class Indice:
     pelis: set = field(default_factory=set)       # ids de IMDb
     pelis_n: dict = field(default_factory=dict)   # título normalizado → años (None: no lo dice)
     series: dict = field(default_factory=dict)    # id de IMDb → {(temporada, episodio)}
-    series_n: dict = field(default_factory=dict)  # título normalizado → {(temporada, episodio)}
+    series_n: dict = field(default_factory=dict)  # título normalizado → {(id de IMDb, año), None si no se sabe: {(temporada, episodio)}}
 
     def peli(self, nombre: str, anio: int | None) -> None:
         if nombre:
             self.pelis_n.setdefault(nombre, set()).add(anio)
 
-    def episodio(self, nombre: str, ep: tuple[int, int]) -> None:
+    def episodio(self, nombre: str, ep: tuple[int, int], iid: str | None = None, anio: int | None = None) -> None:
         if nombre:
-            self.series_n.setdefault(nombre, set()).add(ep)
+            self.series_n.setdefault(nombre, {}).setdefault((iid, anio), set()).add(ep)
 
 
 def sin_fantasmas(filas: list[dict], todas: set[str], enteras: set[str]) -> list[dict]:
@@ -77,7 +78,7 @@ def de_jellyfin(ind: Indice, filas: list[dict]) -> None:
             if x["i"]:
                 ind.series.setdefault(x["i"], set()).add(ep)
             for n in nombres:
-                ind.episodio(n, ep)
+                ind.episodio(n, ep, x["i"], x["a"])
 
 
 def de_archivos(ind: Indice, rutas: list[str], genericas: set[str] = frozenset()) -> None:
@@ -87,11 +88,13 @@ def de_archivos(ind: Indice, rutas: list[str], genericas: set[str] = frozenset()
             continue
         temporada = next((int(m[1]) for c in reversed(carpetas) if (m := TEMPORADA.match(c))), None)
         ep = episodio_de(nombre, temporada or 1)
+        # «Título (2023)/…»: hay series distintas que se llaman igual
+        anio_s = next((int(m[1]) for c in reversed(carpetas) if (m := CON_ANIO.search(c))), None)
         # El título puede estar en el archivo o en cualquiera de sus carpetas
         for n, anio in map(partir, [nombre, *(c for c in carpetas if not TEMPORADA.match(c))]):
             if n in GENERICAS or n in genericas:
                 continue
-            ind.episodio(n, ep) if ep else ind.peli(n, anio)
+            ind.episodio(n, ep, None, anio_s) if ep else ind.peli(n, anio)
 
 
 async def _nada() -> set[str]:
@@ -148,11 +151,23 @@ class Biblioteca:
         """Ha cambiado lo que hay: la próxima vez se vuelve a mirar."""
         self._hasta = 0.0
 
-    async def de(self, t: dict) -> bool | set[tuple[int, int]]:
-        """De una película, si está. De una serie, qué episodios: {(temporada, episodio)}."""
+    @staticmethod
+    def _otra(t: dict, iid: str | None, anio: int | None) -> bool:
+        """Una serie que se llama como `t`, ¿es otra? Por el año: Jellyfin a veces se equivoca de identificador."""
+        return iid != t["id"] and bool(anio and t.get("anio")) and abs(anio - t["anio"]) > 1
+
+    async def hay_otra(self, t: dict) -> bool:
+        """¿Se tiene otra serie distinta con el mismo nombre, y de esta nada?"""
+        jf, _ = await self.indices()
+        return t["id"] not in jf.series and any(iid and self._otra(t, iid, a) for iid, a in jf.series_n.get(normal(t["titulo"]), ()))
+
+    async def de(self, t: dict, aparte: bool = False) -> bool | set[tuple[int, int]]:
+        """De una película, si está. De una serie, qué episodios: {(temporada, episodio)}. `aparte`: otra se llama igual y es
+        la dueña de la carpeta sin año."""
         (jf, ar), n = await self.indices(), normal(t["titulo"])
         if t["tipo"] == "series":
-            return jf.series.get(t["id"], set()) | jf.series_n.get(n, set()) | ar.series_n.get(n, set())
+            return set().union(jf.series.get(t["id"], ()), *(eps for (iid, a), eps in jf.series_n.get(n, {}).items() if not self._otra(t, iid, a)),
+                               *(eps for (_, a), eps in ar.series_n.get(n, {}).items() if not self._otra(t, None, a) and (a or not aparte)))
 
         def por_nombre(ind):
             return any(a is None or not t.get("anio") or abs(a - t["anio"]) <= 1 for a in ind.pelis_n.get(n, ()))

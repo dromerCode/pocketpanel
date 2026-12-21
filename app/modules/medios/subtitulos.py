@@ -29,6 +29,7 @@ ESP_TXT = re.compile(r"\b(español|espanol|castellano|latino|latinoam[eé]rica|s
 FORZADOS = re.compile(r"\b(forced|forzad[oa]s?)\b", re.I)
 OCUPADO = ("moving", "checkingUP", "checkingDL", "checkingResumeData", "metaDL", "forcedMetaDL", "allocating")
 REINTENTOS = (86400, 2 * 86400)  # si no hay, se vuelve a mirar: los de un estreno tardan unos días
+CORTE, MAX_CORTES = 300, 12  # lo que se espera tras un corte (cada vez el doble, hasta 6 h), y cuántos se aguantan
 MARCA = "PPSUB|"
 
 
@@ -163,7 +164,7 @@ class Post:
         if not x or x.bajando or x.fuera:
             return False
         # Los que ya los tienen no se vuelven a mirar
-        x.pasa("pendiente", cuando=0, intentos=0,
+        x.pasa("pendiente", cuando=0, intentos=0, cortes=0,
                  videos={k: v for k, v in x["videos"].items() if v in ("incluidos", "bajados")})
         self.fichas.guardar()
         return True
@@ -193,7 +194,12 @@ class Post:
                 continue
             try:
                 await self.procesar(h, x)
-            except (PostError, SubsError, SSHError, DownloadsError) as e:
+                x["cortes"] = 0
+            except (SSHError, DownloadsError) as e:  # un corte: se pasa solo
+                x["cortes"] += 1
+                hasta = self.clock() + min(CORTE * 2 ** (x["cortes"] - 1), 6 * 3600)
+                x.pasa("pendiente", cuando=hasta, detalle=str(e)) if x["cortes"] <= MAX_CORTES else self._dejar(x, str(e))
+            except (PostError, SubsError) as e:
                 self._dejar(x, str(e), getattr(e, "hasta", None))
             except Exception as e:  # noqa: BLE001 — una descarga rara no deja sin mirar a las demás
                 log.warning("subtítulos de %s: %s", h, type(e).__name__)

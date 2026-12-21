@@ -11,6 +11,9 @@ import logging
 import time
 from datetime import datetime, timezone
 
+from ...base.downloads.downloads import NoAceptado
+from .descargas import SinSitio
+
 log = logging.getLogger("pocketpanel.medios")
 HORA, DIA = 3600, 86400
 MAX = 100
@@ -39,6 +42,7 @@ class Seguidas:
         self.tabla = almacen.series
         self.titulo, self.tengo, self.atascados, self.poner, self.mejorables, self.clock = titulo, tengo, atascados, poner, mejorables, clock
         self.avisos: list[str] = []
+        self.lleno = False  # ya se ha avisado de que no hay sitio
         self.tarea: asyncio.Task | None = None
         self.d = {k: v for k, v in self.tabla.cargar().items() if "temporadas" in v}
         for s in self.d.values():
@@ -49,13 +53,15 @@ class Seguidas:
         self.tabla.guardar(self.d)
 
     def seguir(self, t: dict, temporadas: list[int], nuevas: bool, idioma: str, faltan: bool, como: dict | None = None,
-               omitidos: list | None = None) -> None:
+               omitidos: list | None = None, prefs: dict | None = None) -> None:
         """`faltan`: también lo que ya ha salido y no se tiene, menos los `omitidos`. Si no, lo que haya salido se da por hecho.
-        `como`: la versión que se quiere, {"equipo", "calidad", "nombre" de uno de muestra}."""
+        `como`: la versión que se quiere, {"equipo", "calidad", "nombre" de uno de muestra}.
+        `prefs`: lo que se prefiere en esta serie (preferencias.py); None: como estaba."""
         ahora, viejo = self.clock(), self.d.get(t["id"], {})
         salidos = [] if faltan else [etiqueta(a, b) for a, b, c in self._episodios(t, temporadas) if c and c <= ahora]
         s = {"titulo": t["titulo"], "poster": t.get("poster"), "idioma": idioma, "temporadas": sorted(temporadas), "nuevas": nuevas,
              "hasta": max((x["temporada"] for x in t["temporadas"]), default=0), "malos": [], "intentos": {}, "buscando": [], "como": como,
+             "prefs": viejo.get("prefs", {}) if prefs is None else prefs,
              "hechos": [etiqueta(a, b) for a, b in omitidos or []] if faltan else sorted({*viejo.get("hechos", []), *salidos}), "cuando": 0}
         s["proximo"] = self._proximo(t, s)
         self.d[t["id"]] = s
@@ -97,7 +103,7 @@ class Seguidas:
         return {"episodio": etiqueta(x[1], x[2]), "cuando": x[0]} if x else None
 
     def vista(self) -> list[dict]:
-        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando", "como")},
+        return sorted(({"id": k, **{c: s.get(c) for c in ("titulo", "poster", "idioma", "temporadas", "nuevas", "proximo", "buscando", "como", "prefs")},
                         "emision": s.get("emision", bool(s.get("proximo")))}
                        for k, s in self.d.items()), key=lambda s: ((s["proximo"] or {}).get("cuando") or 9e12, s["titulo"]))
 
@@ -122,6 +128,10 @@ class Seguidas:
                 espera = await self._una(iid, s)
                 if s["cuando"] == antes:
                     s["cuando"] = self.clock() + espera
+            except SinSitio as e:
+                if not self.lleno:
+                    self.avisos.append(f"{e}. Lo que falta de tus series espera a que haya sitio")
+                self.lleno = True
             except Exception as e:  # noqa: BLE001 — una serie que falla no para a las demás
                 log.warning("serie seguida %s: %s", iid, type(e).__name__)
             if self.d.get(iid) is s:  # la pueden haber dejado, o cambiado, mientras tanto
@@ -149,8 +159,16 @@ class Seguidas:
                 b, edad = xs[0]
                 if self.d.get(iid) is not s:
                     return HORA
-                r = await self.poner(t, a, [n for n, _ in xs], idioma=s["idioma"], edad=edad, malos=s["malos"], como=s.get("como"))
+                try:
+                    r = await self.poner(t, a, [n for n, _ in xs], idioma=s["idioma"], edad=edad, malos=s["malos"], como=s.get("como"))
+                except NoAceptado as e:  # ya lo tiene, puesto por otro lado: cuando acabe, constará. Los demás, sí
+                    log.info("serie seguida %s, %s: %s", iid, etiqueta(a, b), e)
+                    esperan.append(etiqueta(a, b))
+                    edades.append(edad)
+                    xs = xs[1:]
+                    continue
                 if r:
+                    self.lleno = False
                     suyos = [etiqueta(a, n) for n in r["episodios"]]
                     s["hechos"] += suyos
                     xs = [x for x in xs if x[0] not in r["episodios"]]
@@ -166,9 +184,15 @@ class Seguidas:
                     edades.append(edad)
                 xs = xs[1:]
         s["buscando"] = esperan
+        async def otra(*a, **k):
+            try:
+                return await self.poner(*a, **k)
+            except NoAceptado as e:
+                log.info("serie seguida %s: %s", iid, e)
+                return None
         for h, eps in await self.atascados(iid):
             a = eps[0][0]
-            r = await self.poner(t, a, [n for x, n in eps if x == a], idioma=s["idioma"], edad=RENDIRSE, malos=[*s["malos"], h], sustituye=h, como=s.get("como"))
+            r = await otra(t, a, [n for x, n in eps if x == a], idioma=s["idioma"], edad=RENDIRSE, malos=[*s["malos"], h], sustituye=h, como=s.get("como"))
             if r:
                 s["malos"] = [*s["malos"], h][-MAX_MALOS:]
             else:
@@ -177,7 +201,7 @@ class Seguidas:
         for h, ep, tiene in await self.mejorables(iid, s.get("como")) if self.mejorables else []:
             edad = ahora - (salio.get(ep) or 0)
             # Si no se oye en español, aunque haga más de una semana que salió
-            if (edad < MEJORAR or tiene[2:] == ("sin_es",)) and not await self.poner(t, ep[0], [ep[1]], idioma=s["idioma"], edad=edad, malos=s["malos"], sustituye=h,
+            if (edad < MEJORAR or tiene[2:] == ("sin_es",)) and not await otra(t, ep[0], [ep[1]], idioma=s["idioma"], edad=edad, malos=s["malos"], sustituye=h,
                                                        como=s.get("como"), mejora=tiene):
                 edades.append(edad)
         if esperan or edades:

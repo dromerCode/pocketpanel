@@ -7,6 +7,7 @@ import pytest
 
 from app.connections import CONNECTIONS, ConnectionFailed
 from app.config import ConfigError, load_config
+from tests.medios_gustos import GUSTOS
 from app.modules.medios.parsers import idiomas_del_nombre, parsear
 from app.modules.medios.perfiles import audio_de, clasificar, decidir, en_idiomas, marcar, por_pais
 from app.modules.medios.pool import ordenar
@@ -165,11 +166,11 @@ def test_subtitled_profile(o, esperado):
 
 def test_a_spanish_film_has_no_subtitled_profile():
     r = marcar([op("X 2020", seeds=90), op("X 2020 Castellano", seeds=5)], "vos", "es")
-    assert [o["grupo"] for o in ordenar(r)] == ["castellano", "vo"]
+    assert [o["grupo"] for o in ordenar(r, GUSTOS)] == ["castellano", "vo"]
 
 
 def nombres(ops, perfil, vo, **kw):
-    return [o["nombre"] for o in ordenar(marcar(ops, perfil, vo), **kw)]
+    return [o["nombre"] for o in ordenar(marcar(ops, perfil, vo), GUSTOS, **kw)]
 
 
 def test_order_dubbed():

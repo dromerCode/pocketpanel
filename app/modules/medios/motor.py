@@ -16,17 +16,18 @@ from .avisos import GB, QUIEN, Avisos, SinHueco, ocupa
 from .ayudas import Ayudas, NekoBT, Subtitulos, SubsStremio
 from .biblioteca import Biblioteca
 from .cinemeta import IMDB_RE, TIPOS, Cinemeta, CinemetaError
-from .descargas import SIN_QBIT, Carpetas, Opciones, anadir, carpeta, parece_anime, subcarpetas
+from .descargas import SIN_QBIT, Carpetas, Opciones, SinSitio, anadir, carpeta, parece_anime, subcarpetas
 from .fichas import Fichas
 from .gestor import Gestor, Muertos
 from .opensubtitles import OpenSubtitles
 from .parsers import version
 from .perfiles import ESPANOL, decidir, marcar, por_pais
 from .pool import Pool
+from .preferencias import Gustos
 from .proveedores import Proveedores
 from .seguidas import Seguidas, etiqueta
 from .subtitulos import Post, PostError
-from .titulos import marcar_raros
+from .titulos import marcar_raros, normal
 from .tmdb import Tmdb, TmdbError
 
 MAX_TAREAS = 20
@@ -79,6 +80,10 @@ class Motor:
     def ocupado(self) -> str | None:
         return "el Indexador está con una tarea" if any(j.status == "running" for j in self.tareas.values()) else None
 
+    def gustos(self, iid: str = "") -> Gustos:
+        """Lo que se prefiere, con lo propio de esa serie si se sigue."""
+        return Gustos(self.opts, (self.seguidas.d.get(iid) or {}).get("prefs"))
+
     async def titulo_de(self, tipo: str, iid: str) -> dict:
         if tipo not in TIPOS or not IMDB_RE.match(iid):
             raise HTTPException(400, "título no válido")
@@ -106,6 +111,27 @@ class Motor:
             except TmdbError:
                 pass
         return info or por_pais(t)
+
+    async def aparte(self, t: dict) -> bool:
+        """¿Hay otra serie que se llama igual y se ha quedado con la carpeta sin año? («One Piece», la de 1999 y la de 2023)."""
+        if t["tipo"] != "series" or not t.get("anio"):
+            return False
+        if (ya := self.carpetas.aparte.get(t["id"])) is not None:
+            return ya
+        ids = {x["id"] for x in self.fichas.d.values() if x["tipo"] == "series" and normal(x["titulo"]) == normal(t["titulo"])}
+        return t["id"] not in ids and (bool(ids) or await self.biblio.hay_otra(t))
+
+    async def hay_sitio(self, n: int) -> None:
+        """Para lo que se baja sin preguntar. SinSitio si después quedaría menos de lo que se ha puesto en los ajustes."""
+        minimo = self.opts["libre_min"] * GB
+        if not minimo or (libre := await self.qbit().libre()) is None:
+            return
+        for t in await self.qbit().torrents():  # lo que aún está bajando también lo va a ocupar
+            x = self.fichas.d.get(t["hash"].lower())
+            if x and x.bajando and not t["done"]:
+                libre -= int((x["bytes"] or x["previsto"]) * (1 - t["progress"]))
+        if libre - n < minimo:
+            raise SinSitio(f"en el disco de las descargas quedarían menos de {self.opts['libre_min']} GB libres")
 
     async def carpeta_de(self, t: dict) -> dict | None:
         """En cuál va un título: {"anime": None si no está claro, "nombres": [la normal, la de anime]}. None: no se separan."""
@@ -142,7 +168,7 @@ class Motor:
 
     async def tengo(self, t: dict) -> bool | set:
         """Lo que ya hay de un título o está en camino. Serie: {(temporada, episodio)}."""
-        hay, bajando = await self.biblio.de(t), self.fichas.bajando(t["id"])
+        hay, bajando = await self.biblio.de(t, await self.aparte(t)), self.fichas.bajando(t["id"])
         if t["tipo"] == "movie":
             return hay or bool(bajando)
         eps = {s["temporada"]: [e["episodio"] for e in s["episodios"] if e["emitido"]] for s in t.get("temporadas", [])}
@@ -179,7 +205,7 @@ class Motor:
         return {"opcion": self.opciones.guardar(o, t, temporada, episodio, perfil),
                 **{k: o[k] for k in ("nombre", "calidad", "tamano", "tamano_de", "seeds", "idiomas", "subs", "pack",
                                      "proveedores", "fuente", "grupo", "necesita_subs", "audio", "subs_es", "tramo")},
-                "hash": o["hash"], "subs_por": o.get("subs_por"), "raro": o["raro"], "dudoso": o["dudoso"], "equipo": version(o)[0]}
+                "hash": o["hash"], "subs_por": o.get("subs_por"), "raro": o["raro"], "pega": o.get("pega", ""), "dudoso": o["dudoso"], "equipo": version(o)[0]}
 
     async def mandar(self, x: dict, quiere: list | None = None, auto: bool = False, sustituye: str | None = None) -> dict:
         """A qBittorrent, si a quien lo pide le cabe. DownloadsError."""
@@ -202,6 +228,7 @@ class Motor:
         """A qBittorrent. `quiere`: de un pack, solo esos [(temporada, episodio)]: lo termina gestor.py. DownloadsError."""
         h, existia = x["opcion"]["hash"], False
         x["anime"] = bool((await self.carpeta_de(x["titulo"]) or {}).get("anime"))
+        x["aparte"] = await self.aparte(x["titulo"])
         if quiere:
             existia = any(t["hash"].lower() == h for t in await self.qbit().torrents())
         if existia:  # ya está, con otros episodios: se le piden estos también
@@ -210,16 +237,19 @@ class Motor:
                 if antes.get("de") != de["id"] or {tuple(e) for e in quiere} <= {tuple(e) for e in antes.get("eps") or antes.get("quiere") or []}:
                     raise DownloadsError("ese torrent ya está en el servidor: elige otra opción")
             x["opcion"] = {**x["opcion"], "nombre": antes.get("nombre") or x["opcion"]["nombre"]}
-            r = {"ok": True, "nombre": x["opcion"]["nombre"], "carpeta": carpeta(self.opts, x["titulo"], x["temporada"], x["anime"])}
+            r = {"ok": True, "nombre": x["opcion"]["nombre"], "carpeta": carpeta(self.opts, x["titulo"], x["temporada"], x["anime"], x["aparte"])}
         else:
             antes = {}
             r = await anadir(self.qbit(), self.opts, x, parar=bool(quiere))
+        if x["titulo"]["tipo"] == "series":
+            self.carpetas.fijar(x["titulo"]["id"], x["aparte"])
         medio = self.fichas.d.get(sustituye) if sustituye != h else None
         primero = medio.get("sustituye") if medio else None
         self.fichas.apuntar(x, quiere, auto, (primero or sustituye) if sustituye != h else None, existia)
+        self.fichas.d[h]["previsto"] = ocupa(x, quiere)
         if self.opts["plantilla"].strip() and x["titulo"]["tipo"] == "series":
             self.fichas.d[h]["nombrar"] = True  # al terminar, gestor.py
-            self.fichas.guardar()
+        self.fichas.guardar()
         if primero:  # iba a sustituir a otro y tampoco ha arrancado: fuera, y este releva al primero
             medio["sustituye"] = None
             await self.gestor.quitar(sustituye, True)
@@ -229,7 +259,8 @@ class Motor:
         return r
 
     async def llevar(self, t: dict, anime: bool) -> int:
-        de, a, n = carpeta(self.opts, t, None, not anime), carpeta(self.opts, t, None, anime), 0
+        aparte = await self.aparte(t)
+        de, a, n = carpeta(self.opts, t, None, not anime, aparte), carpeta(self.opts, t, None, anime, aparte), 0
         vivos = {x["hash"].lower() for x in await self.qbit().torrents()}
         for h, x in list(self.fichas.d.items()):
             if x["id"] != t["id"] or h not in vivos:

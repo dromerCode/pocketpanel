@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from tests.medios_gustos import GUSTOS
 from app.modules.medios.biblioteca import Biblioteca, sin_fantasmas
 from app.modules.medios.perfiles import marcar
 from app.modules.medios.pool import ordenar
@@ -37,7 +38,7 @@ def test_another_title_goes_last():
     marcar(ops, "vos", "ja")
     marcar_raros(ops, ["Mi Serie"])
     # El otro nombre que usan muchos, lo doblado (va con el título traducido) y lo que no se puede leer, no son raros
-    assert [o["hash"] for o in ops if o["raro"]] == [H1] and ordenar(ops)[-1]["hash"] == H1
+    assert [o["hash"] for o in ops if o["raro"]] == [H1] and ordenar(ops, GUSTOS)[-1]["hash"] == H1
 
 
 # --- biblioteca ---------------------------------------------------------------------------------------------------

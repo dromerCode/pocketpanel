@@ -100,6 +100,13 @@ class Avisos:
         self.usos[quien] = [u for u in self.usos.get(quien, []) if u is not uso]
         self.guardar()
 
+    def releva(self, quien: str, viejo: str, nuevo: str, n: int) -> None:
+        """Lo que pidió se ha cambiado por otro, que cuenta en su lugar. No se le pregunta si le cabe: no lo ha elegido."""
+        for u in self.usos.get(quien, []):
+            if u["hash"] == viejo:
+                u.update(hash=nuevo, bytes=n, medido=False)
+        self.guardar()
+
     def sin_medir(self) -> int:
         """Lo reservado que qBittorrent aún no cuenta como ocupado."""
         return sum(u["bytes"] for us in self.usos.values() for u in us if not u.get("medido"))

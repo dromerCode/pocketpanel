@@ -11,7 +11,7 @@ from app.config import ConfigError, load_config
 from app.modules.medios import descargas
 from app.modules.medios.cinemeta import Cinemeta, CinemetaError
 from app.modules.medios.descargas import Opciones, carpeta, limpio
-from app.base.downloads.downloads import DownloadsError
+from app.base.downloads.downloads import DownloadsError, YaEsta
 from tests.medios_fakes import H1, H2, Addons, Reloj, opts, stream
 from tests.test_modules import client
 
@@ -46,10 +46,14 @@ def cinemeta(r):
 class QBit:
     def __init__(self):
         self.puestos, self.tiene, self.sitio = [], set(), 500 * 1024 ** 3
+        self.red = True
+
+    async def con_red(self):
+        return self.red
 
     async def add_magnet(self, magnet, category, savepath, parar=False):
         if magnet in self.tiene:
-            raise DownloadsError("qBittorrent no lo ha añadido: seguramente ya lo tiene")
+            raise YaEsta("qBittorrent no lo ha añadido: seguramente ya lo tiene")
         self.tiene.add(magnet)
         self.puestos.append((magnet, category, savepath))
 

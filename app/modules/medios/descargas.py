@@ -11,6 +11,10 @@ TTL = 2 * 3600     # lo que vale una opción enseñada (el bot puede tardar en p
 MAX_OPCIONES = 3000
 
 
+class SinSitio(DownloadsError):
+    """Queda poco sitio en el disco para lo que se baja solo."""
+
+
 def limpio(nombre: str) -> str:
     """Un nombre de carpeta válido en cualquier sistema de ficheros, sin nada que salga de la carpeta."""
     n = re.sub(r"\s*:\s*", " - ", nombre)
@@ -26,14 +30,14 @@ def subcarpetas(opts: dict, tipo: str) -> list[str]:
     return [opts[k].strip() for k in (("carpeta_peliculas", "carpeta_anime_pelis") if tipo == "movie" else ("carpeta_series", "carpeta_anime"))]
 
 
-def carpeta(opts: dict, t: dict, temporada: int | None = None, anime: bool = False) -> str:
-    """Películas/Título (Año) · Series/Título/Season 01, o las de anime. Sin temporada (un pack de varias), la de la serie."""
+def carpeta(opts: dict, t: dict, temporada: int | None = None, anime: bool = False, aparte: bool = False) -> str:
+    """Películas/Título (Año) · Series/Título/Season 01, o las de anime. Sin temporada (un pack de varias), la de la serie.
+    `aparte`: hay otra serie que se llama igual, así que esta lleva el año."""
     normal, suya = subcarpetas(opts, t["tipo"])
     raiz = posixpath.join(opts["carpeta_base"], anime and suya or normal)
+    base = posixpath.join(raiz, limpio(f"{t['titulo']} ({t['anio']})" if t.get("anio") and (aparte or t["tipo"] == "movie") else t["titulo"]))
     if t["tipo"] == "movie":
-        nombre = limpio(f"{t['titulo']} ({t['anio']})" if t.get("anio") else t["titulo"])
-        return posixpath.join(raiz, nombre)
-    base = posixpath.join(raiz, limpio(t["titulo"]))
+        return base
     return base if temporada is None else posixpath.join(base, f"Season {temporada:02d}")
 
 
@@ -45,14 +49,21 @@ def parece_anime(t: dict, info: dict | None) -> bool | None:
 
 
 class Carpetas:
-    """Los títulos a los que se les ha elegido la carpeta a mano: {id: si va con el anime}."""
+    """Los títulos a los que se les ha elegido la carpeta a mano: {id: si va con el anime}. Y, de cada serie que se ha bajado,
+    si su carpeta lleva el año porque otra se llama igual (`aparte`): una vez decidido, no cambia."""
     def __init__(self, almacen):
         self.almacen = almacen
         self.d = {k: v for k, v in almacen.leer("carpetas").items() if isinstance(v, bool)}
+        self.aparte = {k: v for k, v in almacen.leer("aparte").items() if isinstance(v, bool)}
 
     def poner(self, iid: str, anime: bool) -> None:
         self.d[iid] = anime
         self.almacen.poner("carpetas", self.d)
+
+    def fijar(self, iid: str, aparte: bool) -> None:
+        if self.aparte.get(iid) is not aparte:
+            self.aparte[iid] = aparte
+            self.almacen.poner("aparte", self.aparte)
 
 
 class Opciones:
@@ -80,9 +91,9 @@ class Opciones:
 async def anadir(qbit, opts: dict, x: dict, parar: bool = False) -> dict:
     """Añade una opción guardada. DownloadsError si qBittorrent no la acepta."""
     o, t = x["opcion"], x["titulo"]
-    ruta = carpeta(opts, t, None if o["pack"] == "varias" else x["temporada"], bool(x.get("anime")))
+    ruta = carpeta(opts, t, None if o["pack"] == "varias" else x["temporada"], bool(x.get("anime")), bool(x.get("aparte")))
     await qbit.add_magnet(make_magnet(o["hash"], o["nombre"], o["trackers"]), opts["categoria"], ruta, **({"parar": True} if parar else {}))
     return {"ok": True, "nombre": o["nombre"], "carpeta": ruta}
 
 
-__all__ = ["Carpetas", "DownloadsError", "Opciones", "SIN_QBIT", "anadir", "carpeta", "limpio", "parece_anime", "subcarpetas"]
+__all__ = ["Carpetas", "DownloadsError", "Opciones", "SIN_QBIT", "SinSitio", "anadir", "carpeta", "limpio", "parece_anime", "subcarpetas"]

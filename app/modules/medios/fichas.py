@@ -34,6 +34,9 @@ CAMPOS = {
     "pista": None,        # [archivo, temporada, episodio]: lo que dijo el proveedor
     "archivos": None,     # {archivo: [temporada, episodio]}
     "bytes": None,        # lo que ocupa de verdad
+    "mirado": False,      # se ha comprobado que trae un vídeo
+    "sospecha": "",       # por qué se ha parado: no trae ninguno, o trae un programa
+    "previsto": 0,        # lo que se calculó que ocuparía, hasta saberlo
     "elegido": True,      # de un pack: ya se han marcado los archivos
     "existia": False,     # el torrent ya estaba en qBittorrent al pedirla
     # Cómo va
@@ -49,6 +52,7 @@ CAMPOS = {
     "antes": None,        # {nombre nuevo: el que traía}
     "videos": None,       # {archivo: qué pasa con sus subtítulos}
     "cuando": 0, "intentos": 0,  # cuándo se vuelven a mirar, y cuántas veces van
+    "cortes": 0,          # las que no se ha podido porque no contestaba el servidor o qBittorrent
     "sin_es": False,      # se quería en español y no se oye en español
     "avisa": False,       # aún no se ha contado (avisos.py)
 }

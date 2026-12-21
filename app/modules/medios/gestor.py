@@ -6,6 +6,7 @@ pone en marcha. Las fichas, en fichas.py."""
 import asyncio
 import logging
 import posixpath
+import re
 import shlex
 import time
 
@@ -21,6 +22,10 @@ SIN_METADATOS = 1800      # ni siquiera se sabe qué archivos trae: no hay nadie
 METADATOS = ("metaDL", "forcedMetaDL")
 ESPERA = ("queuedDL", "checkingDL", "checkingResumeData", "allocating", "moving")
 INSISTIR = 900             # en ponerle su nombre a uno que no se deja
+ESTROPEADO = ("error", "missingFiles")  # el disco lleno, sin permisos…: otro torrent acabaría igual
+SIN_RED = 900              # sin red este tiempo: se avisa
+PROGRAMA = re.compile(r"\.(exe|scr|lnk|bat|cmd|msi|vbs|vbe|jse?|wsf|ps1|pif|hta|jar|apk)\Z", re.I)
+INOFENSIVO = re.compile(r"DO_NOT_MIRROR", re.I)  # lo llevan los de RARBG: son unos bytes de texto
 MUERTO = 30 * 86400       # lo que se recuerda que un torrent no lo tiene nadie
 
 
@@ -70,6 +75,8 @@ class Gestor:
         self.avisos: list[str] = []
         self.tarea: asyncio.Task | None = None
         self._mov: dict[str, tuple[float, float]] = {}  # hash → (cuánto llevaba, cuándo cambió)
+        self._sin_red: float | None = None  # desde cuándo; 0: ya se ha avisado
+        self._rotos: set[str] = set()       # ya se ha avisado de su error
 
     def pendientes(self) -> list[str]:
         return [h for h, x in self.fichas.d.items() if x.por_gestionar]
@@ -83,6 +90,7 @@ class Gestor:
     async def mirar(self) -> None:
         try:
             ts = {t["hash"].lower(): t for t in await self.qbit().torrents()}
+            await self._red(ts)
         except DownloadsError:
             return
         for h in self.pendientes():
@@ -105,7 +113,56 @@ class Gestor:
             except Exception as e:  # noqa: BLE001 — una rara no para a las demás
                 log.warning("descarga %s: %s", h, type(e).__name__)
 
+    async def _red(self, ts: dict) -> None:
+        """Si qBittorrent no llega a nadie, que algo no baje no quiere decir nada: el tiempo no cuenta."""
+        quietos = [t for h in self.pendientes() if (t := ts.get(h)) and not t["done"] and not t["paused"] and not t["dl"]]
+        if not quietos or await self.qbit().con_red():
+            if self._sin_red == 0:
+                self.avisos.append("qBittorrent vuelve a tener conexión: siguen las descargas")
+            self._sin_red = None
+            return
+        if self._sin_red is None:
+            self._sin_red = self.clock()
+        elif self._sin_red and self.clock() - self._sin_red > SIN_RED:
+            self._sin_red = 0
+            self.avisos.append("qBittorrent no tiene conexión: las descargas esperan. Si va por una VPN, mira si está caída")
+        for t in quietos:
+            self._mov[t["hash"].lower()] = (t["progress"], self.clock())
+
+    async def _falso(self, h: str, x: dict) -> bool:
+        """En cuanto se sabe qué trae: ¿hay un vídeo, y ningún programa? True si el torrent se ha quitado."""
+        _, archivos = await self.qbit().archivos(h)
+        if not archivos:
+            return False
+        nombres = [a["nombre"] for a in archivos]
+        programa = next((n for n in nombres if PROGRAMA.search(n) and not INOFENSIVO.search(n)), None)
+        x["mirado"] = True
+        if x["existia"] or not programa and any(VIDEO.search(n) and not MUESTRA.search(n) for n in nombres):
+            self.fichas.guardar()
+            return False
+        por_que = f"trae un programa ({posixpath.basename(programa)[:60]})" if programa else "no trae ningún vídeo"
+        if x["auto"]:
+            log.info("descarga %s descartada: %s", h, por_que)
+            await self.qbit().quitar(h, True)
+            await self._vuelve(x)
+            x.pasa("descartado", elegido=True, sustituye=None, nombrar=False)
+            self.fichas.guardar()
+            self.al_fallar(x["id"], [] if x["mejora"] else x.episodios, h)
+            return True
+        x["sospecha"] = por_que
+        self.fichas.guardar()
+        await self.qbit().set_paused(h, True)
+        self.avisos.append(f"{self.fichas.titulo(x)}: {por_que}. Lo he parado: mejor quítalo y elige otro")
+        return False
+
     async def _uno(self, h: str, x: dict, t: dict, ts: dict) -> None:
+        if x["sospecha"]:
+            if t["paused"]:
+                return
+            x["sospecha"] = ""  # lo ha reanudado: él sabrá
+            self.fichas.guardar()
+        if not x["mirado"] and not x["terminado"] and t["state"] not in METADATOS and (await self._falso(h, x) or x["sospecha"]):
+            return
         if not x["elegido"] and t["state"] not in METADATOS:
             if await self._elegir(h, x):
                 return
@@ -193,6 +250,13 @@ class Gestor:
 
     def _vigilar(self, h: str, x: dict, t: dict) -> bool:
         """True: es uno pedido a mano y hay que buscarle relevo."""
+        if t["state"] in ESTROPEADO:
+            self._mov[h] = (t["progress"], self.clock())
+            if h not in self._rotos:
+                self._rotos.add(h)
+                self.avisos.append(f"{self.fichas.titulo(x)}: qBittorrent lo ha parado por un error. Mira si queda sitio en el disco")
+            return False
+        self._rotos.discard(h)
         antes, ahora = self._mov.get(h), self.clock()
         if not antes and 0 < t.get("activo", 0) < ahora:  # el panel se acaba de abrir: qBittorrent sabe desde cuándo no se mueve
             antes = self._mov[h] = (t["progress"], t["activo"])
@@ -277,7 +341,7 @@ class Gestor:
                 return {posixpath.join(carpeta, a["nombre"]) for a in archivos}
             mias = await rutas(h)
             vivos = {t["hash"].lower() for t in await self.qbit().torrents()}
-            for k, y in self.fichas.d.items():
+            for k, y in list(self.fichas.d.items()):  # mientras se mira puede entrar otra
                 if k != h and k in vivos and y["id"] == x["id"] and mias & await rutas(k):
                     con_archivos = False
                     break

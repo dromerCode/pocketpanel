@@ -89,7 +89,7 @@ def montar(r, m) -> SimpleNamespace:
             v["descargas"].append({**{c: t.get(c) for c in ("name", "progress", "state", "paused", "done", "dl", "eta", "size")}, "hash": h,
                                    "eligiendo": not x.get("elegido", True), "parado": bool(x.get("parado")), "auto": bool(x.get("auto")), "sustituye": x.get("sustituye"),
                                    "cambia": m.gestor.cambia(t) if x.get("auto") and not x.get("parado") else m.gestor.relevo(t, x),
-                                   "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "subs": m.fichas.vista(h),
+                                   "temporada": x.get("temporada"), "episodios": eps, "pack": x.get("pack"), "sospecha": x.get("sospecha") or "", "subs": m.fichas.vista(h),
                                    "version": version({"nombre": t["name"], "calidad": calidad(t["name"]), "fuente": ""})})
         for s in m.seguidas.vista():
             v = out.setdefault(s["id"], {"id": s["id"], "tipo": "series", "titulo": s["titulo"], "anio": None, "poster": portada(s), "descargas": []})

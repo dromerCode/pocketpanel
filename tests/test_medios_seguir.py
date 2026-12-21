@@ -7,7 +7,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from app.base.downloads.downloads import DownloadsError
+from app.base.downloads.downloads import DownloadsError, YaEsta
 from app.modules.medios.gestor import INSISTIR, PARADO, SIN_METADATOS, episodios_en
 from app.modules.medios.nombres import PLANTILLA, nombre, plan
 from app.modules.medios.parsers import episodios_de, es_pack, version
@@ -72,6 +72,13 @@ def test_a_pack_numbered_another_way():
 class QB:
     def __init__(self, disco):
         self.disco, self.ts, self.trae, self.mudos, self.caido, self.fallos = disco, {}, {}, set(), False, 0
+        self.red, self.sitio, self.no_quiere = True, 500 * 1024 ** 3, {}
+
+    async def con_red(self):
+        return self.red
+
+    async def libre(self):
+        return self.sitio
 
     def _esta(self):
         if self.caido:
@@ -80,8 +87,10 @@ class QB:
     async def add_magnet(self, magnet, category="", savepath="", parar=False):
         self._esta()
         h = parse_qs(magnet[8:])["xt"][0][9:]
+        if h in self.no_quiere:
+            raise self.no_quiere[h]
         if h in self.ts:
-            raise DownloadsError("seguramente ya lo tiene")
+            raise YaEsta("seguramente ya lo tiene")
         self.ts[h] = {"hash": h, "name": parse_qs(magnet[8:])["dn"][0], "state": "metaDL", "paused": False, "progress": 0, "done": False,
                       "dl": 0, "eta": None, "size": 1, "_dir": savepath, "_parar": parar, "_prio": {}}
 
@@ -147,7 +156,7 @@ class Casa:
         self.disco.mkdir()
         self.qb = p.ctx.downloads_qbit = QB(self.disco)
         p.ctx.ssh.run = SSH().run
-        p.ctx.cfg.mod("medios").update(carpeta_base="/downloads", carpeta_host=str(self.disco), subtitulos=False)
+        p.ctx.cfg.mod("medios").update(carpeta_base="/downloads", carpeta_host=str(self.disco), subtitulos=False, por_minuto=1000)
         self.hook = next(h for h in p.ctx.hooks if hasattr(h, "seguidas"))
         self.s, self.g = self.hook.seguidas, self.hook.gestor
         self.s.clock = self.g.clock = self.g.biblio.clock = self.reloj

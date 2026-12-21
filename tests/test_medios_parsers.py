@@ -1,6 +1,7 @@
 """Medios: lo que contesta cada addon (muestras de verdad, de una serie con licencia Creative Commons) → opciones."""
 import pytest
 
+from tests.medios_gustos import GUSTOS
 from app.modules.medios.parsers import FORMATOS, calidad, es_pack, parsear, trackers
 from app.modules.medios.pool import fusionar, ordenar
 
@@ -161,6 +162,6 @@ def test_merge_by_hash():
 def test_order():
     ops = [op("muerto", seeds=0), op("cam", calidad="cam", seeds=900), op("4k", calidad="2160p", seeds=500),
            op("pack", pack="temporada", seeds=999), op("poco", seeds=3), op("mucho", seeds=80), op("nose")]
-    assert [o["hash"] for o in ordenar(ops)] == ["mucho", "nose", "4k", "poco", "pack", "cam", "muerto"]
+    assert [o["hash"] for o in ordenar(ops, GUSTOS)] == ["mucho", "nose", "4k", "poco", "pack", "cam", "muerto"]
     packs = [op("varias", pack="varias", seeds=99), op("una", pack="temporada", seeds=1)]
-    assert [o["hash"] for o in ordenar(packs, prefiere_pack=True)] == ["una", "varias"]
+    assert [o["hash"] for o in ordenar(packs, GUSTOS, prefiere_pack=True)] == ["una", "varias"]
