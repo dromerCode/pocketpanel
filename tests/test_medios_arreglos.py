@@ -41,6 +41,17 @@ def test_two_series_with_the_same_name():
     assert asyncio.run(b.de({**VIEJA, "id": "tt9999999", "anio": 2000})) == {(1, 1), (1, 2), (1, 3)}
 
 
+def test_the_year_of_a_season_is_not_another_series():
+    ar = Indice()
+    de_archivos(ar, ["Series/One Piece S06 (2023)/One Piece S06E01.mkv", "Series/One Piece - Season 7 (2024)/One Piece S07E01.mkv"], OPTS)
+    b = Biblioteca(OPTS, None)
+
+    async def indices():
+        return Indice(), ar
+    b.indices = indices
+    assert asyncio.run(b.de(VIEJA)) == {(6, 1), (7, 1)}
+
+
 def test_the_second_one_gets_its_own_folder(casa):  # noqa: F811
     casa.ofrece("a", "Mi Serie S06E01 1080p-G", [cap(1)], [(6, 1)])
     otra = {"opcion": {"hash": "f" * 40, "nombre": "X", "pack": None}, "temporada": 6, "episodio": 1,
@@ -71,6 +82,19 @@ def test_without_network_nothing_is_dead(casa):  # noqa: F811
     for _ in range(3):
         casa.pasa(HORA)
     assert h in casa.hook.muertos and "b" in casa.bajando  # ahora sí
+
+
+def test_pausing_everything_without_network_is_not_being_back(casa):  # noqa: F811
+    h = casa.ofrece("a", "Mi Serie S06E01 1080p-G", [cap(1)], [(6, 1)])
+    casa.seguir()
+    casa.pasa()
+    casa.qb.red = False
+    assert "no tiene conexión" in str(casa.pasa() + casa.pasa(HORA))
+    casa.p.portal.call(casa.qb.set_paused, h, True)
+    assert casa.pasa(HORA) == []
+    casa.p.portal.call(casa.qb.set_paused, h, False)
+    casa.qb.red = True
+    assert "vuelve a tener conexión" in str(casa.pasa())
 
 
 def test_an_error_in_qbittorrent_is_told_once_and_not_changed(casa):  # noqa: F811
@@ -215,6 +239,23 @@ def test_a_fake_picked_by_hand_is_paused_and_told(casa):  # noqa: F811
     assert not casa.qb.ts[h]["paused"] and not casa.hook.fichas.d[h]["sospecha"]
 
 
+def test_a_fake_that_cannot_be_paused_is_tried_again(casa):  # noqa: F811
+    h = casa.ofrece("a", "Mi Serie S06E01 1080p-G", ["x.exe"], [(6, 1)])
+    r = casa.p.get(f"/api/medios/opciones?tipo=series&id={IID}&temporada=6&episodio=1").json()
+    casa.p.post("/api/medios/anadir", json={"opcion": r["opciones"][0]["opcion"]})
+    bien, veces = casa.qb.set_paused, []
+
+    async def falla(h_, p):
+        veces.append(h_)
+        raise DownloadsError("no responde")
+    casa.qb.set_paused = falla
+    casa.pasa()
+    casa.pasa()
+    assert len(veces) > 1 and not casa.hook.fichas.d[h]["sospecha"]
+    casa.qb.set_paused = bien
+    assert "trae un programa" in str(casa.pasa()) and casa.qb.ts[h]["paused"]
+
+
 # ---------- sitio en el disco ----------
 
 def test_nothing_alone_when_the_disk_is_nearly_full(casa):  # noqa: F811
@@ -293,6 +334,9 @@ def test_too_big_is_not_chosen_alone_but_can_be_picked(casa):  # noqa: F811
         casa.hay[(6, 1)][-1]["title"] = casa.hay[(6, 1)][-1]["title"].replace("💾 1 GB", f"💾 {gb} GB")
     ops = casa.p.get(f"/api/medios/opciones?tipo=series&id={IID}&temporada=6&episodio=1").json()["opciones"]
     assert [(o["hash"][0], o["pega"]) for o in ops] == [("b", ""), ("a", "pasa de 8 GB por capítulo")]
+    q = f"/api/medios/opciones?tipo=series&id={IID}&temporada=6&episodio=1"
+    assert casa.p.get(q + "&gb=15&calidad=0").json()["opciones"][0]["hash"][0] == "a"  # lo que se está eligiendo, sin guardar
+    assert casa.p.get(q + "&calidad=5").status_code == 400
     casa.seguir()
     casa.pasa()
     assert set(casa.bajando) == {"b"}

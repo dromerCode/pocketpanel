@@ -152,7 +152,7 @@ class Automatico:
             while eps:
                 try:
                     x = await self.poner(t, temporada, eps, idioma, dudosas=True)
-                    error = "no hay ninguna opción con seeds en tus idiomas y hasta la calidad máxima"
+                    error = "no hay ninguna opción con seeds en tus idiomas y dentro de tus preferencias"
                 except SinHueco as err:
                     j.log(f"{etiqueta(temporada, eps[0])}: {err}")
                     mal += [etiqueta(temporada, n) for n in eps]

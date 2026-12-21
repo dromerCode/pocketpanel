@@ -61,7 +61,7 @@ export function seguir(t, hay) {
       const sigue_ = (f) => elegirVersion(t, {
         panel, atras: pon, faltan: f ? t.temporadas.filter((x) => marcadas.has(x.temporada)).flatMap((x) => sinTener(x).map((e) => [x.temporada, e.episodio])) : [],
         muestra: t.temporadas.filter((x) => marcadas.has(x.temporada) || !marcadas.size && x.temporada).flatMap((x) => x.episodios.filter((e) => e.emitido).map((e) => [x.temporada, e.episodio])).at(-1),
-        idioma: lang.value, como: s?.como,
+        idioma: lang.value, prefs: prefs(), como: s?.como,
         seguir: (mas, dicho) => manda({ method: "PUT", body: { temporadas: [...marcadas], nuevas: nuevas.checked, idioma: lang.value, prefs: prefs(), faltan: f, ...mas } }, dicho) });
       pie.replaceChildren(...[
         n ? el("button", { class: "btn btn-sm btn-primary", onclick: () => sigue_(true) }, `Elegir torrents de ${n === 1 ? "el que falta" : `los ${n} que faltan`}`) : null,
@@ -104,7 +104,7 @@ const MAX_ELEGIR = 12;  // capítulos que se enseñan; si faltan más, los demá
 
 /** Segundo paso de seguir: qué versión (grupo y calidad) y qué torrent de cada capítulo. `faltan`: [[temporada, episodio]].
  *  `solo`: se descargan esos y ya está, sin seguir la serie. Sin ninguno que falte, solo la versión de los que salgan, mirando lo que hay del último emitido (`muestra`). */
-export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, como, solo, seguir: manda }) {
+export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: lang, prefs, como, solo, seguir: manda }) {
   const pide = faltan.slice(0, solo ? 60 : MAX_ELEGIR), mira = pide.length ? pide : muestra ? [muestra] : [];
   if (!mira.length) return manda({ como: null }, "Lo que salga se descargará solo");
   const vuelta = {};  // si se sale de aquí mientras llegan las respuestas, no se pinta
@@ -116,7 +116,7 @@ export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: 
   const veces = (k) => bajadas.filter((x) => x === k).length;
   let elegida = como ? `${como.equipo}|${como.calidad}` : null, tocada = !!como, todas = false;
 
-  /** Las versiones que hay, la que más capítulos cubre delante. */
+  /** Las versiones que hay. Delante, la que se entiende, la que más capítulos cubre y la que más se parece a lo que se prefiere. */
   function versiones() {
     const vs = new Map();
     for (const f of filas) for (const o of f.ops || []) {
@@ -128,9 +128,12 @@ export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: 
     const cuenta = (v, vale) => [...v.eps.values()].filter(vale).length;
     const subs = (v) => cuenta(v, (o) => o.subs_es === "si");
     // Delante, la que se entiende (audio o subtítulos en español) en al menos la mitad de los capítulos
+    // Lo que pasa del tamaño o lleva algo que no se quiere, detrás; de lo demás, en qué puesto sale en su lista
+    const pegas = (v) => cuenta(v, (o) => o.pega) * 2 > v.eps.size;
+    const puesto = (v) => [...v.eps].reduce((a, [f, o]) => a + f.ops.indexOf(o), 0) / v.eps.size;
     const bien = (v) => { const n = cuenta(v, (o) => o.subs_es === "si" || o.audio.some((a) => a === "es" || a === "lat")); return n * 2 >= filas.length ? n : 0; };
-    return [...vs.values()].map((v) => ({ ...v, subs: subs(v), bien: bien(v), seeds: Math.min(...[...v.eps.values()].map((o) => o.seeds ?? 0)) }))
-      .sort((a, b) => b.bien - a.bien || b.eps.size - a.eps.size || b.seeds - a.seeds);
+    return [...vs.values()].map((v) => ({ ...v, subs: subs(v), bien: bien(v), pega: pegas(v), puesto: puesto(v), seeds: Math.min(...[...v.eps.values()].map((o) => o.seeds ?? 0)) }))
+      .sort((a, b) => a.pega - b.pega || b.bien - a.bien || b.eps.size - a.eps.size || a.puesto - b.puesto || b.seeds - a.seeds);
   }
   const deFila = (f) => f.suya || f.ops?.find((o) => clave(o) === elegida) || f.ops?.[0] || null;
 
@@ -187,7 +190,7 @@ export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: 
   await Promise.all([0, 1].map(async () => {
     for (let f; (f = cola.pop()) && panel.vuelta === vuelta;) {
       try {
-        const q = new URLSearchParams({ tipo: "series", id: t.id, temporada: f.s, episodio: f.e, idioma: lang, limite: 50, esperar: true });
+        const q = new URLSearchParams({ tipo: "series", id: t.id, temporada: f.s, episodio: f.e, idioma: lang, limite: 50, esperar: true, ...(prefs ? { calidad: prefs.calidad || 0, gb: prefs.gb || 0 } : {}) });
         f.ops = (await api(`/api/medios/opciones?${q}`)).opciones.filter(sirve);
       } catch (e) {
         f.error = e.message;

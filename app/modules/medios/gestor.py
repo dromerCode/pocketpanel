@@ -116,7 +116,9 @@ class Gestor:
     async def _red(self, ts: dict) -> None:
         """Si qBittorrent no llega a nadie, que algo no baje no quiere decir nada: el tiempo no cuenta."""
         quietos = [t for h in self.pendientes() if (t := ts.get(h)) and not t["done"] and not t["paused"] and not t["dl"]]
-        if not quietos or await self.qbit().con_red():
+        if not quietos:
+            return  # nada que dependa de ello: ni se pregunta
+        if await self.qbit().con_red():
             if self._sin_red == 0:
                 self.avisos.append("qBittorrent vuelve a tener conexión: siguen las descargas")
             self._sin_red = None
@@ -136,8 +138,8 @@ class Gestor:
             return False
         nombres = [a["nombre"] for a in archivos]
         programa = next((n for n in nombres if PROGRAMA.search(n) and not INOFENSIVO.search(n)), None)
-        x["mirado"] = True
         if x["existia"] or not programa and any(VIDEO.search(n) and not MUESTRA.search(n) for n in nombres):
+            x["mirado"] = True
             self.fichas.guardar()
             return False
         por_que = f"trae un programa ({posixpath.basename(programa)[:60]})" if programa else "no trae ningún vídeo"
@@ -145,13 +147,13 @@ class Gestor:
             log.info("descarga %s descartada: %s", h, por_que)
             await self.qbit().quitar(h, True)
             await self._vuelve(x)
-            x.pasa("descartado", elegido=True, sustituye=None, nombrar=False)
+            x.pasa("descartado", mirado=True, elegido=True, sustituye=None, nombrar=False)
             self.fichas.guardar()
             self.al_fallar(x["id"], [] if x["mejora"] else x.episodios, h)
             return True
-        x["sospecha"] = por_que
+        await self.qbit().set_paused(h, True)  # antes de apuntarlo: si falla, se repite
+        x.update(mirado=True, sospecha=por_que)
         self.fichas.guardar()
-        await self.qbit().set_paused(h, True)
         self.avisos.append(f"{self.fichas.titulo(x)}: {por_que}. Lo he parado: mejor quítalo y elige otro")
         return False
 

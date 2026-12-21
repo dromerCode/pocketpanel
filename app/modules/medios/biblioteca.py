@@ -88,13 +88,13 @@ def de_archivos(ind: Indice, rutas: list[str], genericas: set[str] = frozenset()
             continue
         temporada = next((int(m[1]) for c in reversed(carpetas) if (m := TEMPORADA.match(c))), None)
         ep = episodio_de(nombre, temporada or 1)
-        # «Título (2023)/…»: hay series distintas que se llaman igual
-        anio_s = next((int(m[1]) for c in reversed(carpetas) if (m := CON_ANIO.search(c))), None)
+        # «Título (2023)/…»: hay series distintas que se llaman igual. «Título S06 (2023)» no dice eso: es el de la temporada
+        anios = {normal(c[:m.start() + 1]): int(m[1]) for c in carpetas if (m := CON_ANIO.search(c))}
         # El título puede estar en el archivo o en cualquiera de sus carpetas
         for n, anio in map(partir, [nombre, *(c for c in carpetas if not TEMPORADA.match(c))]):
             if n in GENERICAS or n in genericas:
                 continue
-            ind.episodio(n, ep, None, anio_s) if ep else ind.peli(n, anio)
+            ind.episodio(n, ep, None, anios.get(n)) if ep else ind.peli(n, anio)
 
 
 async def _nada() -> set[str]:

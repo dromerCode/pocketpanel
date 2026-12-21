@@ -13,6 +13,7 @@ from .descargas import subcarpetas
 from .opensubtitles import SubsError
 from .perfiles import en_idiomas
 from .pool import ordenar
+from .preferencias import Gustos, leer
 from .subtitulos import PostError
 
 MAX_EPISODIOS = 40  # de una temporada, al mirar cuántos tienen subtítulos
@@ -68,11 +69,12 @@ def montar(r, m) -> SimpleNamespace:
     @r.get("/opciones")
     async def ver_opciones(tipo: str, id: str, temporada: int | None = None, episodio: int | None = None,
                            limite: int = 5, idioma: str = "", todos: bool = False, packs: bool = True,
-                           esperar: bool = False):
+                           esperar: bool = False, calidad: int | None = None, gb: int | None = None):
         """Película: tipo e id. Episodio: además, temporada y episodio. Temporada entera: sin episodio.
         idioma: solo las que se oyen en ese (uno de los de los ajustes). todos: también las de otros idiomas.
         packs: al pedir un episodio, si salen también las temporadas completas. esperar: si un proveedor está en su límite por
-        minuto, se espera a que se pueda en vez de ir sin él."""
+        minuto, se espera a que se pueda en vez de ir sin él. calidad y gb: lo que se prefiere para esta serie, aunque aún no
+        se haya guardado; 0, lo de los ajustes."""
         mios = m.idiomas_de(idioma)
         t = await m.titulo_de(tipo, id)
         vid, entera = id, False
@@ -104,7 +106,10 @@ def montar(r, m) -> SimpleNamespace:
             x = m.fichas.d.get(o["hash"])
             return bool(x) and x["id"] == id and not x.fuera and (
                 tipo == "movie" or entera or [temporada, episodio] in [list(e) for e in x.get("eps") or x.get("quiere") or []])
-        gustos = m.gustos(id)
+        try:
+            gustos = m.gustos(id) if calidad is None and gb is None else Gustos(m.opts, leer({"calidad": calidad, "gb": gb}))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         for o in ven:
             o["pega"] = gustos.pega(o, tipo, len(temp["episodios"]) if tipo == "series" else 0)
         ven = [o for o in ven if o["seeds"] != 0 or mia(o)]  # sin nadie que lo comparta no se puede bajar

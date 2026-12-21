@@ -178,7 +178,7 @@ class Seguidas:
                 if ahora - s["intentos"].setdefault(ep, ahora) > RENDIRSE:
                     s["hechos"].append(ep)
                     del s["intentos"][ep]
-                    self.avisos.append(f"{t['titulo']} {ep}: llevo un mes buscando y no hay ninguna opción en tus idiomas. Lo dejo")
+                    self.avisos.append(f"{t['titulo']} {ep}: llevo un mes buscando y no hay ninguna opción en tus idiomas y dentro de tus preferencias. Lo dejo")
                 else:
                     esperan.append(ep)
                     edades.append(edad)
