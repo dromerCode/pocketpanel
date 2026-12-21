@@ -864,7 +864,7 @@ let pagVigila = 0;
 /** Cuándo sale el próximo episodio: «1x12 · sáb 26 dic». */
 function proximo(s) {
   if (s.buscando?.length) return [`buscando ${s.buscando[0]}`, "warn"];
-  if (!s.proximo) return ["sin fecha del próximo", ""];
+  if (!s.proximo) return ["sin fecha", ""];
   const f = new Date(s.proximo.cuando * 1000).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" });
   return [`${s.proximo.episodio} · ${f}`, ""];
 }
