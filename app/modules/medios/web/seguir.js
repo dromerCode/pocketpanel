@@ -114,6 +114,8 @@ export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: 
   const rotulo = (o) => `${o.equipo || "Sin grupo"} · ${o.calidad || "calidad desconocida"}`;
   const bajadas = (deId(t.id)?.descargas || []).map((d) => d.version.join("|"));
   const veces = (k) => bajadas.filter((x) => x === k).length;
+  /** Cuánto se ha bajado ya, si sigue valiendo: no si se acaba de pedir otra calidad o si pasa de lo que se quiere. */
+  const suele = (v) => (v.pega || prefs?.calidad && v.o.calidad !== `${prefs.calidad}p` ? 0 : veces(v.k));
   let elegida = como ? `${como.equipo}|${como.calidad}` : null, tocada = !!como, todas = false;
 
   /** Las versiones que hay. Delante, la que se entiende, la que más capítulos cubre y la que más se parece a lo que se prefiere. */
@@ -140,7 +142,7 @@ export async function elegirVersion(t, { panel, atras, faltan, muestra, idioma: 
   function pintaTodo() {
     if (panel.vuelta !== vuelta) return;
     const listas = filas.filter((f) => f.ops || f.error).length, vs = versiones();
-    if (!tocada && vs.length) elegida = [...vs].sort((a, b) => veces(b.k) - veces(a.k))[0].k;  // la que más se haya bajado de esta serie; si ninguna, la primera
+    if (!tocada && vs.length) elegida = [...vs].sort((a, b) => suele(b) - suele(a))[0].k;  // la que más se haya bajado de esta serie; si ninguna, la primera
     const radio = (k, cuerpo) => {
       const i = el("input", { type: "radio", name: "med-version" });
       i.checked = k === elegida;
