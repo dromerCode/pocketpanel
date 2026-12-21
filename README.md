@@ -258,6 +258,20 @@ How it works and why (`app/apikeys.py`):
 - **Within those limits, a key does what the app does there.** Give each agent only what it needs, read-only if
   that is enough.
 
+## Telegram bot
+
+One bot for the whole panel. Bolsa uses it for its alerts and the Indexador for notices and for searching and downloading by chat.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It gives you a **token**.
+2. Open your new bot and send it any message: a bot can't write first.
+3. Get your numeric ID from [@userinfobot](https://t.me/userinfobot).
+4. In the panel, **General settings → Conexiones → Telegram**: paste the token and your ID, press «Probar» and save.
+5. Switch it on in each module that should use it (the Indexador's is off by default).
+
+- The bot must not be used by another program at the same time: Telegram gives each message to only one reader. If that happens, it tells you in the chat.
+- It answers only you. To let others use the Indexador, add their IDs in its options, separated by commas; if they write to the bot, it tells them theirs. They see only what they asked for and have a limit of GB every 7 days.
+- The panel asks Telegram for messages, so there is nothing to open to the internet. The token is kept in `data/secrets.json`.
+
 ## Security notes
 
 - By default the backend binds to `127.0.0.1` with host networking: it is not reachable from your LAN, only
