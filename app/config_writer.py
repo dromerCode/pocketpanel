@@ -34,6 +34,8 @@ def apply_changes(path: str, env, *, general: dict | None = None, module: str | 
                 raise ConfigError(f"{k}: no se puede cambiar desde aquí")
             data[k] = yaml_safe(v)
     for name, vals in (connections or {}).items():
+        if not vals:  # las que solo tienen claves
+            continue
         cs = data.get("connections")
         if cs is None:
             cs = CommentedMap()

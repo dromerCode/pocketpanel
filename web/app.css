@@ -439,6 +439,15 @@ a { color: inherit; }
 }
 .mod-general .mod-card-title { color: var(--text); }
 
+.form-group { border: 1px solid var(--line); border-radius: 12px; }
+.form-group > summary { padding: 12px 14px; font-weight: 650; font-size: 14px; cursor: pointer; }
+.form-group > .form { padding: 2px 14px 14px; }
+.field-list { display: grid; gap: 8px; font-size: 13px; color: var(--muted); }
+.field-list .chips button { color: var(--text); }
+.field-list .chips button.on { color: var(--accent-ink); }
+.chips-more { display: flex; align-items: center; gap: 8px; }
+.form .chips-more input { flex: 1; min-width: 0; height: 36px; }
+
 /* Asistente de la primera vez */
 .setup { display: flex; flex-direction: column; height: 100dvh; }
 .setup-top { padding: max(14px, env(safe-area-inset-top)) 20px 0; }

@@ -90,7 +90,7 @@ and save. The panel rewrites `config.yml` (keeping your comments) and restarts i
 <p align="center"><img src="docs/screenshots/modules.png" alt="Modules screen" width="320"></p>
 
 **General settings**, on the same screen, has three parts: *General* (name, disks, alerts…), *Conexiones* (the programs
-the panel uses: qBittorrent, Sonarr, Radarr, Nginx Proxy Manager and ntfy, each entered once, with a «Probar» button)
+the panel uses: qBittorrent, Sonarr, Radarr, Nginx Proxy Manager, Telegram and ntfy, each entered once, with a «Probar» button)
 and *API keys*. If your `config.yml` comes from when downloads, ntfy, packages, updates and quick actions were modules,
 it is converted on the first start (a copy stays in `config.yml.bak-conexiones`, next to it or in `data/`).
 
@@ -316,7 +316,7 @@ Para tenerla como una app: menú del navegador → **"Instalar aplicación"** / 
 RAID, asistente IA, usuarios de Jellyfin…): tocas uno, lo activas, rellenas sus opciones, pulsas **Comprobar requisitos**
 (mira en el servidor si tienes lo necesario) y **Guardar y reiniciar**. El panel se reinicia solo en un par de
 segundos. En "Ajustes generales" hay tres partes: **General** (nombre, discos, avisos…), **Conexiones** (qBittorrent, Sonarr,
-Radarr, Nginx Proxy Manager y ntfy: cada cuenta se pone una vez y vale para todo) y **API keys**. Los widgets de Estado
+Radarr, Nginx Proxy Manager, Telegram y ntfy: cada cuenta se pone una vez y vale para todo) y **API keys**. Los widgets de Estado
 se añaden y se quitan con ✎.
 
 **Con el Asistente IA** (Claude Code, `agy` —la CLI de Google Antigravity—, OpenCode o Codex de OpenAI, instalados en el servidor): actívalo en

@@ -48,7 +48,9 @@ MODULE = Module(
 ```
 
 Field types: `str`, `int`, `bool`, `time` (`HH:MM`, `nullable=True` allows null), `list`, `choice` (`choices=[…]`)
-and `secret`. The defaults, the validation of `config.yml` and the form in the store all come from this list.
+and `secret`. To spare typing, give `options=[[value, "text"], …]`: an `int` becomes a dropdown and a `list` a set of
+buttons to tick (`other="Another one"` lets the user add more). With `group="…"` the fields are shown in sections; the one
+called `Avanzado` starts closed. `#modules/<name>` opens the form. The defaults, the validation of `config.yml` and the form in the store all come from this list.
 
 Options that don't fit a form field (nested dictionaries, lists of objects…) go in `options={"key": default}`, and
 `validate=fn` checks them: `fn(values) -> values` gets the module's values already merged with the defaults (only
@@ -80,6 +82,8 @@ What the core offers in `ctx`: `cfg`, `ssh` (run commands on the host), `docker`
 
 - append to `ctx.hooks` an object with `async tick(n, now) -> [(text, url)]`: it runs every 30 s and each pair it
   returns is sent as a push notification;
+- use the panel's Telegram bot (`ctx.telegram`, the one in Conexiones) behind a switch of its own: `if ctx.telegram.listo`,
+  `await ctx.telegram.call("sendMessage", json={…})`; `escuchar(answer, commands, users)` makes it reply (one module only);
 - append to `ctx.busy_checks` a function returning why the panel must not restart now (or `None`);
 - put data for the interface in `ctx.info["weather"]` (it arrives in `/api/me`, readable as `panel.weather`);
 - leave an object for other modules (`ctx.backup = …`). Reading something no module left gives `None`, so
