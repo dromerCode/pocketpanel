@@ -1,4 +1,4 @@
-// Claves de API para agentes (app/apikeys.py), en Ajustes generales: crear (se ve una sola vez), copiar, ver cuándo
+// Claves de API para agentes (app/apikeys.py), en Ajustes generales → API keys: crear (se ve una sola vez), copiar, ver cuándo
 // se usó cada una y revocarla. Van al momento, sin reiniciar el panel.
 import { api, copyText, el, fmtAgo, toast } from "./api.js";
 
@@ -12,7 +12,7 @@ function switchRow(label, help) {
 }
 
 function summary(k, titles) {
-  const mods = k.modules.map((m) => titles[m] || m).join(", ");
+  const mods = k.all ? "Todo" : k.modules.map((m) => titles[m] || m).join(", ");
   return `${mods} · ${k.write ? "leer y cambiar" : "solo leer"}${k.anywhere ? " · también desde internet" : ""}`;
 }
 
@@ -43,6 +43,7 @@ export function keysSection() {
   const chips = el("div", { class: "chips", role: "group", "aria-label": "Qué puede usar" });
   const picked = new Set();
   let titles = {};
+  let all = false;  // «Todo»: los módulos de ahora y los que se activen después
   let scopes = [];
   const notes = el("div", { class: "key-notes" });
 
@@ -55,20 +56,25 @@ export function keysSection() {
       return;
     }
     scopes = d.scopes;
-    titles = Object.fromEntries(d.scopes.map((s) => [s.name, s.title]));
-    chips.replaceChildren(...d.scopes.map((s) => {
-      const b = el("button", { type: "button", class: picked.has(s.name) ? "on" : "", title: s.desc,
-        "aria-pressed": String(picked.has(s.name)) }, `${s.icon} ${s.title}`);
-      b.onclick = () => {
-        if (picked.has(s.name)) picked.delete(s.name); else picked.add(s.name);
-        b.classList.toggle("on", picked.has(s.name));
-        b.setAttribute("aria-pressed", String(picked.has(s.name)));
-        drawNotes();
-      };
-      return b;
-    }));
+    titles = { ...d.titles, ...Object.fromEntries(d.scopes.map((s) => [s.name, s.title])) };
+    paint();
     list.replaceChildren(...(d.keys.length ? d.keys.map((k) => keyRow(k, titles, draw))
       : [el("li", { class: "muted small" }, "Ninguna todavía")]));
+  }
+
+  function paint() {
+    const chip = (on, title, text, onclick) => el("button", { type: "button", class: on ? "on" : "", title,
+      "aria-pressed": String(on), onclick: () => { onclick(); paint(); drawNotes(); } }, text);
+    chips.replaceChildren(
+      chip(all, "Todos los módulos, los de ahora y los que actives después", "✱ Todo", () => {
+        all = !all;
+        picked.clear();
+        write.input.checked = all;  // «todo» es también cambiar; se puede apagar para que solo lea
+      }),
+      ...scopes.map((s) => chip(!all && picked.has(s.name), s.desc, `${s.icon} ${s.title}`, () => {
+        all = false;
+        if (picked.has(s.name)) picked.delete(s.name); else picked.add(s.name);
+      })));
   }
 
   const name = el("input", { maxlength: 60, placeholder: "p. ej. el agente que lo va a usar", autocomplete: "off" });
@@ -80,8 +86,11 @@ export function keysSection() {
 
   // Lo que cada módulo elegido quiere que sepas (qué carpeta ve Archivos…) y, al dejarle cambiar cosas, sus avisos
   function drawNotes() {
-    const mine = scopes.filter((s) => picked.has(s.name));
+    const mine = scopes.filter((s) => all || picked.has(s.name));
     notes.replaceChildren(
+      ...(all ? [el("p", { class: "help" }, "✱ Todo: lee todos los módulos, también los que actives después"
+        + (write.input.checked ? ", los usa y puede activar y desactivar módulos. " : ". ")
+        + "Nunca los ajustes, las conexiones, las claves, la terminal, las acciones rápidas ni el asistente.")] : []),
       ...mine.filter((s) => s.note).map((s) => el("p", { class: "help" }, `${s.icon} ${s.title}: ${s.note}`)),
       ...(write.input.checked ? mine.filter((s) => s.write_warning)
         .map((s) => el("p", { class: "key-warn", role: "alert" }, `⚠ ${s.title}: ${s.write_warning}`)) : []));
@@ -93,7 +102,7 @@ export function keysSection() {
     error.textContent = "";
     try {
       const k = await api("/api/keys", { method: "POST", body: {
-        name: name.value, modules: [...picked], write: write.input.checked, anywhere: anywhere.input.checked } });
+        name: name.value, all, modules: [...picked], write: write.input.checked, anywhere: anywhere.input.checked } });
       const example = `curl -H "Authorization: Bearer ${k.key}" ${location.origin}/api/agent`;
       const copy = (text, what) => async () => {
         toast((await copyText(text)) ? `${what} copiado` : "No se ha podido copiar: selecciónalo a mano", false);
@@ -108,6 +117,7 @@ export function keysSection() {
       created.hidden = false;
       name.value = "";
       picked.clear();
+      all = false;
       write.input.checked = anywhere.input.checked = false;
       drawNotes();
       draw();
@@ -125,7 +135,7 @@ export function keysSection() {
     el("h2", { class: "section-title" }, "Claves de API para agentes"),
     el("p", { class: "muted small" }, "Para que una IA o un script use el panel sin el PIN, con la cabecera ",
       el("span", { class: "mono" }, "Authorization: Bearer <clave>"),
-      ". Cada clave solo puede lo que marques; nunca los ajustes, las claves, la terminal ni las acciones. ",
+      ". Cada clave solo puede lo que marques. ",
       "Se aplican al momento, sin «Guardar»."),
     form, created, list);
 }

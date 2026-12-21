@@ -9,9 +9,12 @@ siempre: la cookie puede con todo) o una clave, y con una clave decide por la fu
 
 - lo de un módulo (lo monta app/modules/__init__.py) vale si la clave lleva ese módulo y el módulo no ha dicho
   `api_keys=False` en su manifiesto (los que ejecutan órdenes en el host: terminal, acciones, asistente);
+- las partes fijas del panel (app/base: Descargas, ntfy, Paquetes, Actualizaciones) van con «estado»;
+- una clave con «Todo» (`all`) lleva todos los módulos que admiten claves, también los que se activen después, y puede
+  activar y desactivar esos mismos. Configurarlos no: sus opciones llevan rutas, órdenes y direcciones de cuentas;
 - lo marcado con `@panel_only` no vale nunca con clave (guardar cuentas o claves, cambiar cómo se publica algo…);
 - del núcleo, solo lo marcado con `@scope("estado")` (leer el estado del servidor); el resto (ajustes generales,
-  módulos, claves, avisos push…) no vale nunca con clave. Lo que no está marcado, tampoco: se niega por defecto.
+  conexiones, claves, avisos push…) no vale nunca con clave. Lo que no está marcado, tampoco: se niega por defecto.
 - GET es leer; lo demás (POST, PUT, DELETE…) es cambiar y pide una clave con `write`. Un GET que enseñe algo que sirve
   por sí solo (el código de una invitación, la URL de un enlace) lo calla si `read_only(request)`.
 - Los WebSocket (terminal, logs, chat del asistente) siguen siendo solo con cookie.
@@ -44,6 +47,7 @@ KEY_RE = re.compile(r"^ppk_([0-9a-f]{8})_([A-Za-z0-9_-]{43})$")
 MAX_KEYS = 50
 SAVE_EVERY = 60          # s: el último uso se guarda en disco como mucho una vez por minuto y clave
 CORE = "estado"          # el «módulo» de lo del núcleo que sí puede leer una clave
+MANAGE = "+modulos"      # ver qué módulos hay y activarlos o desactivarlos: solo las claves con «Todo»
 ANY = "*"                # rutas que vale cualquier clave (p. ej. /api/agent: quién soy)
 SAFE_METHODS = {"GET", "HEAD"}
 # La red privada, a mano: is_private también da por privadas las redes de documentación y otras reservadas
@@ -158,7 +162,8 @@ class ApiKeys:
     `self.keys` no se toca hasta que el fichero está guardado (se cambia por una lista nueva: quien la esté leyendo
     sin el lock sigue con la suya). Así lo que vale ahora y lo que valdrá tras reiniciar es siempre lo mismo."""
 
-    def __init__(self, data_dir: str, clock=time.time):
+    def __init__(self, data_dir: str, clock=time.time, base=()):
+        self.base = frozenset(base)  # las partes fijas (app/base): lo que abre además «estado»
         self.path = Path(data_dir) / FILE
         self.clock = clock
         self.keys: list[dict] = []
@@ -186,15 +191,20 @@ class ApiKeys:
     @staticmethod
     def view(k: dict) -> dict:
         """Lo que se enseña: todo menos el hash."""
-        return {x: k.get(x) for x in ("id", "name", "modules", "write", "anywhere", "created", "last_used", "last_ip")}
+        return {x: k.get(x) for x in ("id", "name", "modules", "write", "anywhere", "created", "last_used", "last_ip")} \
+            | {"all": k.get("all") is True}
 
     def list(self) -> list[dict]:
         return [self.view(k) for k in self.keys]
 
-    def create(self, name, modules, write=False, anywhere=False, allowed=()) -> tuple[dict, str]:
+    def create(self, name, modules, write=False, anywhere=False, allowed=(), all_=False) -> tuple[dict, str]:
         """Una clave nueva → (lo que se enseña, la clave entera: no se vuelve a ver nunca)."""
         name = _clean_name(name)
-        if not isinstance(modules, list) or not modules or not all(isinstance(m, str) for m in modules):
+        if not isinstance(all_, bool):
+            raise ValueError("all tiene que ser true o false")
+        if all_:
+            modules = []  # lo lleva todo: no hay lista que se quede vieja
+        elif not isinstance(modules, list) or not modules or not all(isinstance(m, str) for m in modules):
             raise ValueError("elige al menos un módulo")
         unknown = [m for m in modules if m not in allowed]
         if unknown:
@@ -209,7 +219,7 @@ class ApiKeys:
                 kid = secrets.token_hex(4)
             key = f"{PREFIX}{kid}_{secrets.token_urlsafe(32)}"
             entry = {"id": kid, "name": name, "hash": _hash(key), "modules": sorted(set(modules)), "write": write,
-                     "anywhere": anywhere, "created": int(self.clock()), "last_used": None, "last_ip": None}
+                     "all": all_, "anywhere": anywhere, "created": int(self.clock()), "last_used": None, "last_ip": None}
             keys = [*self.keys, entry]
             self._write(keys)
             self.keys = keys
@@ -237,6 +247,12 @@ class ApiKeys:
             if hmac.compare_digest(k["hash"], got) and k["id"] == m.group(1):
                 found = k
         return found
+
+    def covers(self, k: dict, need: str) -> bool:
+        """¿Lleva la clave ese permiso? «Todo» los lleva todos y «estado», además, las partes fijas del panel."""
+        if need == ANY or k.get("all") is True:
+            return True
+        return need != MANAGE and (need in k["modules"] or (need in self.base and CORE in k["modules"]))
 
     def used(self, k: dict, ip: str | None) -> None:
         with self._lock:
@@ -266,7 +282,7 @@ class ApiKeys:
         if fn is None or fn in _panel_only:
             raise HTTPException(403, "esto solo se puede hacer desde el panel, no con una clave de API")
         need = _scopes.get(fn)
-        if need is None or (need != ANY and need not in k["modules"]):
+        if need is None or not self.covers(k, need):
             raise HTTPException(403, f"la clave «{k['name']}» no tiene permiso para esto")
         if request.method not in SAFE_METHODS and need != ANY and not k.get("write"):
             raise HTTPException(403, f"la clave «{k['name']}» solo puede leer")

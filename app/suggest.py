@@ -105,10 +105,13 @@ def common_dir(paths: list[str]) -> str:
 async def suggest_module(name: str, ssh, docker) -> dict:
     """Las sugerencias de un módulo ({} si no tiene o no encuentra nada)."""
     mod = modules.suggester(name)
-    if not mod:
-        return {}
+    return await run_suggest(name, mod.suggest, ssh, docker) if mod else {}
+
+
+async def run_suggest(name: str, suggest, ssh, docker) -> dict:
+    """Las de un módulo o una conexión (app/connections.py)."""
     try:
-        out = await asyncio.wait_for(mod.suggest(Env(ssh, docker)), TIMEOUT)
+        out = await asyncio.wait_for(suggest(Env(ssh, docker)), TIMEOUT)
     except Exception as e:  # noqa: BLE001 — sugerir es una ayuda: si falla, el formulario sale como siempre
         log.warning("sugerencias de %s: %s", name, e)
         return {}

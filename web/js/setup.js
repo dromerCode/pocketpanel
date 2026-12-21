@@ -132,7 +132,7 @@ function moduleCard(m) {
 function stepModules() {
   const cards = state.info.modules.map(moduleCard);
   return {
-    title: "¿Qué quieres usar?", lead: "Activa lo que te sirva; lo demás se puede encender luego desde ⚙ Módulos.",
+    title: "¿Qué quieres usar?", lead: "Activa lo que te sirva; lo demás se puede encender luego desde ⚙ Módulos. qBittorrent, Sonarr y otros se conectan después, desde su widget.",
     body: el("div", { class: "setup-mods" }, cards.map((c) => c.node)),
     async go() { cards.forEach((c) => c.collect()); return true; },
   };

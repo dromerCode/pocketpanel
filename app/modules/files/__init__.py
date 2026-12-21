@@ -31,6 +31,7 @@ MODULE = Module(
     desc="Gestor de archivos del servidor: navegar, copiar y pegar, mover, renombrar, borrar, subir y descargar "
          "(carpetas como .tar) y enlaces públicos para compartir (🔗). Va por el mismo SSH que el resto: ve lo que puede ver el usuario del host.",
     order=55,
+    uses=("npm",),
     validate=_validate,
     fields=[
         field("roots", "Carpetas de inicio", "list", default=["~"],

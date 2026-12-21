@@ -1,6 +1,5 @@
 """Configuración: `.env` (cableado con el host y secretos, lo escribe install.sh) + `config.yml` (lo edita el usuario)."""
 import copy
-import io
 import logging
 import os
 import re
@@ -10,6 +9,8 @@ from typing import Mapping
 
 import yaml
 
+from . import connections as conns
+from .migrate import base_parts, rewrite
 from .modules import REGISTRY
 from .secrets import load_secrets
 
@@ -37,9 +38,11 @@ MODULE_DEFAULTS: dict[str, dict] = {name: m.defaults() for name, m in REGISTRY.i
 RETIRED_MODULES = {"tailscale", "claude"}
 
 TOP_DEFAULTS = {"name": "servidor", "timezone": "Europe/Madrid", "disks": [], "disk_alert_percent": 90,
-                "host_env": {}, "push_contact": "mailto:admin@example.com", "services": {}}
+                "host_env": {}, "push_contact": "mailto:admin@example.com", "services": {}, "updates_at": "05:30",
+                "notify_downloads": True, "notify_arr": True, "notify_ntfy": False}
 TOP_TYPES = {"name": str, "timezone": str, "disks": list, "disk_alert_percent": int, "host_env": dict,
-             "push_contact": str, "services": dict}
+             "push_contact": str, "services": dict, "updates_at": str, "notify_downloads": bool, "notify_arr": bool,
+             "notify_ntfy": bool}
 
 
 @dataclass
@@ -52,6 +55,11 @@ class Config:
     push_contact: str
     services: dict
     modules: dict  # solo los activos, con sus valores por defecto
+    connections: dict = field(default_factory=lambda: conns.parse(None))  # lo que no es secreto (app/connections.py)
+    updates_at: str | None = "05:30"  # a qué hora se buscan imágenes nuevas (None: no se buscan solas)
+    notify_downloads: bool = True
+    notify_arr: bool = True
+    notify_ntfy: bool = False
     pin_hash: str = ""
     secret: str = ""
     setup_code: str = ""
@@ -77,6 +85,10 @@ class Config:
 
     def enabled(self, name: str) -> bool:
         return name in self.modules
+
+    def conn(self, name: str) -> dict:
+        """Una conexión con sus claves (de data/secrets.json): para usarla, nunca para enseñarla."""
+        return {**self.connections[name], **conns.stored(self.data_dir, name)}
 
     def mod(self, name: str) -> dict:
         return self.modules.get(name) or copy.deepcopy(MODULE_DEFAULTS[name])
@@ -146,37 +158,21 @@ def yaml_safe(v):
 
 
 def migrate_claude(path: Path, raw: dict, data_dir: str = "/data") -> dict:
-    """config.yml de antes del Asistente IA: modules.claude → modules.asistente. Se hace una vez: reescribe el
-    fichero (conservando comentarios) y deja la copia en <config>.bak-asistente, o en la carpeta de datos si la del
-    config no se puede escribir (en Docker config.yml va montado suelto)."""
+    """config.yml de antes del Asistente IA: modules.claude → modules.asistente."""
     mods = raw.get("modules")
     if not isinstance(mods, dict) or "claude" not in mods:
         return raw
     from .modules.asistente import from_claude
     old = mods.get("claude") if isinstance(mods.get("claude"), dict) else {}
     new = None if "asistente" in mods else from_claude(old)
-    try:
-        from ruamel.yaml import YAML
-        y = YAML()
-        y.preserve_quotes = True
-        y.indent(mapping=2, sequence=4, offset=2)
-        text = path.read_text()
-        data = y.load(text)
+
+    def change(data) -> None:
         m = data["modules"]
         if new is not None:
             m.insert(list(m.keys()).index("claude"), "asistente", yaml_safe(new))
         del m["claude"]
-        buf = io.StringIO()
-        y.dump(data, buf)
-        bak = Path(f"{path}.bak-asistente")
-        try:
-            bak.write_text(text)
-        except OSError:
-            bak = Path(data_dir) / bak.name
-            bak.write_text(text)
-        with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero
-            fh.write(buf.getvalue())
-        log.info("config.yml: modules.claude pasa a modules.asistente (copia en %s)", bak)
+    try:
+        rewrite(path, data_dir, "asistente", change)
     except Exception as e:  # noqa: BLE001 — sin poder escribir, se migra solo en memoria
         log.warning("config.yml: no se pudo reescribir para el Asistente IA (%s); migrado solo en memoria", e)
     mods = {k: v for k, v in mods.items() if k != "claude"}
@@ -198,17 +194,27 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
         if not isinstance(raw, dict):
             raise ConfigError("config.yml: tiene que ser un diccionario")
         raw = migrate_claude(p, raw, env.get("PANEL_DATA", "/data"))
+        raw = base_parts(p, raw, env.get("PANEL_DATA", "/data"))
     top = {}
     for k, d in TOP_DEFAULTS.items():
         v = raw.get(k, d)
+        if v is None and k in raw and k == "updates_at":
+            top[k] = None
+            continue
         if v is None:
             v = copy.deepcopy(d)
         if not isinstance(v, TOP_TYPES[k]):
             raise ConfigError(f"{k}: tipo no válido (se esperaba {TOP_TYPES[k].__name__})")
         top[k] = v
-    unknown = set(raw) - set(TOP_DEFAULTS) - {"modules"}
+    if top["updates_at"] is not None and not TIME_RE.match(top["updates_at"]):
+        raise ConfigError("updates_at: hora no válida (formato HH:MM)")
+    unknown = set(raw) - set(TOP_DEFAULTS) - {"modules", "connections"}
     if unknown:
         raise ConfigError(f"{sorted(unknown)[0]}: opción desconocida")
+    try:
+        connections = conns.parse(raw.get("connections"))
+    except ValueError as e:
+        raise ConfigError(str(e)) from e
     top["host_env"] = {str(k): str(v) for k, v in top["host_env"].items()}
     top["disks"] = [str(d) for d in top["disks"]]
 
@@ -229,6 +235,7 @@ def load_config(path: str | None = None, env: Mapping | None = None) -> Config:
     return Config(
         **top,
         modules=_modules(raw.get("modules")),
+        connections=connections,
         pin_hash=stored.get("pin_hash") or e("PANEL_PIN_HASH", ""),
         secret=e("PANEL_SECRET", "") or stored.get("secret", ""),
         setup_code=e("PANEL_SETUP_CODE", ""),
