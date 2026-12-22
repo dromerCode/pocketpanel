@@ -11,6 +11,7 @@ de la instalación y el servicio `pocketpanel` de `docker-compose.yml`.
   compartido con Archivos y Clientes, Conexiones, las fichas del panel, Webs
   en Estado, configuración, documentación y pruebas.
 - [ ] Resolver y registrar las tres decisiones abiertas antes de aprobar la versión.
+  Opciones y recomendación en [decisiones-dominios.md](decisiones-dominios.md).
   - ¿Cómo se migran las webs de `sites` y sus avisos push? La rama retira ese módulo.
     Al arrancar, si existe configuración antigua y falta `data/webs.json`, intenta
     importar las URL y ajustes. Esto ocurre incluso con Dominios desactivado.
