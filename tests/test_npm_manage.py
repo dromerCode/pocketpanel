@@ -1,6 +1,6 @@
 import pytest
 
-from app.npm import ADVANCED, NPMError, is_managed, parse_forward
+from app.npm import ADVANCED, NPMError, api_of, is_managed, parse_forward
 from tests.test_files_share import FakeNPM
 
 
@@ -19,12 +19,21 @@ def test_parse_forward():
             parse_forward(bad)
 
 
+def test_npm_address():
+    assert api_of("http://127.0.0.1:81/") == api_of("http://127.0.0.1:81/api") == "http://127.0.0.1:81/api"
+    for bad in ("", "http://[x:81", "http://192.0.2.9:99999", "http://192.0.2.9:abc", "http://192.0.2.9:0",
+                "http://yo@192.0.2.9:81", "http://192.0.2.9:81#x", "ftp://192.0.2.9:81"):
+        with pytest.raises(NPMError, match="dirección de NPM"):
+            api_of(bad)
+
+
 def test_is_managed():
     base = {"access_list_id": 0, "advanced_config": "", "locations": []}
     assert is_managed(base) and is_managed({**base, "advanced_config": ADVANCED})
     assert not is_managed({**base, "access_list_id": 1})
     assert not is_managed({**base, "advanced_config": "location /x {}"})
     assert not is_managed({**base, "locations": [{"path": "/api"}]})
+    assert not is_managed({**base, "domain_names": ["*.example.com"]})
 
 
 async def test_hosts_and_certs_lists():
@@ -85,3 +94,14 @@ async def test_toggle_delete_renew():
         await npm.delete_cert(tok, 3)
     await npm.delete_cert(tok, 4)
     assert [c["id"] for c in fake.certs] == [3, 5]
+
+
+async def test_update_keeps_forced_https_with_the_same_certificate():
+    fake, npm, tok = await session()
+    fake.hosts[1].update(certificate_id=3, ssl_forced=False)  # así lo tiene puesto en NPM
+    await npm.update(tok, 7, ["a.example.com"], "http://192.0.2.10:81", 3)
+    assert fake.hosts[1]["ssl_forced"] is False
+    await npm.update(tok, 7, ["a.example.com"], "http://192.0.2.10:81", 5)
+    assert fake.hosts[1]["ssl_forced"] is True
+    await npm.update(tok, 7, ["a.example.com"], "http://192.0.2.10:81", 0)
+    assert fake.hosts[1]["ssl_forced"] is False

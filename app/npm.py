@@ -53,9 +53,13 @@ def domain_of(v) -> str:
 
 
 def api_of(v) -> str:
-    u = urlsplit(str(v or "").strip())
-    if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/") not in ("", "api") or u.query:
-        raise NPMError("dirección de NPM no válida: p. ej. http://127.0.0.1:81")
+    try:
+        u = urlsplit(str(v or "").strip())
+        if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/") not in ("", "api") or u.query \
+                or u.fragment or "@" in u.netloc or u.port == 0:  # .port falla si no es un puerto
+            raise ValueError
+    except ValueError:
+        raise NPMError("dirección de NPM no válida: p. ej. http://127.0.0.1:81") from None
     return f"{u.scheme}://{u.netloc}/api"
 
 
@@ -88,8 +92,10 @@ def parse_forward(v) -> tuple[str, str, int]:
 
 
 def is_managed(h: dict) -> bool:
-    """Si el panel puede editarlo: sin access list, sin locations y sin más config avanzada que la suya."""
+    """Si el panel puede editarlo: sin access list, sin locations, sin comodines y sin más config avanzada que la suya."""
     adv = (h.get("advanced_config") or "").strip()
+    if any("*" in str(d) for d in h.get("domain_names") or []):
+        return False
     return not h.get("access_list_id") and not h.get("locations") and adv in ("", ADVANCED.strip())
 
 
@@ -199,7 +205,6 @@ class NPM:
             "meta": {}, "locations": []})
         return {"id": new["id"], "created": True}
 
-
     # --- Gestión de hosts y certificados (módulo Dominios) ---
 
     async def hosts(self, token: str) -> list[dict]:
@@ -283,9 +288,11 @@ class NPM:
             raise NPMError("elige un certificado")
         await self._check_domains(token, domains, skip_id=h["id"])
         cert_id = await self._cert_id(token, domains, cert)
-        return await self._req("PUT", f"/nginx/proxy-hosts/{h['id']}", token, body={
-            "domain_names": domains, "forward_scheme": scheme, "forward_host": fhost, "forward_port": fport,
-            "certificate_id": cert_id, "ssl_forced": cert_id > 0, "allow_websocket_upgrade": bool(websockets)})
+        body = {"domain_names": domains, "forward_scheme": scheme, "forward_host": fhost, "forward_port": fport,
+                "certificate_id": cert_id, "allow_websocket_upgrade": bool(websockets)}
+        if cert_id != (h.get("certificate_id") or 0):  # con el mismo certificado, «forzar HTTPS» se queda como estuviera
+            body["ssl_forced"] = cert_id > 0
+        return await self._req("PUT", f"/nginx/proxy-hosts/{h['id']}", token, body=body)
 
     async def toggle(self, token: str, host_id: int, on: bool, protect_ports=()) -> None:
         h = await self._raw_host(token, host_id)
