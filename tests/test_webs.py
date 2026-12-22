@@ -220,6 +220,23 @@ def test_migrate_sites_once(tmp_path):
     assert load_webs(str(tmp_path))["extra"] == ["https://a.example.com"]
 
 
+def test_migrate_sites_says_what_it_does_not_keep(tmp_path, caplog):
+    from app.webs import migrate_sites
+
+    legacy = {"urls": ["https://a.example.com"], "interval": 5, "cert_warn_days": 120}
+    assert migrate_sites(str(tmp_path), legacy) is True
+    assert load_webs(str(tmp_path))["cert_warn_days"] == 14
+    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warned) == 1 and "cert_warn_days" in warned[0] and "se usa 14" in warned[0]
+
+
+def test_migrate_sites_without_settings_is_silent(tmp_path, caplog):
+    from app.webs import migrate_sites
+
+    assert migrate_sites(str(tmp_path), {"urls": []}) is True
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
 def test_migrate_sites_bad_values_use_defaults(tmp_path):
     from app.webs import migrate_sites
 

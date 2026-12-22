@@ -96,11 +96,11 @@ def migrate_sites(data_dir: str, legacy: dict | None) -> bool:
                 data["extra"].append(clean)
     for key in ("interval", "cert_warn_days"):
         try:
-            data[key] = _clean({key: legacy.get(key)})[key]
-        except WebsError:
-            pass
+            data[key] = _clean({key: legacy.get(key, DEFAULTS[key])})[key]
+        except WebsError as e:
+            log.warning("webs: ajuste no válido del módulo antiguo (%s); se usa %s", e, DEFAULTS[key])
     save_webs(data_dir, data)
-    log.info("webs: las URLs del módulo «Webs y certificados» pasan al widget Webs")
+    log.info("webs: las URLs del módulo «Webs y certificados» pasan al widget Webs; modules.sites de config.yml ya no se usa")
     return True
 
 
