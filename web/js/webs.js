@@ -10,7 +10,7 @@ const $ = (id) => document.getElementById(id);
 const widget = () => document.querySelector('#st-grid > [data-w="sites"]');
 const empty = (npm) => el("li", { class: "muted small" }, "Sin webs: añade alguna con ✎", npm ? "" : " o ",
   npm ? "" : el("a", { class: "link", href: "#modules/conexiones/npm" }, "conecta Nginx Proxy Manager"));
-const CODES = { 401: "pide contraseña", 403: "no deja pasar", 404: "no hay nada en esa dirección" };
+const CODES = { 401: "requiere autenticación", 403: "no deja pasar", 404: "página no encontrada" };
 let settings = null;
 let bells = new Map();  // url -> su botón de avisos, para devolverle el foco al repintar
 
@@ -41,7 +41,7 @@ function siteRow(s) {
       el("span", { class: "site-src" }, s.source === "npm" ? "NPM" : "extra")),
     el("span", { class: "site-meta" }, s.ms != null ? `${s.ms} ms ` : "", el("span", { class: certCls }, cert)),
     bell(s),
-    s.ok === false ? el("span", { class: "site-err" }, s.error, CODES[s.status] ? `: ${CODES[s.status]}` : "")
+    s.ok === false ? el("span", { class: "site-err" }, s.error)
       : s.status >= 400 ? el("span", { class: "site-note" }, `Responde con ${s.status}: ${CODES[s.status] || "error"}`) : null);
 }
 
@@ -63,19 +63,16 @@ export async function loadWebs(fresh = false) {
 }
 
 function openSettings() {
-  const s = settings || { extra: [], interval: 5, cert_warn_days: 14, strict_http: false };
+  const s = settings || { extra: [], interval: 5, cert_warn_days: 14 };
   const f = {
     extra: field({ type: "list", label: "Webs extra (una por línea)" }, s.extra),
     interval: field({ type: "int", label: "Comprobar cada (minutos)" }, s.interval),
     cert_warn_days: field({ type: "int", label: "Avisar si al certificado le quedan (días)" }, s.cert_warn_days),
-    strict_http: field({ type: "bool", label: "Contar 401, 403 y 404 como caída",
-      help: "Apagado, una web que pide contraseña o no tiene portada cuenta como que responde" }, s.strict_http),
   };
   const save = async () => {
     try {
       paint(await api("/api/webs/settings", { method: "PUT",
-        body: { extra: f.extra.get(), interval: Number(f.interval.get()), cert_warn_days: Number(f.cert_warn_days.get()),
-          strict_http: f.strict_http.get() } }));
+        body: { extra: f.extra.get(), interval: Number(f.interval.get()), cert_warn_days: Number(f.cert_warn_days.get()) } }));
       toast("Guardado");
       closeSheet();
       loadWebs(true);

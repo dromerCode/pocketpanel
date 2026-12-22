@@ -22,8 +22,8 @@ ANSWERS = (401, 403, 404)  # la web está en marcha: pide contraseña, no deja p
 
 log = logging.getLogger(__name__)
 FILE = "webs.json"
-# muted: webs que se vigilan pero no avisan; strict_http: que ANSWERS cuente como caída
-DEFAULTS = {"extra": [], "interval": 5, "cert_warn_days": 14, "muted": [], "strict_http": False}
+# muted: webs que se vigilan pero no avisan
+DEFAULTS = {"extra": [], "interval": 5, "cert_warn_days": 14, "muted": []}
 MAX_EXTRA = 100
 MAX_MUTED = 500
 NPM_TIMEOUT = 30  # login + lista de hosts; si tarda más, se sigue con la última lista buena
@@ -63,8 +63,6 @@ def _clean(data) -> dict:
     out["muted"] = list(dict.fromkeys(muted))
     if len(out["muted"]) > MAX_MUTED:
         raise WebsError(f"no se pueden silenciar más de {MAX_MUTED} webs")
-    if not isinstance(out["strict_http"], bool):
-        raise WebsError("strict_http: tiene que ser sí o no")
     return out
 
 
@@ -138,17 +136,17 @@ def label(url: str) -> str:
     return (u.netloc + u.path).rstrip("/")
 
 
-def verdict(status: int, strict: bool = False) -> dict:
+def verdict(status: int) -> dict:
     """Si ese código cuenta como que la web responde."""
-    ok = status < 400 or (status in ANSWERS and not strict)
+    ok = status < 400 or status in ANSWERS
     return {"ok": ok, "error": None if ok else f"HTTP {status}"}
 
 
-async def check_site(http: httpx.AsyncClient, url: str, timeout: float = 10, strict: bool = False) -> dict:
+async def check_site(http: httpx.AsyncClient, url: str, timeout: float = 10) -> dict:
     t0 = time.monotonic()
     try:
         r = await http.get(url, timeout=timeout, follow_redirects=True)
-        return {"status": r.status_code, "ms": round((time.monotonic() - t0) * 1000), **verdict(r.status_code, strict)}
+        return {"status": r.status_code, "ms": round((time.monotonic() - t0) * 1000), **verdict(r.status_code)}
     except httpx.HTTPError as e:
         return {"ok": False, "status": None, "ms": None, "error": str(e) or type(e).__name__}
 
@@ -191,20 +189,8 @@ class SiteMonitor:
 
     def set_settings(self, data) -> dict:
         """Lo que no venga se queda como está: un formulario sin las silenciadas no las borra."""
-        strict = self.settings["strict_http"]
         self.settings = save_webs(self.data_dir, {**self.settings, **data} if isinstance(data, dict) else data)
-        if self.settings["strict_http"] != strict:
-            self._rejudge()
         return self.settings
-
-    def _rejudge(self) -> None:
-        """Al cambiar qué cuenta como caída: lo ya visto se mira con la regla nueva, sin avisar de una
-        recuperación falsa."""
-        for url, r in self.results.items():
-            if r["status"] in ANSWERS:
-                r.update(verdict(r["status"], self.settings["strict_http"]))
-                self._fails[url] = 0
-                self._down.discard(url)
 
     def set_muted(self, url, muted) -> dict:
         if not isinstance(url, str) or not isinstance(muted, bool):
@@ -219,7 +205,7 @@ class SiteMonitor:
                       key=lambda u: (urlsplit(u).hostname or "").removeprefix("www."))
 
     async def _one(self, url: str) -> list:
-        r, days = await asyncio.gather(check_site(self.http, url, strict=self.settings["strict_http"]), self.cert_days(url))
+        r, days = await asyncio.gather(check_site(self.http, url), self.cert_days(url))
         r.update(url=url, name=label(url), cert_days=days, checked=int(time.time()))
         self.results[url] = r
         notes, name = [], r["name"]
