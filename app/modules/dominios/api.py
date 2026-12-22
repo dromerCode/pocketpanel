@@ -35,8 +35,7 @@ def setup(ctx) -> APIRouter:
     reserved = parse_hosts(ctx.cfg.allowed_hosts)
     protect = {"protect_ports": (port,), "protect_domains": reserved}
     ctx.key_notes["dominios"] = {
-        "note": "Ver los dominios y certificados y comprobarlos; crear, cambiar o borrar, solo desde el panel.",
-        "write_warning": "Con «Puede cambiar cosas», el agente puede renovar certificados."}
+        "note": "Ver los dominios y certificados y comprobarlos; crear, cambiar, borrar o renovar, solo desde el panel."}
 
     def npm_errors(fn):
         @functools.wraps(fn)
@@ -127,6 +126,7 @@ def setup(ctx) -> APIRouter:
         return await state()
 
     @r.post("/certs/{cid}/renew")
+    @panel_only  # NPM ya renueva solo; un agente en bucle agotaría los intentos de Let's Encrypt
     @npm_errors
     async def renew(cid: int):
         npm, tok = await ctx.npm.session()

@@ -1,6 +1,7 @@
 # Dominios: tres decisiones antes de fusionar
 
-Respuesta rápida: **1B, 2B, 3A** es lo recomendado. La rama está hoy en **1A, 2A, 3A**.
+**Decidido el 22/12/2026: 1A, 2B y 3A.** En la 1 basta con silenciar web por web, que ya existe. La 2B está programada:
+un agente no puede renovar certificados. Lo de abajo queda como constancia de las opciones.
 
 ## 1. ¿Qué pasa con las webs de `sites` y sus avisos push?
 

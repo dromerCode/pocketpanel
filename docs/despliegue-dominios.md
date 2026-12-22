@@ -10,13 +10,12 @@ de la instalación y el servicio `pocketpanel` de `docker-compose.yml`.
   La propuesta incluye Dominios (API, vista y comprobaciones), el cliente NPM
   compartido con Archivos y Clientes, Conexiones, las fichas del panel, Webs
   en Estado, configuración, documentación y pruebas.
-- [ ] Resolver y registrar las tres decisiones abiertas antes de aprobar la versión.
-  Opciones y recomendación en [decisiones-dominios.md](decisiones-dominios.md).
+- [x] Las tres decisiones están tomadas (1A, 2B, 3A). Opciones y motivos en [decisiones-dominios.md](decisiones-dominios.md).
   - ¿Cómo se migran las webs de `sites` y sus avisos push? La rama retira ese módulo.
     Al arrancar, si existe configuración antigua y falta `data/webs.json`, intenta
     importar las URL y ajustes. Esto ocurre incluso con Dominios desactivado.
   - ¿Puede renovar certificados una clave de agente con escritura en Dominios?
-    Actualmente sí.
+    No: solo el panel.
   - ¿Debe bastar la coincidencia del puerto de destino para proteger un host?
     Actualmente basta, además de la protección por nombres de `PANEL_ALLOWED_HOSTS`.
 - [ ] Leer [cambios-modulos.md](cambios-modulos.md): qué módulos desaparecen o cambian de sitio y qué configuración

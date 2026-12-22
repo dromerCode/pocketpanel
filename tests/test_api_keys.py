@@ -121,7 +121,8 @@ def test_scopes_tell_what_each_module_means(panel):
     assert "producción" in scopes["clientes"]["write_warning"]
     w = scopes["jellyfin"]["write_warning"]
     assert all(x in w for x in ("crear", "desactivar", "borrar", "usuarios", "invitaciones"))
-    assert "solo desde el panel" in scopes["dominios"]["note"] and "renovar" in scopes["dominios"]["write_warning"]
+    assert "solo desde el panel" in scopes["dominios"]["note"] and "renovar" in scopes["dominios"]["note"]
+    assert not scopes["dominios"].get("write_warning")
 
 
 @pytest.mark.parametrize("body, err", [
@@ -853,3 +854,9 @@ def test_domain_checks_require_module_access(panel):
     for path in ("/api/dominios", "/api/dominios/check", "/api/dominios/hosts/1/check"):
         assert other.get(path).status_code == 403
     assert reader.post("/api/dominios/certs/1/renew").status_code == 403
+
+
+def test_agents_never_renew_certificates(panel):
+    """NPM ya renueva solo; un agente en bucle agotaría los intentos de Let's Encrypt."""
+    writer = agent(panel, new_key(panel, modules=["dominios"], write=True))
+    assert writer.post("/api/dominios/certs/1/renew").status_code == 403
