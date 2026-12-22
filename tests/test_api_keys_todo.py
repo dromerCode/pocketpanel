@@ -11,7 +11,7 @@ def todo(p, **kw):
 
 def test_todo_reaches_every_module_that_allows_keys(panel):  # noqa: F811
     a = todo(panel)
-    for path in ("/api/history", "/api/files/shares", "/api/servidores", "/api/updates", "/api/ntfy", "/api/downloads"):
+    for path in ("/api/history", "/api/webs", "/api/dominios", "/api/files/shares", "/api/servidores", "/api/updates", "/api/ntfy", "/api/downloads"):
         assert a.get(path).status_code == 200, path
     me = a.get("/api/agent").json()
     assert me["all"] is True and {"estado", "downloads", "ntfy", "files", "cobros"} <= set(me["modules"])

@@ -228,6 +228,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
         return {"sites": ctx.webs.view(), "settings": ctx.webs.settings, "npm": bool(ctx.npm.saved())}
 
     @app.get("/api/webs", dependencies=authed)
+    @key_scope(CORE)
     async def webs():
         return webs_state()
 

@@ -239,4 +239,4 @@ def test_each_part_brings_its_own():
     from app.connections import used_by
     from app.modules import PARTS
     assert {"qbittorrent", "sonarr", "radarr"} <= set(PARTS["downloads"].connections)
-    assert used_by("npm") == "Archivos y Clientes" and used_by("telegram") == "Indexador y Bolsa" and used_by("tmdb") == "Indexador" and "Descargas" in used_by("qbittorrent") and used_by("ntfy") == "ntfy"
+    assert used_by("npm") == "Archivos, Dominios y Clientes" and used_by("telegram") == "Indexador y Bolsa" and used_by("tmdb") == "Indexador" and "Descargas" in used_by("qbittorrent") and used_by("ntfy") == "ntfy"

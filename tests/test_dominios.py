@@ -1,4 +1,10 @@
-"""El módulo Dominios: la API sobre un NPM falso y las sugerencias de contenedores."""
+"""El módulo Dominios: la API sobre un NPM falso, las sugerencias de contenedores y la comprobación de un dominio."""
+import asyncio
+import datetime
+import shutil
+import ssl
+import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
@@ -7,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import auth
+from app.modules.dominios import check
 from app.npm import NPM, NPMAccount
 from tests.test_files_share import FakeNPM
 
@@ -49,37 +56,37 @@ class Docker:
 def ctx(tmp_path, fake):
     npm = NPMAccount(str(tmp_path))
     npm.make = lambda api: NPM(api, httpx.AsyncClient(transport=httpx.MockTransport(lambda r: fake.handler(r))))
-    return SimpleNamespace(npm=npm, docker=Docker(), cfg=SimpleNamespace(panel_port=9300))
+    return SimpleNamespace(npm=npm, docker=Docker(), key_notes={}, cfg=SimpleNamespace(panel_port=9300))
 
 
 @pytest.fixture
-def client(ctx):
+def client(ctx, fake):
     from app.modules.dominios.api import setup
     app = FastAPI()
     app.include_router(setup(ctx))
     app.dependency_overrides[auth.require_auth] = lambda: None
-    return TestClient(app)
+    c = TestClient(app)
+    c.npm = ctx.npm
+    return c
 
 
 def connect(client):
-    r = client.post("/api/dominios/account", json={"email": "yo@example.com", "password": "bien"})
+    client.npm.store("yo@example.com", "bien")
+    r = client.get("/api/dominios")
     assert r.status_code == 200
     return r
 
 
 def test_without_account(client):
     r = client.get("/api/dominios").json()
-    assert r == {"account": None, "hosts": [], "certs": [], "suggestions": [], "panel_port": 9300}
+    assert r == {"connected": False, "hosts": [], "certs": [], "suggestions": [], "panel_port": 9300}
 
 
-def test_account_and_lists(client, ctx):
-    assert client.post("/api/dominios/account", json={"email": "yo@example.com", "password": "mal"}).status_code == 400
-    assert client.post("/api/dominios/account", json=["x"]).status_code == 400
-    r = connect(client)
-    assert r.json()["account"]["email"] == "yo@example.com" and r.json()["warnings"] == []
-    r = client.get("/api/dominios").json()
+def test_lists(client, ctx):
+    r = connect(client).json()
+    assert r["connected"] is True
     assert [h["id"] for h in r["hosts"]] == [2, 7] and r["certs"] and r["suggestions"][0]["container"] == "jellyfin"
-    assert "password" not in str(r)
+    assert "yo@example.com" not in str(r) and "bien" not in str(r)  # la cuenta no sale de Conexiones
     ctx.docker.fail = True  # sin Docker, sin sugerencias, pero lo demás sale
     r = client.get("/api/dominios")
     assert r.status_code == 200 and r.json()["suggestions"] == [] and r.json()["hosts"]
@@ -143,13 +150,6 @@ def test_requires_auth(client, ctx):
     assert client.delete("/api/dominios/hosts/7").status_code == 401
 
 
-@pytest.mark.parametrize("api", ["http://[x:81", "http://192.0.2.9:99999", "http://192.0.2.9:abc", []])
-def test_bad_account_address(client, fake, api):
-    r = client.post("/api/dominios/account", json={"email": "yo@example.com", "password": "bien", "api": api})
-    assert r.status_code == 400 and "NPM" in r.json()["detail"]
-    assert not fake.calls
-
-
 def test_invalid_saved_account(client, fake):
     connect(client)
     fake.handler = lambda req: httpx.Response(401)
@@ -188,3 +188,148 @@ def test_suggestions_by_name_and_most_common_host():
 def test_malformed_forward_does_not_break_lists(client, fake):
     fake.hosts[0]["forward_host"] = "[x"
     assert connect(client).json()["suggestions"][0]["forward"] == "http://192.0.2.9:8096"
+
+
+# --- Comprobar un dominio -----------------------------------------------------------------------------------------
+
+def world(monkeypatch, ips=("203.0.113.5",), days=60, code=200):
+    """Lo que vería la comprobación: a dónde apunta, el certificado y lo que contesta (o el error que dé cada uno)."""
+    asked = []
+
+    def give(v):
+        if isinstance(v, BaseException):
+            raise v
+        return v
+
+    async def resolve(domain):
+        return list(give(ips))
+
+    async def cert_days(domain):
+        return give(days)
+
+    async def status(url):
+        asked.append(url)
+        return give(code)
+    for name, fn in (("resolve", resolve), ("cert_days", cert_days), ("status", status)):
+        monkeypatch.setattr(check, name, fn)
+    return asked
+
+
+def verify_error(code):
+    e = ssl.SSLCertVerificationError("no")
+    e.verify_code = code
+    return e
+
+
+@pytest.mark.parametrize("seen, state, last, text", [
+    ({}, "ok", "Web", "Contesta (200)"),
+    ({"code": 401}, "ok", "Web", "Contesta (401)"),
+    ({"ips": ("10.0.0.4",)}, "ok", "DNS", "red privada"),
+    ({"ips": OSError("no existe")}, "bad", "DNS", "No apunta a ningún sitio"),
+    ({"ips": TimeoutError()}, "bad", "DNS", "No apunta a ningún sitio"),
+    ({"days": 9}, "warn", "Certificado", "le quedan 9 días"),
+    ({"days": 0}, "warn", "Certificado", "caduca hoy"),
+    ({"days": verify_error(10)}, "bad", "Certificado", "ha caducado"),
+    ({"days": verify_error(62)}, "bad", "Certificado", "es de otro dominio"),
+    ({"days": verify_error(18)}, "bad", "Certificado", "no es de confianza"),
+    ({"days": ssl.SSLError("no es TLS")}, "bad", "Certificado", "no por HTTPS"),
+    ({"days": ConnectionRefusedError()}, "bad", "Certificado", "No conecta por el puerto 443"),
+    ({"code": 502}, "bad", "Web", "http://192.0.2.9:8096 no (error 502)"),
+    ({"code": 500}, "warn", "Web", "error suyo"),
+    ({"code": httpx.ReadTimeout("lento")}, "bad", "Web", "No contesta"),
+])
+async def test_check_says_what_is_wrong(monkeypatch, seen, state, last, text):
+    world(monkeypatch, **seen)
+    r = await check.check_domain("app.example.com", True, "http://192.0.2.9:8096")
+    assert r["domain"] == "app.example.com" and r["state"] == state
+    assert text in next(s for s in r["steps"] if s["name"] == last)["detail"]
+
+
+async def test_check_stops_where_it_makes_no_sense_to_go_on(monkeypatch):
+    asked = world(monkeypatch, days=ConnectionRefusedError())
+    r = await check.check_domain("app.example.com", True, "http://x:1")
+    assert [s["name"] for s in r["steps"]] == ["DNS", "Certificado"] and asked == []
+    asked = world(monkeypatch, days=verify_error(10))  # con el certificado mal, la web se mira igual
+    assert len((await check.check_domain("app.example.com", True, "http://x:1"))["steps"]) == 3 and asked == ["https://app.example.com/"]
+    asked = world(monkeypatch)
+    r = await check.check_domain("*.example.com", True, "http://x:1")
+    assert r["state"] == "warn" and "comodín" in r["steps"][0]["detail"] and asked == []
+
+
+async def test_check_without_https(monkeypatch):
+    asked = world(monkeypatch)
+    r = await check.check_domain("app.example.com", False, "http://x:1")
+    assert r["state"] == "warn" and asked == ["http://app.example.com/"]
+
+
+def test_check_api(client, fake, monkeypatch):
+    connect(client)
+    world(monkeypatch)
+    r = client.get("/api/dominios/hosts/7/check")
+    assert r.status_code == 200 and [d["domain"] for d in r.json()] == ["a.example.com", "b.example.com"]
+    fake.hosts[1]["enabled"] = False
+    r = client.get("/api/dominios/hosts/7/check")
+    assert r.status_code == 400 and "apagado" in r.json()["detail"]
+    assert client.get("/api/dominios/hosts/99/check").status_code == 400
+
+
+async def test_cert_days_with_a_real_server(tmp_path, monkeypatch):
+    """Los códigos de OpenSSL de verdad, con un servidor TLS local: fiable, de otro nombre y de nadie conocido."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    now = datetime.datetime.now(datetime.timezone.utc)
+    real = ssl.create_default_context
+
+    async def ask(name, starts, ends, trusted=True):
+        key = ec.generate_private_key(ec.SECP256R1())
+        who = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, name)])
+        cert = (x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key())
+                .serial_number(1).not_valid_before(now + datetime.timedelta(days=starts))
+                .not_valid_after(now + datetime.timedelta(days=ends, hours=1))
+                .add_extension(x509.SubjectAlternativeName([x509.DNSName(name)]), False)
+                .sign(key, hashes.SHA256()))
+        pem = tmp_path / "c.pem"
+        pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM) + key.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+        server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_ctx.load_cert_chain(pem)
+        monkeypatch.setattr(check.ssl, "create_default_context", lambda: real(cafile=str(pem) if trusted else None))
+        srv = await asyncio.start_server(lambda r, w: w.close(), "127.0.0.1", 0, ssl=server_ctx)
+        async with srv:
+            return await check.cert_days("localhost", srv.sockets[0].getsockname()[1])
+
+    assert await ask("localhost", -1, 30) == 30
+    for args, code in ((("localhost", -9, -2), 10), (("otro.example.com", -1, 30), 62), (("localhost", -1, 30, False), 18)):
+        with pytest.raises(ssl.SSLCertVerificationError) as e:
+            await ask(*args)
+        assert e.value.verify_code == code, args
+
+
+# --- La interfaz --------------------------------------------------------------------------------------------------
+
+CERTS_JS = r"""
+import assert from "node:assert/strict";
+import { usable, daysText, certCls } from "./certs.js";
+const certs = [{ id: 1, domains: ["*.example.com"], days: 40 }, { id: 2, domains: ["a.example.com"], days: 5 },
+               { id: 3, domains: ["a.example.com"], days: -1 }, { id: 4, domains: ["x.example.org"], days: null }];
+const ids = (domains, current) => usable(certs, domains, current).map((c) => c.id);
+assert.deepEqual(ids(["a.example.com"]), [1, 2]);                    // el caducado no
+assert.deepEqual(ids(["a.example.com", "b.example.com"]), [1]);      // tiene que valer para todos
+assert.deepEqual(ids(["example.com"]), []);                          // el comodín no cubre el de arriba
+assert.deepEqual(ids(["b.a.example.com"]), []);                      // ni dos niveles
+assert.deepEqual(ids([]), []);
+assert.deepEqual(ids(["x.example.org"]), [4]);
+assert.deepEqual(ids(["otro.example.net"], 3), [3]);                 // el que ya tiene, siempre
+assert.deepEqual([null, -1, 0, 7].map(daysText), ["sin fecha", "caducado", "caduca hoy", "7 d"]);
+assert.deepEqual([null, -1, 3, 14, 15].map(certCls), ["", "bad", "bad", "warn", "ok"]);
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="sin node")
+def test_which_certificates_are_offered(tmp_path):
+    shutil.copy(Path(check.__file__).parent / "web" / "certs.js", tmp_path)
+    (tmp_path / "package.json").write_text('{"type": "module"}')
+    (tmp_path / "t.mjs").write_text(CERTS_JS)
+    r = subprocess.run(["node", "t.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr

@@ -1,24 +1,28 @@
 <section id="view-dominios" class="view" data-view="dominios" hidden>
   <header class="topbar">
     <h1>Dominios</h1>
-    <div id="dom-tabs" class="seg" role="tablist">
-      <button class="seg-btn active" type="button" data-pane="hosts">Hosts</button>
+    <div id="dom-tabs" class="seg" role="group" aria-label="Qué ver">
+      <button class="seg-btn active" type="button" data-pane="hosts">Dominios</button>
       <button class="seg-btn" type="button" data-pane="certs">Certificados</button>
     </div>
     <button id="dom-refresh" class="icon-btn" type="button" title="Actualizar" aria-label="Actualizar">⟳</button>
+    <a class="icon-btn" href="#modules/conexiones/npm" title="Conexión con Nginx Proxy Manager" aria-label="Conexión con Nginx Proxy Manager">⚙</a>
   </header>
-  <div class="scroll pad dom-page">
-    <div id="dom-account"></div>
-    <div id="dom-pane-hosts" class="dom-pane">
-      <div id="dom-suggest"></div>
-      <div class="dom-bar">
-        <span id="dom-count" class="muted small"></span>
-        <button id="dom-new" class="btn btn-primary btn-sm" type="button">+ Nuevo dominio</button>
+  <div class="scroll pad">
+    <div id="dom-empty"></div>
+    <div id="dom-cols" class="dom-cols" data-pane="hosts" hidden>
+      <div class="dom-hosts">
+        <div class="section-head">
+          <h2 id="dom-count" class="section-title"></h2>
+          <button id="dom-new" class="btn btn-sm btn-primary" type="button">+ Nuevo</button>
+        </div>
+        <ul id="dom-hosts" class="dom-list card"></ul>
+        <div id="dom-suggest"></div>
       </div>
-      <ul id="dom-hosts" class="dom-list card"><li class="muted small">Cargando…</li></ul>
-    </div>
-    <div id="dom-pane-certs" class="dom-pane" hidden>
-      <ul id="dom-certs" class="dom-list card"></ul>
+      <div class="dom-certs">
+        <div class="section-head"><h2 class="section-title">Certificados</h2></div>
+        <ul id="dom-certs" class="dom-list card"></ul>
+      </div>
     </div>
   </div>
 </section>

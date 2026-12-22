@@ -8,7 +8,8 @@ import { layoutReady } from "./widgets.js";
 
 const $ = (id) => document.getElementById(id);
 const widget = () => document.querySelector('#st-grid > [data-w="sites"]');
-const EMPTY = "Sin webs: añade alguna con ✎ o conecta Nginx Proxy Manager en Dominios";
+const empty = (npm) => el("li", { class: "muted small" }, "Sin webs: añade alguna con ✎", npm ? "" : " o ",
+  npm ? "" : el("a", { class: "link", href: "#modules/conexiones/npm" }, "conecta Nginx Proxy Manager"));
 let settings = null;
 
 function siteRow(s) {
@@ -24,7 +25,7 @@ function siteRow(s) {
 
 function paint(r) {
   settings = r.settings;
-  $("webs-list").replaceChildren(...(r.sites.length ? r.sites.map(siteRow) : [el("li", { class: "muted small" }, EMPTY)]));
+  $("webs-list").replaceChildren(...(r.sites.length ? r.sites.map(siteRow) : [empty(r.npm)]));
 }
 
 export async function loadWebs(fresh = false) {

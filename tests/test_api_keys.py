@@ -19,7 +19,7 @@ from app.main import create_app
 from tests.test_modules import ReadyDeps
 
 LAN, INTERNET, DOCKER = ("10.0.0.7", 40000), ("203.0.113.9", 40000), ("172.17.0.3", 40000)
-EVERYTHING = ["estado", "files", "cobros", "clientes", "servidores", "backups", "jellyfin"]
+EVERYTHING = ["estado", "files", "cobros", "clientes", "servidores", "backups", "jellyfin", "dominios"]
 CONFIG = """
 name: x
 modules:
@@ -29,6 +29,7 @@ modules:
   servidores: {{enabled: true}}
   backups: {{enabled: true, source: /srv/appdata, dest: 'bk@nas:/backups'}}
   jellyfin: {{enabled: true}}
+  dominios: {{enabled: true}}
   terminal: {{enabled: true}}
   asistente: {{enabled: false}}
 """
@@ -120,6 +121,7 @@ def test_scopes_tell_what_each_module_means(panel):
     assert "producción" in scopes["clientes"]["write_warning"]
     w = scopes["jellyfin"]["write_warning"]
     assert all(x in w for x in ("crear", "desactivar", "borrar", "usuarios", "invitaciones"))
+    assert "solo desde el panel" in scopes["dominios"]["note"] and "renovar" in scopes["dominios"]["write_warning"]
 
 
 @pytest.mark.parametrize("body, err", [
@@ -432,6 +434,13 @@ NEVER = [
     ("put", "/api/files/shares/settings", {"enabled": False}),
     ("post", "/api/files/shares/npm/connect", {"domain": "a.example", "email": "a@b.c", "password": "x"}),
     ("post", "/api/files/shares/npm/apply", {"domain": "a.example"}),
+    ("post", "/api/dominios/hosts", {"domains": ["a.example"], "forward": "http://x:1"}),
+    ("put", "/api/dominios/hosts/1", {"domains": ["a.example"], "forward": "http://x:1"}),
+    ("post", "/api/dominios/hosts/1/disable", None),
+    ("delete", "/api/dominios/hosts/1", None),
+    ("delete", "/api/dominios/certs/1", None),
+    ("post", "/api/webs/check", None),
+    ("put", "/api/webs/settings", {"extra": []}),
     ("post", "/api/clientes/npm", {"email": "a@b.c", "password": "x"}),
     ("get", "/api/servidores/keys", None),
     ("post", "/api/servidores/keys", {"name": "x"}),

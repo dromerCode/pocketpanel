@@ -1,24 +1,41 @@
-/* Dominios: filas como las de Webs, con las acciones a la derecha. */
-.dom-page { display: grid; gap: 14px; align-content: start; }
-.dom-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+/* Dominios: listas en tarjeta, como Webs, y en pantallas anchas los certificados al lado (como el Indexador). */
+.dom-cols .section-head { margin-top: 4px; min-height: 32px; }
 .dom-list { list-style: none; margin: 0; padding: 4px 14px; display: block; }
-.dom-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dom-list > li { display: flex; align-items: center; gap: 10px; min-height: 60px; border-bottom: 1px solid var(--line); }
 .dom-list > li:last-child { border-bottom: 0; }
-.dom-list > li.off .dom-name { color: var(--muted); text-decoration: line-through; }
-.dom-main { min-width: 0; display: grid; gap: 3px; }
-.dom-name { font-weight: 600; overflow-wrap: anywhere; }
-.dom-name a { color: inherit; }
-.dom-sub { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
-.dom-sub .cert-warn { color: var(--warn); } .dom-sub .cert-bad { color: var(--danger); }
-.dom-acts { display: flex; align-items: center; gap: 6px; }
-.dom-note { font-size: 12px; color: var(--muted); grid-column: 1 / -1; }
-.dom-suggest { margin-bottom: 14px; }
+.dom-list .badge, .dom-list .btn { flex: none; white-space: nowrap; }
+.dom-main { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 9px 0; text-align: left; }
+button.dom-main { background: none; border: 0; cursor: pointer; }
+button.dom-main:hover .dom-name { color: var(--accent); }
+.dom-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dom-sub { font: 12px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dom-list > li.off .dom-name { color: var(--muted); }
 .dom-suggest .chips button { display: inline-flex; gap: 6px; align-items: center; }
-.dom-account { display: grid; gap: 12px; max-width: 520px; }
-.dom-account-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
-#view-dominios .topbar .seg-btn { padding: 5px 9px; }
+
+/* Sin conexión con NPM */
+.dom-none { display: grid; justify-items: center; gap: 6px; padding: 28px 18px; text-align: center; border: 1px dashed var(--line); border-radius: var(--radius); }
+.dom-none p { margin: 0; max-width: 46ch; overflow-wrap: anywhere; }
+.dom-none .btn-row { margin-top: 10px; }
+.dom-none-ico { font-size: 30px; color: var(--accent); line-height: 1; }
+
+/* Ficha de un dominio */
+.dom-check { display: grid; gap: 10px; }
+.dom-check:empty { display: none; }
+.dom-result { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.dom-result-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.dom-result-head b { min-width: 0; overflow-wrap: anywhere; }
+.dom-result-head .badge { flex: none; }
+.dom-note { margin: 0; padding: 8px 10px; border-radius: 10px; background: #2c2512; color: var(--warn); font-size: 13px; }
+
 @media (max-width: 520px) {
   #view-dominios .topbar h1 { display: none; }
-  #view-dominios .topbar .seg { flex: 1; }
-  #view-dominios .topbar .seg-btn { flex: 1; }
+  #dom-tabs { flex: 1; }
+  #dom-tabs .seg-btn { flex: 1; padding: 5px 6px; }
+}
+@media (max-width: 1099px) {
+  .dom-cols[data-pane="hosts"] > .dom-certs, .dom-cols[data-pane="certs"] > .dom-hosts { display: none; }
+}
+@media (min-width: 1100px) {
+  #dom-tabs { display: none; }
+  .dom-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); gap: 28px; align-items: start; }
 }

@@ -1,13 +1,15 @@
-"""Dominios: los proxy hosts y certificados de Nginx Proxy Manager, con la cuenta de NPM del panel (ctx.npm)."""
+"""Dominios: los proxy hosts y certificados de Nginx Proxy Manager, con la cuenta de NPM del panel (ctx.npm, la de
+Ajustes generales → Conexiones)."""
 import functools
 import logging
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ... import auth
+from ...apikeys import panel_only
 from ...core import json_body
 from ...npm import NPMError
+from .check import check_host
 from .suggest import suggestions
 
 log = logging.getLogger(__name__)
@@ -30,6 +32,9 @@ def setup(ctx) -> APIRouter:
     r = APIRouter(prefix="/api/dominios", dependencies=[Depends(auth.require_auth)])
     port = ctx.cfg.panel_port
     protect = (port,)
+    ctx.key_notes["dominios"] = {
+        "note": "Ver los dominios y certificados y comprobarlos; crear, cambiar o borrar, solo desde el panel.",
+        "write_warning": "Con «Puede cambiar cosas», el agente puede renovar certificados."}
 
     def npm_errors(fn):
         @functools.wraps(fn)
@@ -43,9 +48,8 @@ def setup(ctx) -> APIRouter:
         return wrapped
 
     async def state() -> dict:
-        account = await ctx.npm.info()
-        if account is None:
-            return {"account": None, "hosts": [], "certs": [], "suggestions": [], "panel_port": port}
+        if await ctx.npm.get() is None:
+            return {"connected": False, "hosts": [], "certs": [], "suggestions": [], "panel_port": port}
         npm, tok = await ctx.npm.session()
         hosts = await npm.hosts(tok)
         certs = await npm.certs(tok)
@@ -54,7 +58,7 @@ def setup(ctx) -> APIRouter:
         except Exception as e:  # noqa: BLE001  (sin Docker no hay sugerencias, lo demás sí)
             log.warning("dominios: no se pueden leer los contenedores: %s", e)
             containers = []
-        return {"account": account, "hosts": hosts, "certs": certs,
+        return {"connected": True, "hosts": hosts, "certs": certs,
                 "suggestions": suggestions(containers, hosts, port), "panel_port": port}
 
     @r.get("")
@@ -62,26 +66,20 @@ def setup(ctx) -> APIRouter:
     async def get_state():
         return await state()
 
-    @r.post("/account")
+    @r.get("/hosts/{hid}/check")
     @npm_errors
-    async def account(request: Request):
-        b = await json_body(request)
-        if not isinstance(b, dict):
-            raise NPMError("faltan el correo o la contraseña de NPM")
-        api = b.get("api", "")
-        if not isinstance(api, str):
-            raise NPMError("dirección de NPM no válida")
-        api = api.strip()
-        try:
-            url = urlsplit(api)
-            if url.port == 0 or url.username is not None or url.fragment:
-                raise ValueError
-        except ValueError:
-            raise NPMError("dirección de NPM no válida") from None
-        warnings = await ctx.npm.save(b.get("email"), b.get("password"), api)
-        return {**await state(), "warnings": warnings}
+    async def check(hid: int):
+        """Por qué no va un dominio: a dónde apunta, su certificado y si contesta la web (check.py)."""
+        npm, tok = await ctx.npm.session()
+        host = next((h for h in await npm.hosts(tok) if h["id"] == hid), None)
+        if host is None:
+            raise NPMError("ese host ya no está en NPM")
+        if not host["enabled"]:
+            raise NPMError("está apagado: actívalo para comprobarlo")
+        return await check_host(host)
 
     @r.post("/hosts")
+    @panel_only  # cambia lo que se publica en internet
     @npm_errors
     async def create(request: Request):
         b = _host_body(await json_body(request))
@@ -90,6 +88,7 @@ def setup(ctx) -> APIRouter:
         return await state()
 
     @r.put("/hosts/{hid}")
+    @panel_only  # cambia lo que se publica en internet
     @npm_errors
     async def update(hid: int, request: Request):
         b = _host_body(await json_body(request))
@@ -99,6 +98,7 @@ def setup(ctx) -> APIRouter:
         return await state()
 
     @r.post("/hosts/{hid}/{verb}")
+    @panel_only  # cambia lo que se publica en internet
     @npm_errors
     async def toggle(hid: int, verb: str):
         if verb not in ("enable", "disable"):
@@ -108,6 +108,7 @@ def setup(ctx) -> APIRouter:
         return await state()
 
     @r.delete("/hosts/{hid}")
+    @panel_only  # cambia lo que se publica en internet
     @npm_errors
     async def delete(hid: int):
         npm, tok = await ctx.npm.session()
@@ -122,6 +123,7 @@ def setup(ctx) -> APIRouter:
         return await state()
 
     @r.delete("/certs/{cid}")
+    @panel_only  # cambia lo que se publica en internet
     @npm_errors
     async def delete_cert(cid: int):
         npm, tok = await ctx.npm.session()

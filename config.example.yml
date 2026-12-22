@@ -71,7 +71,7 @@ modules:
     enabled: false             # se configura desde su pestaña (servidores conectados y claves de enlace)
 
   dominios:                    # tu Nginx Proxy Manager desde el panel: dominios, certificados y sugerencias de contenedores
-    enabled: false             # la cuenta de NPM se pone desde su pestaña (es la misma para todo el panel)
+    enabled: false             # la cuenta de NPM se pone en Ajustes generales → Conexiones (la misma para todo el panel)
 
   cobros:                      # lo que te deben tus clientes: suscripciones, encargos a plazos y facturas con tu plantilla
     enabled: false

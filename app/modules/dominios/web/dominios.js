@@ -1,203 +1,218 @@
-// Dominios: la vista #dominios. Hosts (crear, cambiar, apagar, borrar) y certificados (renovar, borrar los que no usa
-// nadie) de Nginx Proxy Manager con la cuenta del panel. Las protecciones de verdad están en el servidor: aquí solo se
-// desactiva lo que allí se rechazaría, para no pulsar en balde.
+// Dominios: la vista #dominios. Una lista de dominios (tocar uno abre su ficha: comprobarlo, cambiarlo, borrarlo) y otra
+// de certificados. Las protecciones de verdad están en el servidor: aquí solo se quita lo que allí se rechazaría.
 import { api, el, toast } from "/js/api.js";
+import { renderChecks, switchInput } from "/js/modules.js";
 import { closeSheet, initSheet, openSheet } from "/js/ui.js";
-import { switchInput } from "/js/modules.js";
+import { certCls, daysText, usable } from "./certs.js";
 
 const $ = (id) => document.getElementById(id);
+const PANEL = "Lleva al propio panel: no se cambia desde aquí, para no quedarte fuera.";
+const FOREIGN = "Tiene opciones que el panel no toca (acceso, rutas, comodines o configuración propia): cámbialo en NPM.";
 let st = null;
-let pane = "hosts";
-let otherAccount = false;
 
-const certCls = (d) => (d == null ? "" : d <= 3 ? "cert-bad" : d <= 14 ? "cert-warn" : "");
-const daysText = (d) => (d == null ? "sin fecha" : d < 0 ? "caducado" : `${d} d`);
-const covers = (c, d) => c.domains.includes(d) || (d.includes(".") && c.domains.includes(`*.${d.split(".").slice(1).join(".")}`));
 const isPanel = (h) => h.port === st.panel_port;
-const splitDomains = (v) => v.split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+const splitDomains = (v) => v.toLowerCase().split(/[\s,]+/).filter(Boolean);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-async function run(fn, btn, busyText) {
+/** Pide un cambio y pinta lo que quede. `btn` se bloquea mientras (con `busy` de texto, si se da). */
+async function run(path, opts, btn, busy) {
   const old = btn?.textContent;
-  if (btn) { btn.disabled = true; if (busyText) btn.textContent = busyText; }
+  if (btn) { btn.disabled = true; if (busy) btn.textContent = busy; }
   try {
-    paint(await fn());
+    paint(await api(`/api/dominios/${path}`, opts));
     return true;
   } catch (e) {
     if (e.message !== "no autenticado") toast(e.message, true);
     return false;
   } finally {
-    if (btn) { btn.disabled = false; if (busyText) btn.textContent = old; }
+    if (btn) { btn.disabled = false; if (busy) btn.textContent = old; }
   }
 }
 
-/* ---------- Cuenta ---------- */
+/* ---------- Lista de dominios ---------- */
 
-function accountBox() {
-  const acct = st.account;
-  if (acct && !otherAccount) {
-    return el("div", { class: "dom-account-line" },
-      el("span", { class: "muted" }, `NPM con la cuenta del panel: ${acct.email}`),
-      el("button", { class: "btn btn-sm", type: "button", onclick: () => { otherAccount = true; paint(st); } }, "Usar otra cuenta"));
-  }
-  const apiIn = el("input", { value: acct?.api || "http://127.0.0.1:81", autocomplete: "off", spellcheck: "false" });
-  const email = el("input", { type: "email", autocomplete: "username", value: acct?.email || "" });
-  const pw = el("input", { type: "password", autocomplete: "current-password" });
-  const go = el("button", { class: "btn btn-primary", type: "submit" }, "Conectar");
-  const form = el("form", { class: "form dom-account card pad", onsubmit: async (e) => {
-    e.preventDefault();
-    const ok = await run(() => api("/api/dominios/account", { method: "POST",
-      body: { api: apiIn.value.trim(), email: email.value, password: pw.value } }), go, "Comprobando…");
-    if (ok) {
-      otherAccount = false;
-      paint(st);
-      for (const w of st.warnings || []) toast(w, true);
-    }
-  } },
-    el("p", { class: "muted small" }, acct ? "Otra cuenta de NPM: sustituye a la de ahora en todo el panel."
-      : "Tu cuenta de Nginx Proxy Manager (con la que entras en su web). Se comprueba y se guarda en el panel para todos los módulos."),
-    el("label", {}, "Dirección de NPM (el puerto de administración)", apiIn),
-    el("label", {}, "Correo de NPM", email),
-    el("label", {}, "Contraseña de NPM", pw),
-    el("div", { class: "btn-row" }, go,
-      acct ? el("button", { class: "btn", type: "button", onclick: () => { otherAccount = false; paint(st); } }, "Cancelar") : null));
-  return form;
+function certBadge(h) {
+  if (!h.enabled) return el("span", { class: "badge" }, "Apagado");
+  if (!h.cert_id) return el("span", { class: "badge warn" }, "Sin HTTPS");
+  const days = st.certs.find((c) => c.id === h.cert_id)?.days;
+  return el("span", { class: `badge ${certCls(days)}`, title: "Lo que le queda a su certificado" }, `🔒 ${daysText(days)}`);
 }
-
-/* ---------- Hosts ---------- */
 
 function hostRow(h) {
-  const cert = h.cert_id ? st.certs.find((c) => c.id === h.cert_id) : null;
-  const panel = isPanel(h);
   const sw = switchInput(h.enabled);
-  sw.input.disabled = panel;
-  sw.input.title = panel ? "Lleva al propio panel: no se apaga desde aquí" : h.enabled ? "Activo: toca para apagarlo" : "Apagado: toca para activarlo";
+  sw.input.disabled = isPanel(h);
+  sw.input.title = isPanel(h) ? PANEL : h.enabled ? "Activo: toca para apagarlo" : "Apagado: toca para activarlo";
   sw.input.setAttribute("aria-label", `${h.domains[0]} activo`);
-  sw.input.addEventListener("change", async () => {
+  sw.input.onchange = async () => {
     sw.input.disabled = true;
-    const ok = await run(() => api(`/api/dominios/hosts/${h.id}/${sw.input.checked ? "enable" : "disable"}`, { method: "POST" }));
+    const ok = await run(`hosts/${h.id}/${sw.input.checked ? "enable" : "disable"}`, { method: "POST" });
     if (!ok) { sw.input.checked = h.enabled; sw.input.disabled = false; }
-  });
-  const why = panel ? "Lleva al propio panel: no se cambia desde aquí" : !h.managed ? "Tiene opciones que el panel no toca: cámbialo en NPM" : "Cambiar";
+  };
   return el("li", { class: h.enabled ? "" : "off" },
-    el("div", { class: "dom-main" },
-      el("span", { class: "dom-name" },
-        el("a", { href: `${h.cert_id ? "https" : "http"}://${h.domains[0]}`, target: "_blank", rel: "noopener" }, h.domains[0]),
-        h.domains.length > 1 ? el("span", { class: "muted small" }, ` +${h.domains.length - 1}`) : null),
-      el("span", { class: "dom-sub", title: h.domains.join(", ") }, `→ ${h.forward} · `,
-        cert ? el("span", { class: certCls(cert.days) }, `🔒 ${daysText(cert.days)}`) : h.cert_id ? "🔒" : "sin HTTPS",
-        h.websockets ? " · websockets" : "")),
-    el("div", { class: "dom-acts" },
-      sw.node,
-      el("button", { class: "icon-btn", type: "button", title: why, "aria-label": `Cambiar ${h.domains[0]}`,
-        disabled: panel || !h.managed, onclick: () => hostForm(h) }, "✎"),
-      el("button", { class: "icon-btn", type: "button", title: panel ? "Lleva al propio panel: no se borra desde aquí" : "Borrar",
-        "aria-label": `Borrar ${h.domains[0]}`, disabled: panel, onclick: (e) => {
-          if (confirm(`¿Borrar ${h.domains[0]} de NPM?`)) run(() => api(`/api/dominios/hosts/${h.id}`, { method: "DELETE" }), e.currentTarget);
-        } }, "🗑")),
-    !h.managed && !panel ? el("span", { class: "dom-note" }, "Tiene opciones que el panel no toca: cámbialo en NPM") : null);
+    el("button", { class: "dom-main", type: "button", title: h.domains.join(", "), onclick: () => hostSheet(h) },
+      el("span", { class: "dom-name" }, h.domains[0], h.domains.length > 1 ? el("span", { class: "muted small" }, ` +${h.domains.length - 1}`) : null),
+      el("span", { class: "dom-sub" }, `→ ${h.forward}`)),
+    certBadge(h), sw.node);
 }
 
 function suggestBox() {
-  if (!st.suggestions.length) return null;
-  return el("div", { class: "dom-suggest" },
+  if (!st.suggestions.length) return [];
+  return [el("div", { class: "dom-suggest" },
     el("h2", { class: "section-title" }, "Contenedores sin dominio"),
-    el("div", { class: "chips" }, st.suggestions.map((s) => el("button", { type: "button", title: "Crear dominio",
-      onclick: () => hostForm(null, s.forward) }, `${s.container} :${s.port}`, el("span", { class: "muted" }, "— Crear dominio")))));
+    el("div", { class: "chips" }, st.suggestions.map((s) => el("button", { type: "button", title: `Crear un dominio para ${s.container}`,
+      onclick: () => newSheet(s.forward) }, `+ ${s.container}`, el("span", { class: "muted mono" }, `:${s.port}`)))))];
+}
+
+/* ---------- Ficha ---------- */
+
+const RESULT = { ok: ["Todo bien", "ok"], warn: ["Funciona, con pegas", "warn"], bad: ["No va", "bad"] };
+
+function checkBox(h) {
+  const out = el("div", { class: "dom-check", "aria-live": "polite" });
+  const go = el("button", { class: "btn", type: "button", disabled: !h.enabled, title: h.enabled ? null : "Actívalo para comprobarlo",
+    onclick: async () => {
+      go.disabled = true;
+      out.replaceChildren(el("p", { class: "muted small" }, "Comprobando desde el servidor…"));
+      try {
+        const results = await api(`/api/dominios/hosts/${h.id}/check`);
+        out.replaceChildren(...results.map((r) => {
+          const list = el("div", {});
+          renderChecks(list, r.steps.map((s) => ({ ok: s.state === "ok", level: s.state, label: s.name, detail: s.detail })));
+          return el("div", { class: "dom-result" },
+            el("div", { class: "dom-result-head" }, el("b", {}, r.domain), el("span", { class: `badge ${RESULT[r.state][1]}` }, RESULT[r.state][0])), list);
+        }));
+      } catch (e) {
+        out.replaceChildren(el("p", { class: "form-error" }, e.message));
+      } finally {
+        go.disabled = false;
+      }
+    } }, "Comprobar");
+  const url = `${h.cert_id ? "https" : "http"}://${h.domains[0]}`;
+  return [el("div", { class: "btn-row" }, go,
+    h.domains[0].includes("*") ? null : el("a", { class: "btn", href: url, target: "_blank", rel: "noopener" }, "Abrir ↗")), out];
+}
+
+function hostSheet(h) {
+  const panel = isPanel(h);
+  const why = panel ? PANEL : h.managed ? null : FOREIGN;
+  initSheet();
+  openSheet(h.domains[0], `→ ${h.forward}`, ...checkBox(h),
+    why ? el("p", { class: "dom-note" }, why) : hostForm(h),
+    panel ? null : el("button", { class: "btn", type: "button", onclick: async (e) => {
+      if (!confirm(`¿Borrar ${h.domains.join(", ")} de NPM? Dejará de verse desde fuera.`)) return;
+      if (await run(`hosts/${h.id}`, { method: "DELETE" }, e.currentTarget)) { closeSheet(); toast("Dominio borrado"); }
+    } }, "Borrar dominio"));
+}
+
+function newSheet(forward = "") {
+  initSheet();
+  openSheet("Nuevo dominio", "En Nginx Proxy Manager", hostForm(null, forward));
 }
 
 function hostForm(h, forward = "") {
-  const domains = el("input", { value: h ? h.domains.join(", ") : "", placeholder: "app.example.com", autocapitalize: "off", spellcheck: "false" });
-  const dest = el("input", { value: h ? h.forward : forward, placeholder: "http://jellyfin:8096", list: "dom-targets",
-    autocapitalize: "off", spellcheck: "false" });
+  const text = { type: "text", autocapitalize: "off", autocomplete: "off", spellcheck: "false" };
+  const domains = el("input", { ...text, value: h ? h.domains.join(", ") : "", placeholder: "app.example.com" });
+  const dest = el("input", { ...text, value: h ? h.forward : forward, placeholder: "http://jellyfin:8096", list: "dom-targets" });
   const targets = el("datalist", { id: "dom-targets" }, st.suggestions.filter((s) => s.forward)
     .map((s) => el("option", { value: s.forward }, s.container)));
   const cert = el("select", {});
+  let chosen = h ? String(h.cert_id) : null;  // sin elegir nada, el que ya haya para ese dominio y, si no, uno nuevo
   const fillCerts = () => {
-    const first = splitDomains(domains.value)[0]?.toLowerCase() || "";
-    const keep = cert.value || (h ? String(h.cert_id) : "new");
-    const usable = st.certs.filter((c) => (first && covers(c, first)) || (h && c.id === h.cert_id));
+    const list = usable(st.certs, splitDomains(domains.value), h?.cert_id);
     cert.replaceChildren(
+      ...list.map((c) => el("option", { value: String(c.id) }, `${c.name} · ${daysText(c.days)}`)),
       el("option", { value: "new" }, "Pedir uno nuevo (Let's Encrypt)"),
-      ...usable.map((c) => el("option", { value: String(c.id) }, `${c.name} · ${daysText(c.days)}`)),
       el("option", { value: "0" }, "Sin HTTPS"));
-    cert.value = [...cert.options].some((o) => o.value === keep) ? keep : "new";
+    cert.value = [...cert.options].some((o) => o.value === chosen) ? chosen : cert.options[0].value;
   };
-  domains.addEventListener("input", fillCerts);
+  cert.onchange = () => { chosen = cert.value; };
+  domains.oninput = fillCerts;
   fillCerts();
   const ws = switchInput(h?.websockets);
-  const save = el("button", { class: "btn btn-primary", type: "submit" }, "Guardar");
-  const form = el("form", { class: "form", onsubmit: async (e) => {
+  const save = el("button", { class: "btn btn-primary", type: "submit" }, h ? "Guardar" : "Crear dominio");
+  return el("form", { class: "form", onsubmit: async (e) => {
     e.preventDefault();
-    const c = cert.value === "new" ? "new" : Number(cert.value);
-    const body = { domains: splitDomains(domains.value), forward: dest.value.trim(), cert: c, websockets: ws.input.checked };
-    const ok = await run(() => api(h ? `/api/dominios/hosts/${h.id}` : "/api/dominios/hosts", { method: h ? "PUT" : "POST", body }),
-      save, c === "new" ? "Pidiendo certificado…" : "Guardando…");
+    const fresh = cert.value === "new";
+    const body = { domains: splitDomains(domains.value), forward: dest.value.trim(), cert: fresh ? "new" : Number(cert.value), websockets: ws.input.checked };
+    const ok = await run(h ? `hosts/${h.id}` : "hosts", { method: h ? "PUT" : "POST", body }, save, fresh ? "Pidiendo certificado…" : "Guardando…");
     if (ok) { closeSheet(); toast(h ? "Cambiado" : "Dominio creado"); }
   } },
-    el("label", {}, "Dominio(s), separados por comas", domains),
-    el("label", {}, "Destino (contenedor o IP con su puerto)", dest, targets),
-    el("label", {}, "Certificado", cert),
-    el("label", { class: "inline" }, el("span", {}, "Websockets", el("div", { class: "help" }, "Para apps con terminal, chat o vídeo en directo")), ws.node),
-    el("p", { class: "muted small" }, "Pedir un certificado nuevo tarda un poco: el dominio tiene que apuntar ya a este servidor."),
+    el("label", {}, "Dominio", domains, el("span", { class: "help" }, "Puedes poner varios, separados por comas")),
+    el("label", {}, "A dónde lleva", dest, targets, el("span", { class: "help" }, "Un contenedor o una IP, con su puerto")),
+    el("label", {}, "Certificado", cert,
+      el("span", { class: "help" }, "Pedir uno nuevo tarda un poco, y el dominio tiene que apuntar ya a este servidor")),
+    el("label", { class: "inline" }, el("span", {}, "Websockets", el("div", { class: "help" }, "Para apps con terminal, chat o avisos en directo")), ws.node),
     save);
-  initSheet();
-  openSheet(h ? `Cambiar ${h.domains[0]}` : "Nuevo dominio", "En Nginx Proxy Manager", form);
 }
 
 /* ---------- Certificados ---------- */
 
 function certRow(c) {
   const users = c.used_by.map((id) => st.hosts.find((h) => h.id === id)?.domains[0] || `#${id}`);
+  const acts = [];
+  if (c.provider === "letsencrypt") {  // los subidos a mano no los puede renovar NPM
+    acts.push(el("button", { class: "btn btn-sm", type: "button", onclick: async (e) => {
+      if (await run(`certs/${c.id}/renew`, { method: "POST" }, e.currentTarget, "Renovando…")) toast("Certificado renovado");
+    } }, "Renovar"));
+  }
+  if (!users.length) {
+    acts.push(el("button", { class: "btn btn-sm", type: "button", onclick: (e) => {
+      if (confirm(`¿Borrar el certificado ${c.name} de NPM?`)) run(`certs/${c.id}`, { method: "DELETE" }, e.currentTarget);
+    } }, "Borrar"));
+  }
   return el("li", {},
-    el("div", { class: "dom-main" },
+    el("div", { class: "dom-main", title: c.domains.join(", ") },
       el("span", { class: "dom-name" }, c.name),
-      el("span", { class: "dom-sub" }, c.domains.join(", ")),
-      el("span", { class: "dom-sub" },
-        el("span", { class: certCls(c.days) }, c.days == null ? "sin fecha de caducidad" : c.days < 0 ? "caducado" : `caduca en ${c.days} días`),
-        users.length ? ` · usado por ${users.join(", ")}` : " · no lo usa nadie")),
-    el("div", { class: "dom-acts" },
-      el("button", { class: "btn btn-sm", type: "button", title: "Renovar ahora", onclick: (e) =>
-        run(() => api(`/api/dominios/certs/${c.id}/renew`, { method: "POST" }), e.currentTarget, "Renovando…") }, "⟳ Renovar"),
-      el("button", { class: "icon-btn", type: "button", "aria-label": `Borrar el certificado ${c.name}`,
-        title: users.length ? "Lo usa algún dominio: quítaselo antes" : "Borrar", disabled: users.length > 0, onclick: (e) => {
-          if (confirm(`¿Borrar el certificado ${c.name} de NPM?`)) run(() => api(`/api/dominios/certs/${c.id}`, { method: "DELETE" }), e.currentTarget);
-        } }, "🗑")));
+      el("span", { class: "dom-sub" }, users.length ? `lo usa ${users.join(", ")}` : "no lo usa nadie")),
+    el("span", { class: `badge ${certCls(c.days)}` }, daysText(c.days)), acts);
 }
 
 /* ---------- Pintar ---------- */
 
+function none(title, text, retry = false) {
+  return el("div", { class: "dom-none" },
+    el("div", { class: "dom-none-ico", "aria-hidden": "true" }, "◎"),
+    el("p", {}, el("b", {}, title)), el("p", { class: "muted small" }, text),
+    el("div", { class: "btn-row" },
+      retry ? el("button", { class: "btn", type: "button", onclick: show }, "Reintentar") : null,
+      el("a", { class: "btn btn-primary", href: "#modules/conexiones/npm" }, retry ? "Revisar la conexión" : "Conectar")));
+}
+
 function paint(s) {
   st = s;
-  const connected = !!s.account;
-  $("dom-account").replaceChildren(accountBox());
-  $("dom-tabs").hidden = !connected;
-  for (const b of $("dom-tabs").querySelectorAll(".seg-btn")) b.classList.toggle("active", b.dataset.pane === pane);
-  $("dom-pane-hosts").hidden = !connected || pane !== "hosts";
-  $("dom-pane-certs").hidden = !connected || pane !== "certs";
-  if (!connected) return;
-  $("dom-suggest").replaceChildren(...[suggestBox()].filter(Boolean));
-  $("dom-count").textContent = `${s.hosts.length} ${s.hosts.length === 1 ? "dominio" : "dominios"}`;
-  $("dom-hosts").replaceChildren(...(s.hosts.length ? s.hosts.map(hostRow) : [el("li", { class: "muted small" }, "Aún no hay dominios en NPM")]));
-  $("dom-certs").replaceChildren(...(s.certs.length ? s.certs.map(certRow) : [el("li", { class: "muted small" }, "No hay certificados en NPM")]));
+  $("dom-cols").hidden = $("dom-tabs").hidden = !s.connected;
+  $("dom-empty").replaceChildren(...(s.connected ? [] : [none("Falta conectar Nginx Proxy Manager",
+    "Con su dirección y tu cuenta, tus dominios salen aquí. Se pone una vez y vale para todo el panel.")]));
+  if (!s.connected) return;
+  const off = s.hosts.filter((h) => !h.enabled).length;
+  $("dom-count").textContent = plural(s.hosts.length, "dominio", "dominios") + (off ? ` · ${plural(off, "apagado", "apagados")}` : "");
+  const line = (text) => [el("li", { class: "muted small" }, text)];
+  $("dom-hosts").replaceChildren(...(s.hosts.length ? s.hosts.map(hostRow) : line("Aún no hay dominios en NPM: crea el primero con «+ Nuevo».")));
+  $("dom-suggest").replaceChildren(...suggestBox());
+  $("dom-certs").replaceChildren(...(s.certs.length ? s.certs.map(certRow) : line("No hay certificados en NPM.")));
 }
 
 export async function show() {
+  if (!st) $("dom-empty").replaceChildren(el("p", { class: "muted small" }, "Cargando…"));
   try {
     paint(await api("/api/dominios"));
   } catch (e) {
     if (e.message === "no autenticado") return;
-    // NPM caído o la cuenta ya no vale: se dice y se puede poner otra (o volver a probar con ⟳)
-    const prev = st;
-    paint({ account: null, hosts: [], certs: [], suggestions: [], panel_port: 0 });
-    st = prev;
-    $("dom-account").prepend(el("p", { class: "form-error" }, e.message));
+    st = null;  // NPM caído o la cuenta ya no vale: mejor decirlo que enseñar algo que puede no ser verdad
+    $("dom-cols").hidden = $("dom-tabs").hidden = true;
+    $("dom-empty").replaceChildren(none("No se puede hablar con Nginx Proxy Manager", e.message, true));
   }
 }
 
+export const leave = () => closeSheet();
+
 export function init() {
-  for (const b of $("dom-tabs").querySelectorAll(".seg-btn")) {
-    b.onclick = () => { pane = b.dataset.pane; if (st) paint(st); };
+  for (const b of $("dom-tabs").children) {
+    b.onclick = () => {
+      $("dom-cols").dataset.pane = b.dataset.pane;
+      for (const x of $("dom-tabs").children) x.classList.toggle("active", x === b);
+    };
   }
-  $("dom-refresh").onclick = () => show();
-  $("dom-new").onclick = () => hostForm(null);
+  $("dom-refresh").onclick = show;
+  $("dom-new").onclick = () => newSheet();
 }

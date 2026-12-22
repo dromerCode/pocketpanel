@@ -53,7 +53,7 @@ def client(tmp_path, yml, deps=None):
 
 def test_me_lists_enabled_modules(tmp_path):
     c = client(tmp_path, ALL)
-    assert c.get("/api/dominios").json()["account"] is None
+    assert c.get("/api/dominios").json()["connected"] is False
     me = c.get("/api/me").json()
     assert me["modules"] == MODULES
     assert me["backups"]["source"] == "/srv/appdata"
