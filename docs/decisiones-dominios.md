@@ -9,13 +9,12 @@ Al arrancar por primera vez se copian las URL, el intervalo y los días de aviso
 
 | Opción | A favor | En contra |
 |---|---|---|
-| **A.** Dejarlo así | No hay que hacer nada y no se pierde ninguna web | Empieza a avisar aunque el módulo estuviera apagado. Vigila además todos los dominios activos de NPM, sin forma de silenciarlos |
+| **A.** Dejarlo así | No hay que hacer nada y no se pierde ninguna web | Empieza a avisar aunque el módulo estuviera apagado. Vigila además todos los dominios activos de NPM; se pueden silenciar con 🔔, pero de uno en uno |
 | **B.** Copiar igual y añadir un interruptor «Avisar» en Webs, apagado si el módulo lo estaba | Conserva las webs y respeta lo que ya había elegido | Falta programarlo: un ajuste, la migración y sus tests |
 | **C.** No copiar nada | Se empieza de cero | Hay que volver a escribir las webs, y mientras tanto no se vigilan |
 
-**Recomendación: B.** Webs cuenta como caída cualquier respuesta 4xx. Un dominio de NPM que pida contraseña (401)
-daría el aviso «no responde» nada más desplegar, aunque «Comprobar» en Dominios lo dé por bueno.
-Al hacer B conviene que 401 y 403 cuenten como «responde».
+**Recomendación: B.** un dominio de NPM con el servicio apagado (502) o que el panel no alcance daría el aviso «no responde»
+a la segunda comprobación. Los que contestan 401, 403 o 404 ya no: cuentan como «responde», salvo que se cambie con ✎.
 
 En cualquier caso, una clave de agente que solo tuviera `sites` deja de ver las webs: ahora van con «estado».
 

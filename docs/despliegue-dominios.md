@@ -83,6 +83,22 @@ de la instalación y el servicio `pocketpanel` de `docker-compose.yml`.
 - [ ] Verificar a 390 px y con teclado. Reservar creación, edición, activación,
   borrado y renovación para el entorno de pruebas con recursos desechables.
 
+### Conectar NPM sin avisos falsos
+
+Al guardar la cuenta de NPM, Webs vigila todos sus dominios activos (los comodines no) y avisa tras dos fallos seguidos.
+
+| Qué da el dominio | Qué hace Webs |
+|---|---|
+| 404 en la raíz, 401 o 403 | Cuenta como «responde» y enseña el código. Con ✎ → «Contar 401, 403 y 404 como caída» pasa a avisar, para todas las webs |
+| Otro 4xx, 5xx, sin conexión o más de 10 s | Avisa. Si es lo normal en esa web, se silencia con 🔔 |
+| Certificado con pocos días o caducado | Avisa una vez al día, aunque la web responda. También se silencia con 🔔 |
+
+- [ ] Tras conectar la cuenta, pulsar ⟳ **una sola vez** y silenciar las webs en rojo que se esperen así: la segunda
+  comprobación ya avisa. Un dominio que el panel no pueda resolver o alcanzar desde el servidor sale en rojo aunque
+  funcione desde fuera.
+- [ ] El silencio va con la dirección completa. Si un dominio de NPM pasa de `http` a `https` al ponerle certificado,
+  cuenta como otra web: hay que silenciarla de nuevo.
+
 ## 4. Revertir si falla el acceso, la integridad o los permisos
 
 - [ ] Suspender los cambios y detener el servicio con `docker compose stop pocketpanel`.
