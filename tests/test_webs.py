@@ -382,3 +382,55 @@ async def test_timeout_and_server_error_count_as_consecutive_failures(tmp_path):
     row = m.view()[0]
     assert row["ok"] is False and row["status"] is None and row["error"] == "timeout"
     assert await m.check_all() == [("a.example.com no responde (HTTP 500)", "/#status")]
+
+
+class Endless(httpx.AsyncByteStream):
+    """Un cuerpo que no acaba nunca: si alguien lo lee, el test falla."""
+    async def __aiter__(self):
+        raise AssertionError("se ha leído el cuerpo de la respuesta")
+        yield b""
+
+
+async def test_check_site_never_reads_bodies_even_when_redirected():
+    def handler(r):
+        if r.url.path == "/fin":
+            return httpx.Response(200, stream=Endless())
+        return httpx.Response(302, headers={"location": "/fin"}, stream=Endless())
+    r = await check_site(client(handler), "https://a.example.com/")
+    assert r["ok"] is True and r["status"] == 200
+
+
+async def test_check_site_gives_up_on_redirect_loops():
+    seen = []
+
+    def handler(r):
+        seen.append(r.url)
+        return httpx.Response(302, headers={"location": "/otra"})
+    r = await check_site(client(handler), "https://a.example.com/")
+    assert r["ok"] is False and r["status"] is None and "redirecciones" in r["error"]
+    assert len(seen) < 30
+
+
+async def test_check_site_has_a_total_deadline():
+    """Cada salto cabe en el tiempo, pero la suma no."""
+    async def handler(r):
+        await asyncio.sleep(0.04)
+        return httpx.Response(302, headers={"location": "/otra"})
+    r = await asyncio.wait_for(check_site(client(handler), "https://a.example.com/", timeout=0.1), 2)
+    assert r["ok"] is False and r["status"] is None and "no contesta" in r["error"]
+
+
+def test_urls_with_credentials_are_refused_without_repeating_them(tmp_path, caplog):
+    bad, good = "https://ana:secreta@a.example.com", "https://b.example.com"
+    with pytest.raises(WebsError) as e:
+        save_webs(str(tmp_path), {"extra": [bad]})
+    assert "secreta" not in str(e.value) and "usuario" in str(e.value)
+    # Guardada por una versión anterior: se quita esa, no la lista entera
+    (tmp_path / "webs.json").write_text(json.dumps({"extra": [bad, good]}))
+    assert load_webs(str(tmp_path))["extra"] == [good]
+    assert "secreta" not in caplog.text and "usuario" in caplog.text
+
+
+def test_label_leaves_credentials_and_query_out():
+    assert label("https://ana:secreta@a.example.com:8443/x?token=1") == "a.example.com:8443/x"
+    assert label("http://[::1]:8096/") == "[::1]:8096"

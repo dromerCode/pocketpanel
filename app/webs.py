@@ -26,6 +26,7 @@ FILE = "webs.json"
 DEFAULTS = {"extra": [], "interval": 5, "cert_warn_days": 14, "muted": [], "strict_http": False}
 MAX_EXTRA = 100
 MAX_MUTED = 500
+MAX_REDIRECTS = 10
 NPM_TIMEOUT = 30  # login + lista de hosts; si tarda más, se sigue con la última lista buena
 
 
@@ -45,9 +46,13 @@ def _clean(data) -> dict:
         url = value.strip().rstrip("/") if isinstance(value, str) else ""
         try:
             p = urlsplit(url)
+            if "@" in p.netloc:  # saldría en la ficha, en los avisos y en los registros; tampoco se repite aquí
+                raise WebsError("una dirección no puede llevar usuario ni contraseña (lo de antes de la @)")
             if p.scheme not in ("http", "https") or not p.hostname or p.port == 0:
                 raise ValueError
             httpx.URL(url)
+        except WebsError:
+            raise
         except (ValueError, httpx.InvalidURL) as e:
             raise WebsError(f"URL no válida: {url or '(vacía)'}") from e
         if url not in urls:
@@ -68,6 +73,17 @@ def _clean(data) -> dict:
     return out
 
 
+def _usable(urls: list) -> list:
+    """Sin las que ya no valen: una mala no se lleva por delante a las demás."""
+    out = []
+    for url in urls:
+        try:
+            out += _clean({"extra": [url]})["extra"]
+        except WebsError as e:
+            log.warning("webs: se deja de vigilar una web de %s (%s)", FILE, e)
+    return out
+
+
 def load_webs(data_dir: str) -> dict:
     """Lo guardado. Lo que falte (un archivo de antes de existir ese ajuste) o no valga
     queda por defecto, sin perder el resto."""
@@ -78,6 +94,8 @@ def load_webs(data_dir: str) -> dict:
         return out
     for key in DEFAULTS.keys() & data.keys() if isinstance(data, dict) else ():
         try:
+            if key == "extra" and isinstance(data[key], list):
+                data[key] = _usable(data[key])
             out[key] = _clean({key: data[key]})[key]
         except WebsError as e:
             log.warning("webs: ajuste no válido en %s (%s); se usa el de por defecto", FILE, e)
@@ -135,7 +153,13 @@ def npm_hosts_urls(hosts: list[dict]) -> list[str]:
 
 def label(url: str) -> str:
     u = urlsplit(url)
-    return (u.netloc + u.path).rstrip("/")
+    return (u.netloc.rpartition("@")[2] + u.path).rstrip("/")
+
+
+def for_agents(state: dict) -> dict:
+    """Lo que ve una clave de agente: sin los parámetros de las direcciones, donde puede ir un token."""
+    return {**state, "sites": [{**s, "url": urlsplit(s["url"])._replace(query="", fragment="").geturl()} for s in state["sites"]],
+            "settings": {k: v for k, v in state["settings"].items() if k not in ("extra", "muted")}}
 
 
 def verdict(status: int, strict: bool = False) -> dict:
@@ -144,11 +168,26 @@ def verdict(status: int, strict: bool = False) -> dict:
     return {"ok": ok, "error": None if ok else f"HTTP {status}"}
 
 
+async def _status(http: httpx.AsyncClient, url: str, timeout: float) -> int:
+    """El código final, sin leer ningún cuerpo. Las redirecciones van a mano porque httpx se baja el de cada una."""
+    req = http.build_request("GET", url, timeout=timeout)
+    for _ in range(MAX_REDIRECTS + 1):
+        r = await http.send(req, stream=True, follow_redirects=False)
+        await r.aclose()
+        if r.next_request is None:
+            return r.status_code
+        req = r.next_request
+    raise httpx.TooManyRedirects("demasiadas redirecciones", request=req)
+
+
 async def check_site(http: httpx.AsyncClient, url: str, timeout: float = 10, strict: bool = False) -> dict:
     t0 = time.monotonic()
     try:
-        r = await http.get(url, timeout=timeout, follow_redirects=True)
-        return {"status": r.status_code, "ms": round((time.monotonic() - t0) * 1000), **verdict(r.status_code, strict)}
+        async with asyncio.timeout(timeout):  # el de httpx es por lectura: a trocitos no saltaría nunca
+            code = await _status(http, url, timeout)
+        return {"status": code, "ms": round((time.monotonic() - t0) * 1000), **verdict(code, strict)}
+    except TimeoutError:
+        return {"ok": False, "status": None, "ms": None, "error": f"no contesta en {timeout:g} s"}
     except httpx.HTTPError as e:
         return {"ok": False, "status": None, "ms": None, "error": str(e) or type(e).__name__}
 

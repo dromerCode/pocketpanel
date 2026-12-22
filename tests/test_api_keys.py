@@ -860,3 +860,14 @@ def test_agents_never_renew_certificates(panel):
     """NPM ya renueva solo; un agente en bucle agotaría los intentos de Let's Encrypt."""
     writer = agent(panel, new_key(panel, modules=["dominios"], write=True))
     assert writer.post("/api/dominios/certs/1/renew").status_code == 403
+
+
+def test_webs_hide_query_strings_from_agents(panel):
+    """En los parámetros de una dirección puede ir un token."""
+    url = "https://a.example.com/salud?token=secreto"
+    assert panel.put("/api/webs/settings", json={"extra": [url]}).json()["sites"][0]["url"] == url
+    panel.put("/api/webs/muted", json={"url": url, "muted": True})
+    r = agent(panel, new_key(panel, modules=["estado"])).get("/api/webs")
+    assert r.status_code == 200 and "secreto" not in r.text
+    assert r.json()["sites"][0]["url"] == "https://a.example.com/salud" and r.json()["sites"][0]["muted"] is True
+    assert panel.get("/api/webs").json()["sites"][0]["url"] == url

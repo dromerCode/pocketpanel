@@ -35,7 +35,7 @@ from .systemd import Systemd, SystemdError, logs_command
 from .smart import EVERY, DiskHealth, SmartError
 from .telegram import Telegram
 from .tailscale import SCRIPT as TS_SCRIPT, parse_status as ts_status
-from .webs import SiteMonitor, WebsError, migrate_sites, npm_hosts_urls
+from .webs import SiteMonitor, WebsError, for_agents, migrate_sites, npm_hosts_urls
 from .processes import ProcessError, Processes
 from .system import SystemSampler
 from .wsutil import until_disconnect
@@ -229,8 +229,9 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
 
     @app.get("/api/webs", dependencies=authed)
     @key_scope(CORE)
-    async def webs():
-        return await webs_state()
+    async def webs(request: Request):
+        state = await webs_state()
+        return for_agents(state) if request.state.api_key else state
 
     @app.post("/api/webs/check", dependencies=authed)
     async def webs_check():
