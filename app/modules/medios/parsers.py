@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 
 HASH40 = re.compile(r"^[0-9a-f]{40}\Z")
 MAX_TRACKERS = 20
+# Solo la forma sencilla: con «@», barras invertidas o cosas raras, qBittorrent podría entender otro equipo del que se mira aquí
+TRACKER = re.compile(r"(?:udp|https?|wss?)://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]{1,5})?(?:/[!-~]*)?", re.A)
 DE_CASA = (".local", ".localhost", ".lan", ".home", ".internal", ".intranet", ".home.arpa")
 UNIDADES = {"B": 1, "KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
 
@@ -196,7 +198,7 @@ def trackers(sources) -> list[str]:
             host = (u.hostname or "").rstrip(".")
         except ValueError:
             continue
-        if u.scheme not in ("udp", "http", "https", "ws", "wss") or not _de_fuera(host) or any(c.isspace() for c in t):
+        if not TRACKER.fullmatch(t) or "\\" in t or not _de_fuera(host):
             continue
         if t not in out:
             out.append(t)
