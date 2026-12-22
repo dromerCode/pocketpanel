@@ -66,11 +66,11 @@ test("con webs, filas con su origen y el certificado", async () => {
 });
 
 test("el aviso sigue el umbral elegido", async () => {
-  for (const days of [8, 20]) {
+  for (const days of [1, 8, 20]) {
     answer({ sites: [{ cert_days: days + 1 }, { cert_days: days }], settings: { ...settings, cert_warn_days: days } });
     await loadWebs();
-    assert.doesNotMatch(JSON.stringify(list.items[0]), /cert-warn/);
-    assert.match(JSON.stringify(list.items[1]), /cert-warn/);
+    assert.doesNotMatch(JSON.stringify(list.items[0]), /cert-(bad|warn)/);
+    assert.match(JSON.stringify(list.items[1]), days <= 3 ? /cert-bad/ : /cert-warn/);
   }
 });
 
