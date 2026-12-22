@@ -14,7 +14,7 @@ from . import auth
 from .core import json_body
 from .module import Connection, ConnectionFailed, field
 from .modules import PARTS
-from .npm import DEFAULT_API, NPMError
+from .npm import DEFAULT_API, NPMError, api_of
 from .secrets import load_secrets, save_secrets
 
 
@@ -135,6 +135,12 @@ def setup(ctx, save) -> APIRouter:
             return {"api": s.get("api") or DEFAULT_API, "email": s.get("email") or "", "pass": s.get("password") or ""}
         return cfg.conn(name)
 
+    def npm_values(saved, new):
+        v = {**saved, **{k: x for k, x in new.items() if x}}
+        if saved["pass"] and not new.get("pass") and api_of(v["api"]) != api_of(saved["api"]):
+            raise NPMError("para cambiar la dirección de NPM, vuelve a escribir la contraseña")
+        return v
+
     async def view(name: str) -> dict:
         c, v = CONNECTIONS[name], await current(name)
         return {"name": name, "icon": c.icon, "title": c.title, "desc": c.desc, "used_by": used_by(name), "fields": c.fields,
@@ -160,7 +166,13 @@ def setup(ctx, save) -> APIRouter:
         """Prueba con lo que hay escrito y, en lo secreto que se deje vacío, con lo guardado."""
         c, v = known(name), await current(name)
         new = await given(name, request)
-        v.update({k: x for k, x in new.items() if x or k not in c.secret_keys()})
+        if name == "npm":
+            try:
+                v = npm_values(v, new)
+            except NPMError as e:
+                return {"ok": False, "detail": str(e)}
+        else:
+            v.update({k: x for k, x in new.items() if x or k not in c.secret_keys()})
         if not all(v.get(k) for k in c.needs):
             return {"ok": False, "detail": "faltan datos"}
         try:
@@ -177,8 +189,8 @@ def setup(ctx, save) -> APIRouter:
     async def put(name: str, request: Request):
         c, new = known(name), await given(name, request)
         if name == "npm":  # se comprueba al guardarla y vale al momento, sin reiniciar
-            v = {**await current(name), **{k: x for k, x in new.items() if x}}
             try:
+                v = npm_values(await current(name), new)
                 return {"restart": False, "warnings": await ctx.npm.save(v["email"], v["pass"], v["api"])}
             except NPMError as e:
                 raise HTTPException(400, str(e))

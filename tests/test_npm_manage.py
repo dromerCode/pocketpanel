@@ -22,7 +22,8 @@ def test_parse_forward():
 def test_npm_address():
     assert api_of("http://127.0.0.1:81/") == api_of("http://127.0.0.1:81/api") == "http://127.0.0.1:81/api"
     for bad in ("", "http://[x:81", "http://192.0.2.9:99999", "http://192.0.2.9:abc", "http://192.0.2.9:0",
-                "http://yo@192.0.2.9:81", "http://192.0.2.9:81#x", "ftp://192.0.2.9:81"):
+                "http://yo@192.0.2.9:81", "http://192.0.2.9:81#x", "ftp://192.0.2.9:81",
+                "http://bad host:81", "http://npm%20host:81", "http://np\nm:81"):
         with pytest.raises(NPMError, match="dirección de NPM"):
             api_of(bad)
 
@@ -105,3 +106,19 @@ async def test_update_keeps_forced_https_with_the_same_certificate():
     assert fake.hosts[1]["ssl_forced"] is True
     await npm.update(tok, 7, ["a.example.com"], "http://192.0.2.10:81", 0)
     assert fake.hosts[1]["ssl_forced"] is False
+
+
+async def test_npm_refuses_redirects():
+    import httpx
+    from app.npm import NPM
+
+    requests = []
+
+    def redirect(req):
+        requests.append(req.url.host)
+        return httpx.Response(307, headers={"Location": "https://other.example.com/"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(redirect), follow_redirects=True) as client:
+        with pytest.raises(NPMError, match="redirige"):
+            await NPM("http://npm:81", client).login("test@example.com", "test")
+    assert requests == ["npm"]

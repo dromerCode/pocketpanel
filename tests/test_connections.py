@@ -240,3 +240,28 @@ def test_each_part_brings_its_own():
     from app.modules import PARTS
     assert {"qbittorrent", "sonarr", "radarr"} <= set(PARTS["downloads"].connections)
     assert used_by("npm") == "Archivos, Dominios y Clientes" and used_by("telegram") == "Indexador y Bolsa" and used_by("tmdb") == "Indexador" and "Descargas" in used_by("qbittorrent") and used_by("ntfy") == "ntfy"
+
+
+def test_npm_password_stays_with_saved_address(tmp_path):
+    c, _, _ = make(tmp_path, "name: x\n")
+    npm = c.app.state.ctx.npm
+    npm.store("test@example.com", "saved", "http://npm:81")
+    calls = []
+
+    class Fake:
+        def __init__(self, api):
+            self.api = api
+
+        async def login(self, email, password):
+            calls.append((self.api, password))
+
+    npm.make = Fake
+    path = "/api/connections/npm"
+    values = {"api": "http://other:81", "pass": ""}
+    result = c.post(path + "/check", json={"values": values}).json()
+    assert not result["ok"] and "contraseña" in result["detail"]
+    assert c.put(path, json={"values": values}).status_code == 400
+    assert not calls and npm.saved()["api"] == "http://npm:81"
+    assert c.put(path, json={"values": {"api": "http://npm:81/api/"}}).status_code == 200
+    assert c.put(path, json={"values": {**values, "pass": "new"}}).status_code == 200
+    assert calls == [("http://npm:81", "saved"), ("http://other:81", "new")]

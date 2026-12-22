@@ -58,7 +58,10 @@ def domain_of(v) -> str:
 
 def api_of(v) -> str:
     try:
-        u = urlsplit(str(v or "").strip())
+        address = str(v or "").strip()
+        if any(ord(c) < 33 or c in "\\%?#" for c in address):
+            raise ValueError
+        u = urlsplit(address)
         if u.scheme not in ("http", "https") or not u.hostname or u.path.strip("/") not in ("", "api") or u.query \
                 or u.fragment or "@" in u.netloc or u.port == 0:  # .port falla si no es un puerto
             raise ValueError
@@ -121,7 +124,7 @@ class NPM:
         own = self.client is None
         c = self.client or httpx.AsyncClient(timeout=timeout)
         try:
-            r = await c.request(method, self.api + path, json=body, headers=h, timeout=timeout)
+            r = await c.request(method, self.api + path, json=body, headers=h, timeout=timeout, follow_redirects=False)
         except httpx.TimeoutException:
             raise NPMError("NPM no contesta a tiempo") from None
         except (httpx.HTTPError, httpx.InvalidURL):
@@ -129,6 +132,8 @@ class NPM:
         finally:
             if own:
                 await c.aclose()
+        if 300 <= r.status_code < 400:
+            raise NPMError("NPM redirige la petición: revisa la dirección en Conexiones")
         if r.status_code == 401:
             raise NPMError("NPM no acepta ese correo y contraseña" if path == "/tokens"
                            else "la sesión de NPM ha caducado: vuelve a conectar")
@@ -365,7 +370,7 @@ class NPMAccount:
             try:
                 found = await src()
             except Exception as e:  # noqa: BLE001  (un módulo que no puede no impide nada)
-                log.warning("cuenta de NPM: %s", e)
+                log.warning("cuenta de NPM: no se pudo consultar un módulo (%s)", type(e).__name__)
                 continue
             if found and found.get("email") and found.get("password"):
                 self.store(found["email"], found["password"])
@@ -391,8 +396,8 @@ class NPMAccount:
             try:
                 await hook(email.strip(), password)
             except Exception as e:  # noqa: BLE001
-                log.warning("cuenta de NPM: no se ha podido pasar a un módulo: %s", e)
-                warnings.append(str(e) or type(e).__name__)
+                log.warning("cuenta de NPM: no se ha podido pasar a un módulo (%s)", type(e).__name__)
+                warnings.append("La cuenta de NPM se ha guardado, pero un módulo no ha podido recibirla.")
         return warnings
 
     async def session(self) -> tuple["NPM", str]:

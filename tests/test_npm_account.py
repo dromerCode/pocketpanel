@@ -13,7 +13,7 @@ def account(tmp_path):
     return a, fake
 
 
-async def test_save_checks_with_npm_and_tells_the_modules(tmp_path):
+async def test_save_checks_with_npm_and_tells_the_modules(tmp_path, caplog):
     a, _ = account(tmp_path)
     told = []
 
@@ -31,7 +31,8 @@ async def test_save_checks_with_npm_and_tells_the_modules(tmp_path):
             await a.save(email, pw)
     assert a.saved() is None and told == []
     # un módulo que falla no impide guardarla ni avisar a los demás, pero se dice
-    assert await a.save(" yo@example.com ", "bien") == ["el módulo no puede"]
+    warnings = await a.save(" yo@example.com ", "bien")
+    assert "un módulo" in warnings[0] and "el módulo no puede" not in str(warnings) + caplog.text
     assert told == [("yo@example.com", "bien")]
     assert await a.info() == {"email": "yo@example.com", "api": ""}
     assert load_secrets(str(tmp_path))["npm"] == {"email": "yo@example.com", "password": "bien"}

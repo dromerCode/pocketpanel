@@ -60,7 +60,7 @@ def setup(ctx) -> APIRouter:
         try:
             containers = await ctx.docker.containers()
         except Exception as e:  # noqa: BLE001  (sin Docker no hay sugerencias, lo demás sí)
-            log.warning("dominios: no se pueden leer los contenedores: %s", e)
+            log.warning("dominios: no se pueden leer los contenedores (%s)", type(e).__name__)
             containers = []
         return {"connected": True, "hosts": hosts, "certs": certs,
                 "suggestions": suggestions(containers, hosts, port), "panel_port": port}
