@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 import httpx
 from cryptography import x509
 
+from .npm import HOST_RE
+
 DOWN_AFTER = 2  # fallos seguidos antes de avisar (un fallo suelto no es una caída)
 
 
@@ -107,7 +109,7 @@ def npm_hosts_urls(hosts: list[dict]) -> list[str]:
     for host in hosts or []:
         if host.get("enabled"):
             scheme = "https" if host.get("certificate_id") else "http"
-            out.extend(f"{scheme}://{d}" for d in host.get("domain_names") or [] if isinstance(d, str))
+            out.extend(f"{scheme}://{d}" for d in host.get("domain_names") or [] if isinstance(d, str) and HOST_RE.fullmatch(d))
     return out
 
 
@@ -198,7 +200,7 @@ class SiteMonitor:
             async with asyncio.timeout(NPM_TIMEOUT):
                 self._npm = list(await self.npm_urls())
         except Exception as e:
-            log.warning("No se han podido actualizar las webs de NPM: %s", e)
+            log.warning("No se han podido actualizar las webs de NPM (%s)", type(e).__name__)
         urls = self.urls()
         for gone in set(self.results) - set(urls):
             self.results.pop(gone)

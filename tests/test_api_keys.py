@@ -845,3 +845,11 @@ def test_odd_file_still_starts_and_good_keys_survive(tmp_path, content):
     assert store.list() == []
     _, key = store.create("buena", ["files"], allowed=["files"])
     assert store.find(key)["name"] == "buena" and ApiKeys(str(tmp_path)).find(key)
+
+
+def test_domain_checks_require_module_access(panel):
+    other = agent(panel, new_key(panel, modules=["estado"], write=True))
+    reader = agent(panel, new_key(panel, modules=["dominios"]))
+    for path in ("/api/dominios", "/api/dominios/check", "/api/dominios/hosts/1/check"):
+        assert other.get(path).status_code == 403
+    assert reader.post("/api/dominios/certs/1/renew").status_code == 403

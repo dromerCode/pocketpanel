@@ -10,6 +10,7 @@ import time
 import httpx
 
 from ...apikeys import private_ip
+from ...npm import HOST_RE
 
 DNS_WAIT, TLS_WAIT, WEB_WAIT = 6, 8, 10
 MAX_DOMAINS = 20
@@ -83,6 +84,8 @@ async def _web(url: str, forward: str) -> dict:
 async def check_domain(domain: str, https: bool, forward: str) -> dict:
     if "*" in domain:
         steps = [step("DNS", "warn", "Es un comodín: no hay una dirección concreta que comprobar.")]
+    elif not HOST_RE.fullmatch(domain):
+        steps = [step("DNS", "bad", "El nombre que devuelve NPM no es válido. Revísalo en NPM.")]
     else:
         steps = [await _dns(domain)]
         go = steps[0]["state"] != "bad"

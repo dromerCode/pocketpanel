@@ -481,3 +481,13 @@ def test_npm_error_keeps_upstream_details_private(client, fake, status, hint):
     assert response.status_code == 400
     assert hint in response.json()["detail"]
     assert "private-marker" not in response.text
+
+
+async def test_invalid_npm_name_is_not_probed(monkeypatch):
+    async def unexpected(domain):
+        pytest.fail("un nombre no válido no se debe resolver")
+
+    monkeypatch.setattr(check, "resolve", unexpected)
+    for name in ("bad.example.com:81", "bad.example.com/path", "not a name"):
+        result = await check.check_domain(name, True, "http://web:80")
+        assert result["state"] == "bad" and len(result["steps"]) == 1

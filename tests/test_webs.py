@@ -162,7 +162,7 @@ def test_settings_defaults_and_validation(tmp_path):
 
 
 def test_npm_hosts_urls():
-    hosts = [{"domain_names": ["a.example.com", "b.example.com"], "enabled": True, "certificate_id": 3},
+    hosts = [{"domain_names": ["a.example.com", "b.example.com", "*.example.com", "bad.example.com:81"], "enabled": True, "certificate_id": 3},
              {"domain_names": ["c.example.com"], "enabled": 1, "certificate_id": 0},
              {"domain_names": ["off.example.com"], "enabled": False, "certificate_id": 3}]
     assert npm_hosts_urls(hosts) == ["https://a.example.com", "https://b.example.com", "http://c.example.com"]
