@@ -10,7 +10,7 @@ ROOT = Path(__file__).parent.parent
 
 API = """
 export const api = (...a) => globalThis.apiCall(...a);
-export const el = (tag, attrs, ...children) => ({ tag, attrs, children });
+export const el = (tag, attrs, ...children) => ({ tag, attrs, children, focus() { globalThis.focused = this; } });
 export const toast = (msg) => globalThis.toasts.push(msg);
 """
 WIDGETS = "export const layoutReady = globalThis.layout;\n"
@@ -30,7 +30,7 @@ const { loadWebs, initWebs } = await import("./webs.js");
 
 let w, list, check, edit, calls, last, log;
 const answer = (t) => { globalThis.apiCall = async (path, opts) => { calls++; last = [path, opts]; log.push(last); return t; }; };
-const settings = { extra: [], interval: 5, cert_warn_days: 14 };
+const settings = { extra: [], interval: 5, cert_warn_days: 14, strict_http: false };
 
 beforeEach(() => {
   calls = 0;
@@ -72,6 +72,34 @@ test("el aviso sigue el umbral elegido", async () => {
     assert.doesNotMatch(JSON.stringify(list.items[0]), /cert-(bad|warn)/);
     assert.match(JSON.stringify(list.items[1]), days <= 3 ? /cert-bad/ : /cert-warn/);
   }
+});
+
+test("el código se ve, cuente como caída o no", async () => {
+  const site = { url: "https://a.example.com", name: "a.example.com" };
+  answer({ sites: [{ ...site, ok: true, status: 404 }, { ...site, ok: false, status: 401, error: "HTTP 401" },
+                   { ...site, ok: true, status: 200 }], settings });
+  await loadWebs();
+  const [answers, down, fine] = list.items.map((x) => JSON.stringify(x));
+  assert.match(answers, /site-note.*Responde con 404/);
+  assert.doesNotMatch(answers, /site-err|dot off/);
+  assert.match(down, /site-err.*HTTP 401.*pide contraseña/);
+  assert.doesNotMatch(fine, /site-note|site-err/);
+});
+
+test("🔔 silencia y 🔕 vuelve a avisar; el foco sigue en el botón", async () => {
+  const site = { url: "https://a.example.com", name: "a.example.com", ok: false, status: 502, error: "HTTP 502" };
+  const button = () => list.items[0].children.find((x) => x?.tag === "button");
+  answer({ sites: [{ ...site, muted: false }], settings });
+  await loadWebs();
+  assert.equal(button().attrs["aria-pressed"], "false");
+  answer({ sites: [{ ...site, muted: true }], settings });
+  await button().attrs.onclick();
+  assert.deepEqual(last, ["/api/webs/muted", { method: "PUT", body: { url: site.url, muted: true } }]);
+  assert.equal(button().attrs["aria-pressed"], "true");
+  assert.equal(focused, button());
+  assert.match(JSON.stringify(list.items[0]), /🔕.*HTTP 502/);
+  await button().attrs.onclick();
+  assert.equal(last[1].body.muted, false);
 });
 
 test("oculto no pide nada", async () => {

@@ -169,7 +169,7 @@ a { color: inherit; }
 .disk-other .disk-row { margin: 0; }
 /* Webs (widget de Estado) */
 .sites { list-style: none; margin: 0; padding: 4px 14px; display: block; }
-.sites li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sites li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 32px; align-items: center; gap: 4px 10px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .sites li:last-child { border-bottom: 0; }
 .sites li.muted { display: block; }  /* un mensaje, no una web */
 #webs-edit { margin-left: auto; }
@@ -177,6 +177,9 @@ a { color: inherit; }
 .sites .site-src { margin-left: 6px; font: 10px var(--mono); color: var(--muted); text-transform: uppercase; }
 .sites .site-meta { font: 12px var(--mono); color: var(--muted); text-align: right; }
 .sites .site-err { grid-column: 2 / -1; font-size: 12px; color: var(--danger); }
+.sites .site-note { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+.sites .site-bell { width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; font-size: 14px; cursor: pointer; }
+.sites .site-bell.off { background: var(--surface-2); }
 .sites .cert-warn { color: var(--warn); } .sites .cert-bad { color: var(--danger); }
 /* Tailscale (widget de Estado) */
 .ts { padding: 6px 14px; }

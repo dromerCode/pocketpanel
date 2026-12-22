@@ -246,6 +246,16 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
             raise HTTPException(400, str(e)) from None
         return await webs_state()
 
+    @app.put("/api/webs/muted", dependencies=authed)
+    async def webs_muted(request: Request):
+        """Una web que se sigue vigilando pero no avisa (o que vuelve a avisar)."""
+        b = await json_body(request)
+        try:
+            ctx.webs.set_muted(b.get("url"), b.get("muted"))
+        except WebsError as e:
+            raise HTTPException(400, str(e)) from None
+        return await webs_state()
+
     @app.get("/api/disks/health", dependencies=authed)
     @key_scope(CORE)
     async def disk_health(fresh: bool = False):

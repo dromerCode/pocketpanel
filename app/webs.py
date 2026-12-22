@@ -17,12 +17,15 @@ from cryptography import x509
 from .npm import HOST_RE
 
 DOWN_AFTER = 2  # fallos seguidos antes de avisar (un fallo suelto no es una caída)
+ANSWERS = (401, 403, 404)  # la web está en marcha: pide contraseña, no deja pasar o no tiene portada
 
 
 log = logging.getLogger(__name__)
 FILE = "webs.json"
-DEFAULTS = {"extra": [], "interval": 5, "cert_warn_days": 14}
+# muted: webs que se vigilan pero no avisan; strict_http: que ANSWERS cuente como caída
+DEFAULTS = {"extra": [], "interval": 5, "cert_warn_days": 14, "muted": [], "strict_http": False}
 MAX_EXTRA = 100
+MAX_MUTED = 500
 NPM_TIMEOUT = 30  # login + lista de hosts; si tarda más, se sigue con la última lista buena
 
 
@@ -54,14 +57,31 @@ def _clean(data) -> dict:
         if not isinstance(v, int) or isinstance(v, bool) or not lo <= v <= hi:
             raise WebsError(f"{k}: tiene que ser un número entre {lo} y {hi}")
     out["extra"] = urls
+    muted = out["muted"]
+    if not isinstance(muted, list) or not all(isinstance(u, str) for u in muted):
+        raise WebsError("las webs silenciadas tienen que ser una lista de direcciones")
+    out["muted"] = list(dict.fromkeys(muted))
+    if len(out["muted"]) > MAX_MUTED:
+        raise WebsError(f"no se pueden silenciar más de {MAX_MUTED} webs")
+    if not isinstance(out["strict_http"], bool):
+        raise WebsError("strict_http: tiene que ser sí o no")
     return out
 
 
 def load_webs(data_dir: str) -> dict:
+    """Lo guardado. Lo que falte (un archivo de antes de existir ese ajuste) o no valga
+    queda por defecto, sin perder el resto."""
+    out = copy.deepcopy(DEFAULTS)
     try:
-        return _clean(json.loads((Path(data_dir) / FILE).read_text()))
+        data = json.loads((Path(data_dir) / FILE).read_text())
     except (OSError, ValueError, RecursionError):
-        return copy.deepcopy(DEFAULTS)
+        return out
+    for key in DEFAULTS.keys() & data.keys() if isinstance(data, dict) else ():
+        try:
+            out[key] = _clean({key: data[key]})[key]
+        except WebsError as e:
+            log.warning("webs: ajuste no válido en %s (%s); se usa el de por defecto", FILE, e)
+    return out
 
 
 def save_webs(data_dir: str, data) -> dict:
@@ -118,13 +138,17 @@ def label(url: str) -> str:
     return (u.netloc + u.path).rstrip("/")
 
 
-async def check_site(http: httpx.AsyncClient, url: str, timeout: float = 10) -> dict:
+def verdict(status: int, strict: bool = False) -> dict:
+    """Si ese código cuenta como que la web responde."""
+    ok = status < 400 or (status in ANSWERS and not strict)
+    return {"ok": ok, "error": None if ok else f"HTTP {status}"}
+
+
+async def check_site(http: httpx.AsyncClient, url: str, timeout: float = 10, strict: bool = False) -> dict:
     t0 = time.monotonic()
     try:
         r = await http.get(url, timeout=timeout, follow_redirects=True)
-        ok = r.status_code < 400
-        return {"ok": ok, "status": r.status_code, "ms": round((time.monotonic() - t0) * 1000),
-                "error": None if ok else f"HTTP {r.status_code}"}
+        return {"status": r.status_code, "ms": round((time.monotonic() - t0) * 1000), **verdict(r.status_code, strict)}
     except httpx.HTTPError as e:
         return {"ok": False, "status": None, "ms": None, "error": str(e) or type(e).__name__}
 
@@ -166,30 +190,54 @@ class SiteMonitor:
         self._cert_warned: dict[str, str] = {}
 
     def set_settings(self, data) -> dict:
-        self.settings = save_webs(self.data_dir, data)
+        """Lo que no venga se queda como está: un formulario sin las silenciadas no las borra."""
+        strict = self.settings["strict_http"]
+        self.settings = save_webs(self.data_dir, {**self.settings, **data} if isinstance(data, dict) else data)
+        if self.settings["strict_http"] != strict:
+            self._rejudge()
         return self.settings
+
+    def _rejudge(self) -> None:
+        """Al cambiar qué cuenta como caída: lo ya visto se mira con la regla nueva, sin avisar de una
+        recuperación falsa."""
+        for url, r in self.results.items():
+            if r["status"] in ANSWERS:
+                r.update(verdict(r["status"], self.settings["strict_http"]))
+                self._fails[url] = 0
+                self._down.discard(url)
+
+    def set_muted(self, url, muted) -> dict:
+        if not isinstance(url, str) or not isinstance(muted, bool):
+            raise WebsError("falta la web o si se silencia")
+        if muted and url not in self.urls():
+            raise WebsError("esa web ya no se vigila")
+        rest = [u for u in self.settings["muted"] if u != url]
+        return self.set_settings({"muted": [*rest, url] if muted else rest})
 
     def urls(self) -> list[str]:
         return sorted(dict.fromkeys(self._npm + self.settings["extra"]),
                       key=lambda u: (urlsplit(u).hostname or "").removeprefix("www."))
 
     async def _one(self, url: str) -> list:
-        r, days = await asyncio.gather(check_site(self.http, url), self.cert_days(url))
+        r, days = await asyncio.gather(check_site(self.http, url, strict=self.settings["strict_http"]), self.cert_days(url))
         r.update(url=url, name=label(url), cert_days=days, checked=int(time.time()))
         self.results[url] = r
         notes, name = [], r["name"]
+        muted = url in self.settings["muted"]
+        # Silenciada se sigue contando, pero no se da nada por avisado: si al quitarle el silencio sigue mal, avisa
         if r["ok"]:
             self._fails[url] = 0
             if url in self._down:
                 self._down.discard(url)
-                notes.append((f"{name} vuelve a funcionar", "/#status"))
+                if not muted:
+                    notes.append((f"{name} vuelve a funcionar", "/#status"))
         else:
             self._fails[url] = self._fails.get(url, 0) + 1
-            if self._fails[url] >= DOWN_AFTER and url not in self._down:
+            if self._fails[url] >= DOWN_AFTER and url not in self._down and not muted:
                 self._down.add(url)
                 notes.append((f"{name} no responde ({r['error']})", "/#status"))
         warn = self.settings["cert_warn_days"]
-        if days is not None and days <= warn and self._cert_warned.get(url) != self.today():
+        if not muted and days is not None and days <= warn and self._cert_warned.get(url) != self.today():
             self._cert_warned[url] = self.today()
             notes.append((f"El certificado de {name} caduca en {days} días" if days >= 0
                           else f"El certificado de {name} ha caducado", "/#status"))
@@ -221,5 +269,6 @@ class SiteMonitor:
                 "url": url, "name": label(url), "ok": None, "status": None, "ms": None,
                 "error": None, "cert_days": None, "checked": None,
             }
-            rows.append({**row, "source": "npm" if url in self._npm else "extra"})
+            rows.append({**row, "source": "npm" if url in self._npm else "extra",
+                         "muted": url in self.settings["muted"]})
         return rows

@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import httpx
 import pytest
@@ -152,10 +153,12 @@ def test_settings_defaults_and_validation(tmp_path):
         assert load_webs(tmp_path) == DEFAULTS
     ok = save_webs(tmp_path, {"extra": [" https://a.example.com/ ", "https://a.example.com"],
                               "interval": 10, "cert_warn_days": 7})
-    assert ok == {"extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 7}
+    assert ok == {**DEFAULTS, "extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 7}
     for bad in ({"extra": ["ftp://x"]}, {"extra": ["https://"]}, {"interval": 0}, {"interval": 1441},
                 {"cert_warn_days": 0}, {"cert_warn_days": 91}, {"extra": ["https://a.example.com"] * 101},
-                {"interval": True}, [], {"extra": ["https://["]}, {"extra": ["https://a.example.com:abc"]}):
+                {"interval": True}, [], {"extra": ["https://["]}, {"extra": ["https://a.example.com:abc"]},
+                {"muted": "https://a.example.com"}, {"muted": [1]}, {"muted": [str(i) for i in range(501)]},
+                {"strict_http": 1}):
         with pytest.raises(WebsError):
             save_webs(tmp_path, bad)
     assert load_webs(tmp_path) == ok
@@ -215,7 +218,7 @@ def test_migrate_sites_once(tmp_path):
     assert not (tmp_path / "webs.json").exists()
     legacy = {"enabled": True, "urls": ["https://a.example.com", "ftp://malo"], "interval": 10, "cert_warn_days": 7}
     assert migrate_sites(str(tmp_path), legacy) is True
-    assert load_webs(str(tmp_path)) == {"extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 7}
+    assert load_webs(str(tmp_path)) == {**DEFAULTS, "extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 7}
     assert migrate_sites(str(tmp_path), {"urls": ["https://b.example.com"]}) is False
     assert load_webs(str(tmp_path))["extra"] == ["https://a.example.com"]
 
@@ -242,3 +245,127 @@ def test_migrate_sites_bad_values_use_defaults(tmp_path):
 
     assert migrate_sites(str(tmp_path), {"urls": "no", "interval": "x"}) is True
     assert load_webs(str(tmp_path)) == DEFAULTS
+
+
+# --- silenciar una web ---
+
+A, B = "https://a.example.com", "https://b.example.com"
+
+
+async def test_muted_site_keeps_its_state_but_does_not_alert(tmp_path):
+    m, clock = monitor(tmp_path, {A: [502], B: [502]}, {A: 3, B: 60})
+    m.set_muted(A, True)
+    assert await m.check_all() == []                       # tampoco el certificado
+    assert await m.check_all() == [("b.example.com no responde (HTTP 502)", "/#status")]
+    rows = {r["url"]: r for r in m.view()}
+    assert rows[A]["muted"] is True and rows[A]["ok"] is False and rows[A]["error"] == "HTTP 502" and rows[A]["cert_days"] == 3
+    assert rows[B]["muted"] is False
+
+
+async def test_unmuting_a_site_still_down_alerts(tmp_path):
+    m, _ = monitor(tmp_path, {A: [502]}, {A: 3})
+    m.set_muted(A, True)
+    for _ in range(3):
+        assert await m.check_all() == []
+    m.set_muted(A, False)
+    assert await m.check_all() == [("a.example.com no responde (HTTP 502)", "/#status"),
+                                   ("El certificado de a.example.com caduca en 3 días", "/#status")]
+
+
+async def test_recovery_while_muted_is_silent_and_forgotten(tmp_path):
+    m, _ = monitor(tmp_path, {A: [502, 502, 200]}, {})
+    await m.check_all()
+    assert len(await m.check_all()) == 1
+    m.set_muted(A, True)
+    assert await m.check_all() == []
+    m.set_muted(A, False)
+    assert await m.check_all() == []
+
+
+async def test_muting_during_a_check_counts(tmp_path):
+    m, _ = monitor(tmp_path, {A: [502]}, {})
+    await m.check_all()
+
+    async def cert(url):
+        m.set_muted(A, True)
+
+    m.cert_days = cert
+    assert await m.check_all() == []
+
+
+async def test_muted_survives_restart_npm_failure_and_other_settings(tmp_path):
+    m, _ = monitor(tmp_path, {A: [404], B: [200]}, {}, npm=[A], extra=[B])
+    await m.check_all()
+    m.set_muted(A, True)
+    m.set_settings({"extra": [B], "interval": 10, "cert_warn_days": 7})   # el formulario no manda las silenciadas
+    assert load_webs(tmp_path)["muted"] == [A]
+
+    async def boom():
+        raise RuntimeError("NPM caído")
+
+    again = SiteMonitor(str(tmp_path), boom, http=m.http, cert_days=m.cert_days)
+    await again.check_all()
+    assert again.settings["muted"] == [A]                  # sin la lista de NPM no se olvida
+    again.npm_urls = m.npm_urls
+    await again.check_all()
+    assert {r["url"]: r["muted"] for r in again.view()} == {A: True, B: False}
+
+
+def test_set_muted_validation(tmp_path):
+    m, _ = monitor(tmp_path, {A: [200]}, {})
+    for url, muted in ((None, True), (A, "sí"), (A, None), (B, True)):
+        with pytest.raises(WebsError):
+            m.set_muted(url, muted)
+    assert m.set_muted(A, True)["muted"] == [A] and m.set_muted(A, True)["muted"] == [A]
+    m.set_settings({"extra": []})
+    assert m.set_muted(A, False)["muted"] == []            # quitar el silencio vale aunque ya no se vigile
+
+
+# --- 401, 403 y 404 ---
+
+@pytest.mark.parametrize("code", [401, 403, 404])
+async def test_codes_that_mean_it_answers(tmp_path, code):
+    m, _ = monitor(tmp_path, {A: [code]}, {})
+    for _ in range(3):
+        assert await m.check_all() == []
+    row = m.view()[0]
+    assert row["ok"] is True and row["status"] == code and row["error"] is None
+    m.set_settings({"strict_http": True})
+    assert m.view()[0]["ok"] is False                      # se ve al momento, sin esperar a la siguiente vuelta
+    assert await m.check_all() == []
+    assert await m.check_all() == [(f"a.example.com no responde (HTTP {code})", "/#status")]
+    m.set_settings({"strict_http": False})
+    assert m.view()[0]["ok"] is True
+    assert await m.check_all() == []                       # cambiar la regla no es una recuperación
+
+
+@pytest.mark.parametrize("code", [400, 410, 429, 500, 502, 503, 504])
+async def test_other_errors_are_still_down(code):
+    r = await check_site(client(lambda _: httpx.Response(code)), A)
+    assert r["ok"] is False and r["error"] == f"HTTP {code}"
+
+
+async def test_going_from_down_to_404_is_a_recovery(tmp_path):
+    m, _ = monitor(tmp_path, {A: [502, 502, 404]}, {})
+    await m.check_all()
+    assert len(await m.check_all()) == 1
+    assert await m.check_all() == [("a.example.com vuelve a funcionar", "/#status")]
+
+
+# --- datos guardados por una versión anterior ---
+
+def test_old_file_loads_without_losing_anything_and_is_not_rewritten(tmp_path, caplog):
+    raw = '{"extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 7}'
+    f = tmp_path / "webs.json"
+    f.write_text(raw)
+    m = SiteMonitor(str(tmp_path), None)
+    assert m.settings == {"extra": [A], "interval": 10, "cert_warn_days": 7, "muted": [], "strict_http": False}
+    assert f.read_text() == raw and not caplog.records
+    m.set_muted(A, True)
+    assert json.loads(f.read_text()) == {**json.loads(raw), "muted": [A], "strict_http": False}
+
+
+def test_a_bad_value_does_not_lose_the_others(tmp_path, caplog):
+    (tmp_path / "webs.json").write_text(json.dumps({"extra": [A], "interval": 10, "muted": "x", "strict_http": None}))
+    assert load_webs(tmp_path) == {**DEFAULTS, "extra": [A], "interval": 10}
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 2
