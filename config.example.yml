@@ -66,11 +66,8 @@ modules:
   servidores:                  # varios pocketpanel en uno: totales, una ficha por servidor y abrir su panel
     enabled: false             # se configura desde su pestaña (servidores conectados y claves de enlace)
 
-  sites:                       # webs que deben responder + días que le quedan al certificado, con avisos
-    enabled: false
-    urls: []                   # ["https://midominio.com", "http://127.0.0.1:8096"]
-    interval: 5                # minutos entre comprobaciones
-    cert_warn_days: 14
+  dominios:                    # tu Nginx Proxy Manager desde el panel: dominios, certificados y sugerencias de contenedores
+    enabled: false             # la cuenta de NPM se pone desde su pestaña (es la misma para todo el panel)
 
   ntfy:                        # mensajes de temas de ntfy en Estado (los temas se añaden desde el widget)
     enabled: false

@@ -1,0 +1,24 @@
+<section id="view-dominios" class="view" data-view="dominios" hidden>
+  <header class="topbar">
+    <h1>Dominios</h1>
+    <div id="dom-tabs" class="seg" role="tablist">
+      <button class="seg-btn active" type="button" data-pane="hosts">Hosts</button>
+      <button class="seg-btn" type="button" data-pane="certs">Certificados</button>
+    </div>
+    <button id="dom-refresh" class="icon-btn" type="button" title="Actualizar" aria-label="Actualizar">⟳</button>
+  </header>
+  <div class="scroll pad dom-page">
+    <div id="dom-account"></div>
+    <div id="dom-pane-hosts" class="dom-pane">
+      <div id="dom-suggest"></div>
+      <div class="dom-bar">
+        <span id="dom-count" class="muted small"></span>
+        <button id="dom-new" class="btn btn-primary btn-sm" type="button">+ Nuevo dominio</button>
+      </div>
+      <ul id="dom-hosts" class="dom-list card"><li class="muted small">Cargando…</li></ul>
+    </div>
+    <div id="dom-pane-certs" class="dom-pane" hidden>
+      <ul id="dom-certs" class="dom-list card"></ul>
+    </div>
+  </div>
+</section>

@@ -23,6 +23,7 @@ modules:
   ntfy: {enabled: true}
   servidores: {enabled: true}
   clientes: {enabled: true}
+  dominios: {enabled: true}
 """
 NONE = """
 name: casa-ramon
@@ -54,7 +55,9 @@ def client(tmp_path, yml, deps=None):
 
 
 def test_me_lists_enabled_modules(tmp_path):
-    me = client(tmp_path, ALL).get("/api/me").json()
+    c = client(tmp_path, ALL)
+    assert c.get("/api/dominios").json()["account"] is None
+    me = c.get("/api/me").json()
     assert me["modules"] == MODULES
     assert me["backups"]["source"] == "/srv/appdata"
     assert me["asistente"]["diagnosis"]
@@ -67,7 +70,7 @@ def test_core_only(tmp_path):
 
 
 @pytest.mark.parametrize("path", ["/api/raid", "/api/actions", "/api/backup", "/api/updates", "/api/report",
-                                  "/api/jfa/users", "/api/claude/sessions", "/api/restore/snapshots"])
+                                  "/api/jfa/users", "/api/claude/sessions", "/api/restore/snapshots", "/api/dominios"])
 def test_disabled_routes_404(tmp_path, path):
     assert client(tmp_path, NONE).get(path).status_code == 404
 

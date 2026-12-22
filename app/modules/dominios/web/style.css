@@ -1,0 +1,24 @@
+/* Dominios: filas como las de Webs, con las acciones a la derecha. */
+.dom-page { display: grid; gap: 14px; align-content: start; }
+.dom-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.dom-list { list-style: none; margin: 0; padding: 4px 14px; display: block; }
+.dom-list > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.dom-list > li:last-child { border-bottom: 0; }
+.dom-list > li.off .dom-name { color: var(--muted); text-decoration: line-through; }
+.dom-main { min-width: 0; display: grid; gap: 3px; }
+.dom-name { font-weight: 600; overflow-wrap: anywhere; }
+.dom-name a { color: inherit; }
+.dom-sub { font: 12px var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+.dom-sub .cert-warn { color: var(--warn); } .dom-sub .cert-bad { color: var(--danger); }
+.dom-acts { display: flex; align-items: center; gap: 6px; }
+.dom-note { font-size: 12px; color: var(--muted); grid-column: 1 / -1; }
+.dom-suggest { margin-bottom: 14px; }
+.dom-suggest .chips button { display: inline-flex; gap: 6px; align-items: center; }
+.dom-account { display: grid; gap: 12px; max-width: 520px; }
+.dom-account-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+#view-dominios .topbar .seg-btn { padding: 5px 9px; }
+@media (max-width: 520px) {
+  #view-dominios .topbar h1 { display: none; }
+  #view-dominios .topbar .seg { flex: 1; }
+  #view-dominios .topbar .seg-btn { flex: 1; }
+}

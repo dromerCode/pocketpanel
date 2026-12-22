@@ -25,6 +25,9 @@ Always on:
   failed self-test) and scheduled self-tests. Needs passwordless `sudo smartctl`; it never wakes a sleeping disk.
 - **Tailscale**: if the server has Tailscale, a widget with your tailnet's devices, a light for online/offline, their
   IP and when they were last seen. Read-only (`tailscale status`); hide it from Estado's ✎ if you don't want it.
+- **Webs**: whether your websites answer and how many days their TLS certificate has left, with a push alert when
+  one goes down, comes back or is about to expire. The active proxy hosts of Nginx Proxy Manager show up by themselves
+  (once the panel has the NPM account); add any other URL with ✎, where you also set the interval and the warning days.
 - **Containers and system services**: list, start / stop / restart, live logs, open button for each web UI. Below
   the containers, the systemd services you installed or that are running (not the OS plumbing), and any failed one.
 - **Push alerts** (Web Push): a container stops, a disk fills up, a module reports a problem.
@@ -43,7 +46,7 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | `raid` | mdadm RAID state + SMART (local or on another box over SSH) | `mdadm`, `smartctl` |
 | `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list. Optional public share links (see below) | – |
 | `servidores` | Several pocketpanels in one: totals of every server (CPU weighted by cores, RAM, local disks, containers), a card per server with its containers (start / stop / restart with a "see and touch" key) and a button to open its own panel. Push when one stops answering and when it's back | the other panels must listen on the network (`PANEL_BIND`) |
-| `sites` | Checks that your websites answer and how many days their TLS certificate has left; push alert when one goes down, comes back or is about to expire | – |
+| `dominios` | Your Nginx Proxy Manager from the panel: list, create, edit, switch off and delete proxy hosts (with a new Let's Encrypt certificate, an existing one or none), renew or delete certificates nobody uses, and one-tap suggestions for running containers that have no domain yet. Uses the panel's single NPM account (the same as public links and Clientes); hosts with options the panel doesn't handle (locations, access lists, custom advanced config) can only be switched on/off, and the host that leads to the panel itself is never touched | Nginx Proxy Manager |
 | `ntfy` | Messages from one or more [ntfy](https://ntfy.sh) topics in an Estado widget (filter by topic, priority, links and attachments). Subscribe from the widget itself; the panel polls (no open connection): on opening Estado and every 10 min in the background so nothing expires unseen, or every 30 s with the optional push for each new message. ntfy.sh or your own server, with an access token for protected topics | – |
 | `downloads` | qBittorrent (pause/resume, speeds, ETA), Sonarr/Radarr queue and what airs in the next 7 days; push when a download finishes or *arr reports a problem | qBittorrent / Sonarr / Radarr |
 | `jellyfin` | Manage Jellyfin accounts and invites through [jfa-go](https://github.com/hrfee/jfa-go) | jfa-go |
