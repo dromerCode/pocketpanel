@@ -28,6 +28,9 @@ Always on:
 - **Webs**: whether your websites answer and how many days their TLS certificate has left, with a push alert when
   one goes down, comes back or is about to expire. The active proxy hosts of Nginx Proxy Manager show up by themselves
   (once the panel has the NPM account); add any other URL with ✎, where you also set the interval and the warning days.
+  Use 🔔 to mute outage, recovery and certificate alerts for one URL. Checks continue and 🔕 restores alerts.
+  HTTP 401, 403 and 404 appear with their code and reset the failure count. Two consecutive failures, including
+  HTTP 5xx responses and timeouts, trigger an outage alert.
 - **Containers and system services**: list, start / stop / restart, live logs, open button for each web UI. Below
   the containers, the systemd services you installed or that are running (not the OS plumbing), and any failed one.
 - **Container updates**: a daily check for newer images (at the time you choose, or never) and one-tap update, with
