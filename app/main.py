@@ -244,7 +244,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
             ctx.webs.set_settings(await json_body(request))
         except WebsError as e:
             raise HTTPException(400, str(e)) from None
-        return webs_state()
+        return await webs_state()
 
     @app.get("/api/disks/health", dependencies=authed)
     @key_scope(CORE)
