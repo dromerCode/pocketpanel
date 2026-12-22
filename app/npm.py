@@ -125,7 +125,7 @@ class NPM:
         except httpx.TimeoutException:
             raise NPMError("NPM no contesta a tiempo") from None
         except (httpx.HTTPError, httpx.InvalidURL):
-            raise NPMError(f"no conecta con NPM en {self.api.removesuffix('/api')}: revisa la dirección") from None
+            raise NPMError("no conecta con NPM: revisa la dirección en Conexiones") from None
         finally:
             if own:
                 await c.aclose()
@@ -133,11 +133,27 @@ class NPM:
             raise NPMError("NPM no acepta ese correo y contraseña" if path == "/tokens"
                            else "la sesión de NPM ha caducado: vuelve a conectar")
         if r.status_code >= 400:
+            # NPM puede incluir credenciales, rutas o la salida de certbot en el error.
             try:
                 msg = r.json()["error"]["message"]
             except (ValueError, KeyError, TypeError):
-                msg = f"error {r.status_code}"
-            raise NPMError(f"NPM: {str(msg)[:300]}")
+                msg = None
+            if r.status_code == 400 and method == "POST":
+                for verb in ("enable", "disable"):
+                    if path.endswith("/" + verb) and msg == f"Host is already {verb}d":
+                        return True
+            if msg == "Challenge failed":
+                raise NPMError("NPM no pudo validar el dominio: revisa el DNS y el acceso desde internet")
+            if msg == "Unsupported provider":
+                raise NPMError("NPM no puede renovar este tipo de certificado")
+            hint = {
+                400: "revisa los datos enviados",
+                403: "revisa los permisos de la cuenta",
+                404: "no se encontró el recurso: actualiza la lista",
+                409: "ya existe: actualiza la lista",
+                429: "demasiadas peticiones: espera un poco",
+            }.get(r.status_code, "no se pudo completar la operación: revisa el registro de NPM")
+            raise NPMError(f"NPM (error {r.status_code}): {hint}")
         try:
             return r.json() if r.content.strip() else None
         except ValueError:
@@ -304,11 +320,7 @@ class NPM:
     async def toggle(self, token: str, host_id: int, on: bool, protect_ports=(), protect_domains=()) -> None:
         h = await self._raw_host(token, host_id)
         self._protect(h, protect_ports, protect_domains)
-        try:
-            await self._req("POST", f"/nginx/proxy-hosts/{h['id']}/{'enable' if on else 'disable'}", token)
-        except NPMError as e:
-            if "already" not in str(e):
-                raise
+        await self._req("POST", f"/nginx/proxy-hosts/{h['id']}/{'enable' if on else 'disable'}", token)
 
     async def delete(self, token: str, host_id: int, protect_ports=(), protect_domains=()) -> None:
         h = await self._raw_host(token, host_id)

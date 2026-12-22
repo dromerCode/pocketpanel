@@ -458,9 +458,26 @@ def test_failed_writes_leave_state_intact(client, fake):
     fake.handler = reject
     path = "/api/dominios/hosts"
     body = {"domains": ["web.example.com"], "forward": "http://web:80", "cert": "new"}
-    for response, message in [(client.post(path, json=body), "Challenge failed"),
+    for response, message in [(client.post(path, json=body), "validar el dominio"),
                               (client.put(path + "/7", json={**body, "cert": 0}), "a tiempo"),
                               (client.delete(path + "/7"), "502"),
-                              (client.post("/api/dominios/certs/4/renew"), "Unsupported provider")]:
+                              (client.post("/api/dominios/certs/4/renew"), "tipo de certificado")]:
         assert response.status_code == 400 and message in response.json()["detail"]
     assert client.get("/api/dominios").json() == before
+
+
+@pytest.mark.parametrize("status, hint", [(403, "permisos"), (404, "actualiza"), (500, "registro")])
+def test_npm_error_keeps_upstream_details_private(client, fake, status, hint):
+    connect(client)
+    real = fake.handler
+
+    def reject(req):
+        if req.url.path.endswith("/disable"):
+            return httpx.Response(status, json={"error": {"message": "already failed: token=private-marker"}})
+        return real(req)
+
+    fake.handler = reject
+    response = client.post("/api/dominios/hosts/7/disable")
+    assert response.status_code == 400
+    assert hint in response.json()["detail"]
+    assert "private-marker" not in response.text
