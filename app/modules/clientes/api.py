@@ -3,6 +3,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ... import auth
+from ...apikeys import panel_only
 from ...core import Shared, json_body
 from ...ssh import SSHError
 from .clientes import Clientes, ClientesError, npm_cred_input
@@ -11,6 +12,8 @@ from .clientes import Clientes, ClientesError, npm_cred_input
 def setup(ctx) -> APIRouter:
     mod = ctx.cfg.mod("clientes")
     cl = Clientes(ctx.ssh, mod["script"], mod.get("test_domain") or "")
+    ctx.key_notes["clientes"] = {"write_warning": "Con «Puede cambiar cosas», el agente puede lanzar acciones de tus "
+                                 "clientes (desplegar a producción, volver atrás, copias…) y cambiar sus cron."}
     # Con varias pantallas abiertas (o el widget y la pestaña) se pregunta una vez
     estado = Shared(cl.estado, ttl=8)
     versiones = Shared(cl.versiones, ttl=300)
@@ -60,6 +63,7 @@ def setup(ctx) -> APIRouter:
         return {"lines": await call(cl.logs, name, lines, dev)}
 
     @r.post("/npm")
+    @panel_only  # guarda la cuenta de NPM de todo el panel
     async def npm(request: Request):
         body = await json_body(request)
         await call(cl.npm_cred, body.get("email"), body.get("password"))

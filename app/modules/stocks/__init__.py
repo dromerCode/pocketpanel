@@ -6,6 +6,7 @@ MODULE = Module(
          "«Descubrir», los tops de ETFs y de cripto y avisos por Telegram cuando cambia algo. No compra ni vende nada: apunta "
          "lo que haces en tu bróker o exchange.",
     order=85,
+    uses=("telegram",),
     fields=[
         field("broker", "Bróker", default="Trade Republic", help="Solo para recordarte dónde operas."),
         field("max_positions", "Máximo de posiciones a la vez", "int", default=3, help="En acciones y ETFs (la cripto va aparte)."),
@@ -16,7 +17,7 @@ MODULE = Module(
         field("alert_every", "Comprobar cada (minutos)", "int", default=30),
         field("digest_at", "Resumen diario a las", "time", default="07:00", nullable=True,
               help="Una foto por valor con su recomendación. Vacío: sin resumen."),
-        field("telegram_chat", "Telegram: chat ID", help="El número de tu chat con el bot (p. ej. @userinfobot te lo dice)."),
-        field("telegram_token", "Telegram: token del bot", "secret", help="El que te da @BotFather. Sin él, los avisos van solo por push."),
+        field("telegram", "Mandar los avisos y el resumen por Telegram", "bool", default=True,
+              help="Con el bot de Ajustes generales → Conexiones. Sin él, los avisos van solo por push."),
     ],
 )

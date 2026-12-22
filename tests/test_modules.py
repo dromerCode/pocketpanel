@@ -6,31 +6,28 @@ from app import auth
 from app.config import load_config
 from app.deps import Deps
 from app.main import create_app
-from app.modules import MODULES
+from app.modules import BASE, MODULES
 
 ALL = """
+connections:
+  qbittorrent: {url: 'http://127.0.0.1:1'}
 modules:
-  asistente: {enabled: true}
   asistente: {enabled: true}
   backups: {enabled: true, source: /srv/appdata, dest: "bk@nas:/backups"}
   raid: {enabled: true}
-  downloads: {enabled: true, qbittorrent_url: 'http://127.0.0.1:1'}
   jellyfin: {enabled: true}
   stocks: {enabled: true}
   files: {enabled: true}
-  packages: {enabled: true}
   cobros: {enabled: true}
-  ntfy: {enabled: true}
   servidores: {enabled: true}
   clientes: {enabled: true}
   dominios: {enabled: true}
+  medios: {enabled: true}
 """
 NONE = """
 name: casa-ramon
 modules:
   terminal: {enabled: false}
-  actions: {enabled: false}
-  updates: {enabled: false}
 """
 
 
@@ -66,16 +63,17 @@ def test_me_lists_enabled_modules(tmp_path):
 def test_core_only(tmp_path):
     c = client(tmp_path, NONE)
     me = c.get("/api/me").json()
-    assert me == {"name": "casa-ramon", "modules": [], "ui": [], "deps_pending": []}
+    assert me == {"name": "casa-ramon", "modules": [], "ui": list(BASE), "deps_pending": [],
+                  "downloads": {"qbit": False, "arr": [], "web": None}}
 
 
-@pytest.mark.parametrize("path", ["/api/raid", "/api/actions", "/api/backup", "/api/updates", "/api/report",
+@pytest.mark.parametrize("path", ["/api/raid", "/api/backup", "/api/report",
                                   "/api/jfa/users", "/api/claude/sessions", "/api/restore/snapshots", "/api/dominios"])
 def test_disabled_routes_404(tmp_path, path):
     assert client(tmp_path, NONE).get(path).status_code == 404
 
 
-@pytest.mark.parametrize("path", ["/ws/term?mode=shell", "/ws/claude", "/ws/action/x"])
+@pytest.mark.parametrize("path", ["/ws/term?mode=shell", "/ws/claude"])
 def test_disabled_ws_closed(tmp_path, path):
     c = client(tmp_path, NONE)
     with pytest.raises(WebSocketDisconnect):
@@ -85,11 +83,13 @@ def test_disabled_ws_closed(tmp_path, path):
 
 def test_core_routes_without_modules(tmp_path):
     c = client(tmp_path, NONE)
+    for path in ("/api/actions", "/api/updates", "/api/downloads", "/api/ntfy"):  # las partes fijas van siempre
+        assert c.get(path).status_code == 200, path
     assert c.get("/api/push/key").status_code == 200
     assert c.get("/api/history").status_code == 200
 
 
-def test_containers_hide_update_flags_without_updates(tmp_path, monkeypatch):
+def test_containers_without_pending_updates(tmp_path, monkeypatch):
     c = client(tmp_path, NONE)
     ctx = c.app.state.ctx
 

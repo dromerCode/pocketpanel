@@ -62,7 +62,7 @@ async function backupNow() {
 
 export default {
   styles: ["style.css"],
-  cards: [{ slot: "left", html: "card.html", order: 3, slow: loadBackup }],
+  cards: [{ slot: "left", html: "card.html", icon: "⛁", desc: "Cuándo fue la última copia y si salió bien", order: 3, slow: loadBackup }],
   init() {
     services.addSheetButton(el("button", { class: "btn", onclick: restoreOpen }, "Restaurar config…"));
   },

@@ -1,0 +1,13 @@
+# Por si alguien prueba las plantillas aquí mismo: la configuración real no entra en git
+clientes.conf
+proyectos.conf
+pruebas.conf
+servicios/*.yml
+env/
+servicios/*.nginx.conf
+!servicios/_web.nginx.conf
+proxy/*.conf
+!proxy/00-realip.conf
+!proxy/10-common.conf
+*.bak
+*.bak-*

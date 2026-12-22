@@ -2,6 +2,7 @@
 import { api, el, toast } from "./api.js";
 import { watchJob } from "./ui.js";
 import { loaded } from "./registry.js";
+import { isTab, openSettings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 let data = null;
@@ -29,10 +30,10 @@ function depsBadge(m) {
 
 function render() {
   const g = data.general.values;
-  $("mod-general").replaceChildren(el("button", { class: "mod-card mod-general", onclick: openGeneral },
+  $("mod-general").replaceChildren(el("button", { class: "mod-card mod-general", onclick: () => openSettings(data.general) },
     el("span", { class: "mod-icon" }, "⚙"),
     el("div", { class: "mod-card-desc" }, el("div", { class: "mod-card-title" }, "Ajustes generales"),
-      `${g.name} · ${g.timezone} · aviso de disco al ${g.disk_alert_percent}%`)));
+      `${g.name} · conexiones (qBittorrent, Nginx Proxy Manager…) · API keys`)));
   $("mod-grid").replaceChildren(...data.modules.map((m) => {
     const [label, cls] = depsBadge(m) || (m.enabled ? ["Activo", "ok"] : ["Inactivo", ""]);
     return el("button", { class: `mod-card ${m.enabled ? "on" : ""}`, onclick: () => openModule(m) },
@@ -86,7 +87,14 @@ export function field(f, value) {
     set = (v) => { s.input.checked = !!v; };
     return api_(el("label", { class: "inline" }, el("span", {}, f.label, f.help ? el("div", { class: "help" }, f.help) : null, hint), s.node));
   }
-  if (f.type === "list") {
+  if (f.type === "list" && f.options) return marcar(f, value, hint);
+  if (f.type === "int" && f.options) {
+    const known = f.options.some(([v]) => v === value) || value == null;
+    input = el("select", {}, [...f.options, ...(known ? [] : [[value, String(value)]])].sort((a, b) => a[0] - b[0])
+      .map(([v, text]) => el("option", { value: v }, text)));
+    input.value = value ?? f.default;
+    get = () => Number(input.value);
+  } else if (f.type === "list") {
     input = el("textarea", { rows: 3, placeholder: "uno por línea" });
     input.value = (value || []).join("\n");
     get = () => input.value.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -114,6 +122,45 @@ export function field(f, value) {
   }
   set ??= (v) => { input.value = v ?? ""; };
   return api_(el("label", {}, f.label, input, f.help ? el("span", { class: "help" }, f.help) : null, hint));
+}
+
+/** Una lista que se marca en vez de teclearla. Lo que ya estaba y no es de las conocidas también sale. */
+function marcar(f, value, hint) {
+  const chosen = new Set(value || []);
+  const names = new Map([...f.options, ...[...chosen].map((v) => [v, f.options.find(([o]) => o === v)?.[1] ?? v])]);
+  const chips = el("div", { class: "chips", role: "group", "aria-label": f.label });
+  const paint = () => chips.replaceChildren(...[...names].map(([v, text]) => el("button", { type: "button",
+    class: chosen.has(v) ? "on" : "", "aria-pressed": String(chosen.has(v)), onclick: (e) => {
+      if (!chosen.delete(v)) chosen.add(v);
+      e.currentTarget.classList.toggle("on", chosen.has(v));
+      e.currentTarget.setAttribute("aria-pressed", String(chosen.has(v)));
+    } }, text)));
+  const set = (vs) => {
+    chosen.clear();
+    for (const v of vs) { chosen.add(v); if (!names.has(v)) names.set(v, v); }
+    paint();
+  };
+  paint();
+  let more = null;
+  if (f.other) {
+    const input = el("input", { type: "text", placeholder: f.other, "aria-label": f.other, autocapitalize: "off", spellcheck: "false" });
+    const add = () => {
+      if (input.value.trim()) set([...chosen, input.value.trim()]);
+      input.value = "";
+    };
+    input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+    more = el("div", { class: "chips-more" }, input, el("button", { type: "button", class: "btn btn-sm", onclick: add }, "Añadir"));
+  }
+  return { node: el("div", { class: "field-list" }, f.label, chips, more, f.help ? el("span", { class: "help" }, f.help) : null, hint),
+    get: () => [...names.keys()].filter((v) => chosen.has(v)), set, hint, secret: false, saved: false };
+}
+
+/** Los campos por apartados (`group`), en el orden en que salen; sin apartados, seguidos. */
+function grouped(defs, fields) {
+  const groups = new Map();
+  defs.forEach((f, i) => groups.set(f.group || "", [...(groups.get(f.group || "") || []), fields[i][1].node]));
+  return [...groups].map(([name, nodes]) => (!name ? el("div", { class: "form" }, nodes)
+    : el("details", { class: "form-group", open: name !== "Avanzado" }, el("summary", {}, name), el("div", { class: "form" }, nodes))));
 }
 
 /* ---------- Sugerencias: lo que se averigua mirando el servidor (app/suggest.py) ---------- */
@@ -159,14 +206,19 @@ export function applySuggestions(fields, sugg, configured) {
   return n;
 }
 
-function sheet(icon, title, sub, ...body) {
+export function sheet(icon, title, sub, ...body) {
   $("ms-icon").textContent = icon;
   $("ms-title").textContent = title;
   $("ms-sub").textContent = sub || "";
   $("ms-body").replaceChildren(...body.filter((x) => x != null));
+  $("msheet").classList.remove("is-settings");
   $("msheet").hidden = false;
 }
-const closeSheet = () => { $("msheet").hidden = true; };
+/** `keep`: deja en la dirección la parte abierta, para volver a ella cuando se recargue. */
+export const closeSheet = (keep = false) => {
+  $("msheet").hidden = true;
+  if (!keep && location.hash.startsWith("#modules/")) history.replaceState(null, "", "#modules");
+};
 
 /* ---------- Requisitos ---------- */
 
@@ -238,7 +290,7 @@ function openModule(m) {
   sheet(m.icon, m.title, m.desc,
     el("div", { class: "switch-row" }, el("b", {}, "Activado"), enabled.node),
     found,
-    fields.length ? el("div", { class: "form" }, fields.map(([, f]) => f.node)) : null,
+    ...grouped(m.fields, fields),
     custom,
     depsSection(m),
     el("div", {}, el("h2", { class: "section-title" }, "Requisitos"), checks,
@@ -248,26 +300,9 @@ function openModule(m) {
   checks.replaceChildren(el("p", { class: "muted small" }, "Pulsa «Comprobar» para ver si el servidor tiene lo necesario."));
 }
 
-function openGeneral() {
-  const fields = data.general.fields.map((f) => [f.key, field(f, data.general.values[f.key])]);
-  const error = el("p", { class: "form-error", role: "alert" });
-  async function save() {
-    error.textContent = "";
-    try {
-      await api("/api/settings", { method: "PUT", body: { values: Object.fromEntries(fields.map(([k, f]) => [k, f.get()])) } });
-      closeSheet();
-      restarting();
-    } catch (e) {
-      error.textContent = e.message;
-    }
-  }
-  sheet("⚙", "Ajustes generales", "", el("div", { class: "form" }, fields.map(([, f]) => f.node)), error,
-    el("button", { class: "btn btn-primary", onclick: save }, "Guardar y reiniciar"));
-}
-
 /* ---------- Reinicio ---------- */
 
-async function restarting() {
+export async function restarting() {
   $("restarting").hidden = false;
   await new Promise((r) => setTimeout(r, 2000));  // que le dé tiempo a cerrarse
   for (let i = 0; i < 40; i++) {
@@ -281,12 +316,25 @@ async function restarting() {
 }
 
 export function init() {
-  $("ms-close").onclick = closeSheet;
+  $("ms-close").onclick = () => closeSheet();
   $("msheet").addEventListener("click", (e) => { if (e.target.id === "msheet") closeSheet(); });
 }
 
-export function show() {
-  load();
+export async function show(args = []) {
+  await load();
+  if (data && isTab(args[0])) openSettings(data.general, args[0], args[1]);
+  const m = data?.modules.find((x) => x.name === args[0]);  // #modules/<módulo>: directo a sus ajustes
+  if (m) openModule(m);
+}
+
+/** Los ajustes de un módulo encima de la pantalla en la que se esté. */
+export async function openModuleSettings(name) {
+  try {
+    data = await api("/api/modules");
+    openModule(data.modules.find((x) => x.name === name));
+  } catch (e) {
+    if (e.message !== "no autenticado") toast(e.message, true);
+  }
 }
 
 export function hide() {

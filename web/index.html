@@ -63,17 +63,18 @@
       </header>
       <div class="scroll pad">
         <div id="st-editbar" class="wbar" hidden>
-          <span class="muted small">Arrastra <b>⠿</b> para mover, las <b>4 casillas</b> para el ancho (cuántas columnas ocupa) y <b>✕</b> para ocultar.</span>
+          <span class="muted small">Arrastra <b>⠿</b> para mover, las <b>4 casillas</b> para el ancho (cuántas columnas ocupa) y <b>✕</b> para quitar.</span>
           <button id="st-reset" class="btn btn-sm" type="button">Restablecer</button>
           <button id="st-done" class="btn btn-sm btn-primary" type="button">Listo</button>
         </div>
+        <div id="st-hidden" class="wtray" hidden></div>
         <!-- Los widgets: los del núcleo y las tarjetas de los módulos (registry.js); el orden y el ancho los pone widgets.js -->
         <div id="st-grid" class="wgrid">
-          <div class="w" data-w="cpu" data-title="CPU" data-size="1" data-rank="10"><div class="card"><span class="card-label">CPU</span><span id="st-cpu" class="card-value mono">–</span><span id="st-load" class="card-sub mono"></span></div></div>
-          <div class="w" data-w="ram" data-title="RAM" data-size="1" data-rank="11"><div class="card"><span class="card-label">RAM</span><span id="st-mem" class="card-value mono">–</span><span id="st-mem-sub" class="card-sub mono"></span></div></div>
-          <div class="w" data-w="temp" data-title="Temperatura" data-size="1" data-rank="12"><div class="card"><span class="card-label">Temperatura</span><span id="st-temp" class="card-value mono">–</span><span class="card-sub">CPU</span></div></div>
-          <div class="w" data-w="containers" data-title="Contenedores" data-size="1" data-rank="13"><a class="card card-link" id="st-containers" href="#services"><span class="card-label">Contenedores</span><span id="st-up" class="card-value mono">–</span><span id="st-down" class="card-sub"></span></a></div>
-          <div class="w" data-w="history" data-title="Historial" data-size="4" data-rank="20">
+          <div class="w" data-w="cpu" data-icon="▦" data-desc="Cuánto trabaja el procesador" data-title="CPU" data-size="1" data-rank="10"><div class="card"><span class="card-label">CPU</span><span id="st-cpu" class="card-value mono">–</span><span id="st-load" class="card-sub mono"></span></div></div>
+          <div class="w" data-w="ram" data-icon="▥" data-desc="La memoria en uso" data-title="RAM" data-size="1" data-rank="11"><div class="card"><span class="card-label">RAM</span><span id="st-mem" class="card-value mono">–</span><span id="st-mem-sub" class="card-sub mono"></span></div></div>
+          <div class="w" data-w="temp" data-icon="♨" data-desc="La temperatura del procesador" data-title="Temperatura" data-size="1" data-rank="12"><div class="card"><span class="card-label">Temperatura</span><span id="st-temp" class="card-value mono">–</span><span class="card-sub">CPU</span></div></div>
+          <div class="w" data-w="containers" data-icon="▤" data-desc="Cuántos contenedores van y cuántos están caídos" data-title="Contenedores" data-size="1" data-rank="13"><a class="card card-link" id="st-containers" href="#services"><span class="card-label">Contenedores</span><span id="st-up" class="card-value mono">–</span><span id="st-down" class="card-sub"></span></a></div>
+          <div class="w" data-w="history" data-icon="∿" data-desc="CPU, RAM y temperatura de la última hora, día o semana" data-title="Historial" data-size="4" data-rank="20">
             <div class="section-head">
               <h2 class="section-title">Historial</h2>
               <div class="seg" id="hist-range">
@@ -84,21 +85,21 @@
             </div>
             <div id="charts" class="charts"></div>
           </div>
-          <div class="w" data-w="disks" data-title="Discos" data-size="2" data-rank="50">
+          <div class="w" data-w="disks" data-icon="◍" data-desc="El espacio y la salud de cada disco" data-title="Discos" data-size="2" data-rank="50">
             <div class="section-head">
               <h2 class="section-title">Discos</h2>
               <button id="st-disk-edit" class="icon-btn" type="button" title="Salud, avisos y exámenes" aria-label="Salud de los discos, avisos y exámenes">✎</button>
             </div>
             <ul id="st-disks" class="disks"></ul>
           </div>
-          <div class="w" data-w="tailscale" data-absent data-title="Tailscale" data-size="2" data-rank="55">
+          <div class="w" data-w="tailscale" data-absent data-icon="⌘" data-desc="Los equipos de tu red Tailscale y si están en línea" data-title="Tailscale" data-size="2" data-rank="55">
             <div class="section-head">
               <h2 class="section-title">Tailscale</h2>
               <span id="ts-badge" class="badge"></span>
             </div>
             <div class="card ts"><ul id="ts-list" class="ts-list"><li class="muted small">Cargando…</li></ul></div>
           </div>
-          <div class="w" data-w="sites" data-title="Webs" data-size="2" data-rank="56">
+          <div class="w" data-w="sites" data-icon="🔒" data-desc="Si tus webs responden y cuándo caduca su certificado" data-title="Webs" data-size="2" data-rank="56">
             <div class="section-head">
               <h2 class="section-title">Webs</h2>
               <button id="webs-edit" class="btn btn-sm" type="button" title="Webs extra y avisos" aria-label="Webs extra y avisos">✎</button>
@@ -106,7 +107,7 @@
             </div>
             <ul id="webs-list" class="sites card"><li class="muted small">Cargando…</li></ul>
           </div>
-          <div class="w" data-w="procs" data-title="Procesos" data-size="4" data-rank="60">
+          <div class="w" data-w="procs" data-icon="≡" data-desc="Qué está consumiendo ahora mismo" data-title="Procesos" data-size="4" data-rank="60">
             <div class="card pr">
               <button id="pr-toggle" class="pr-toggle" type="button" aria-expanded="false" aria-controls="pr-body">
                 <span class="card-label">Procesos</span><span class="muted small pr-hint">toca para ver qué está consumiendo</span>
@@ -123,7 +124,6 @@
             </div>
           </div>
         </div>
-        <div id="st-hidden" class="wtray" hidden></div>
       </div>
     </section>
 
@@ -206,7 +206,7 @@
   </div>
 
   <!-- Ficha de un módulo -->
-  <div id="msheet" class="sheet" hidden>
+  <div id="msheet" class="sheet sheet-modal" hidden>
     <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="ms-title">
       <header class="sheet-head">
         <span id="ms-icon" class="mod-icon"></span>

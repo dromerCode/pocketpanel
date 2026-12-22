@@ -5,10 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from ... import auth
+from ...apikeys import panel_only, read_only
 from ...core import json_body
 from ...guard import parse_hosts
 from ...npm import NPMError, domain_of, npm_hint
-from .files import Files
+from .agent import AgentFiles
+from .files import Files, inside
 from .fs import FilesError, NotFound, SftpFS
 from .respond import SAFE, disposition, send_file
 from .share import (UFW_ON, ShareError, Shares, ShareServer, check_public, firewall_hint, forward_target,
@@ -16,10 +18,18 @@ from .share import (UFW_ON, ShareError, Shares, ShareServer, check_public, firew
 
 
 def setup(ctx) -> APIRouter:
-    files = Files(SftpFS(ctx.ssh), ctx.cfg.mod("files").get("roots"))
+    m = ctx.cfg.mod("files")
+    files = Files(SftpFS(ctx.ssh), m.get("roots"))
+    # Con una clave de API (un agente), solo su carpeta y sin nada oculto ni la del panel: agent.py
+    agent_files = AgentFiles(SftpFS(ctx.ssh), m.get("agent_root"), ctx.cfg.host_dir)
     ctx.files = files
-    ctx.busy_checks.append(files.busy)
+    ctx.busy_checks += [files.busy, agent_files.busy]
+    ctx.key_notes["files"] = {"note": f"Solo su carpeta: {m.get('agent_root')} (Módulos → Archivos). Nada oculto."}
     r = APIRouter(prefix="/api/files", dependencies=[Depends(auth.require_auth)])
+
+    def fx(request: Request) -> Files:
+        """Los archivos de quien llama: los del panel con la cookie, los de su carpeta con una clave."""
+        return agent_files if getattr(request.state, "api_key", None) else files
 
     async def run(coro):
         try:
@@ -30,60 +40,61 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(400, str(e))
 
     @r.get("/roots")
-    async def roots():
-        return {"roots": await run(files.roots())}
+    async def roots(request: Request):
+        return {"roots": await run(fx(request).roots())}
 
     @r.get("/list")
-    async def listing(path: str):
-        return await run(files.listing(path))
+    async def listing(path: str, request: Request):
+        return await run(fx(request).listing(path))
 
     @r.get("/text")
-    async def text(path: str):
-        return await run(files.read_text(path))
+    async def text(path: str, request: Request):
+        return await run(fx(request).read_text(path))
 
     @r.put("/text")
     async def save_text(request: Request):
         b = await json_body(request)
-        return await run(files.write_text(b.get("path"), b.get("content"), b.get("mtime")))
+        return await run(fx(request).write_text(b.get("path"), b.get("content"), b.get("mtime")))
 
     @r.post("/new")
     async def new(request: Request):
         b = await json_body(request)
-        return await run(files.new(b.get("path"), b.get("name"), bool(b.get("dir"))))
+        return await run(fx(request).new(b.get("path"), b.get("name"), bool(b.get("dir"))))
 
     @r.post("/rename")
     async def rename(request: Request):
         b = await json_body(request)
-        return await run(files.rename(b.get("path"), b.get("name")))
+        return await run(fx(request).rename(b.get("path"), b.get("name")))
 
     @r.post("/paste")
     async def paste(request: Request):
         b = await json_body(request)
-        return await run(files.paste(b.get("sources"), b.get("dest"), bool(b.get("move"))))
+        return await run(fx(request).paste(b.get("sources"), b.get("dest"), bool(b.get("move"))))
 
     @r.post("/delete")
     async def delete(request: Request):
-        return await run(files.delete((await json_body(request)).get("paths")))
+        return await run(fx(request).delete((await json_body(request)).get("paths")))
 
     @r.get("/jobs/{jid}")
-    async def job(jid: str):
+    async def job(jid: str, request: Request):
         try:
-            return files.job(jid)
+            return fx(request).job(jid)
         except NotFound as e:
             raise HTTPException(404, str(e))
 
     @r.put("/upload")
     async def upload(path: str, name: str, request: Request):
-        return await run(files.upload(path, name, request.stream()))
+        return await run(fx(request).upload(path, name, request.stream()))
 
     @r.get("/download")
     async def download(path: str, request: Request, inline: bool = False):
-        p, st = await run(files.file(path))
+        f = fx(request)
+        p, st = await run(f.file(path))
         if st["dir"]:
-            name, chunks = await run(files.tar(p))
+            name, chunks = await run(f.tar(p))
             return StreamingResponse(chunks, media_type="application/x-tar",
                                      headers={**SAFE, "Content-Disposition": disposition("attachment", name)})
-        return send_file(files.fs, p, st, request.headers.get("range", ""), inline)
+        return send_file(f.fs, p, st, request.headers.get("range", ""), inline)
 
     # --- enlaces para compartir (se sirven en otro puerto: share.py) ------------------------------------------
     shares = Shares(ctx.cfg.data_dir, reserved_ports=(ctx.cfg.panel_port,))
@@ -130,23 +141,35 @@ def setup(ctx) -> APIRouter:
                 "firewall": firewall_hint(ufw, proxies, listen), "reach": reach, "npm": npm_hint(found),
                 "npm_account": await ctx.npm.info()}
 
-    async def share_state(with_guide: bool = True) -> dict:
-        out = {"settings": shares.settings, "status": server.status(), "links": shares.list(), "check": shares.check}
-        return {**out, "guide": await guide()} if with_guide else out
+    async def own_links(request: Request | None):
+        """Con una clave, solo los enlaces de dentro de su carpeta: los demás (y sus URLs) no son cosa del agente."""
+        if request is None or not getattr(request.state, "api_key", None):
+            return None
+        root = (await run(agent_files.roots()))[0]["path"]
+        return lambda path: inside(path, root)
+
+    async def share_state(with_guide: bool = True, request: Request | None = None) -> dict:
+        mine = await own_links(request)
+        links = [x for x in shares.list() if mine is None or mine(x["path"])]
+        if request is not None and read_only(request):  # ve qué hay compartido, pero no con qué abrirlo
+            links = [{**x, "token": None, "url": None} for x in links]
+        out = {"settings": shares.settings, "status": server.status(), "links": links, "check": shares.check}
+        return {**out, "guide": await guide()} if with_guide and mine is None else out
 
     @r.get("/shares")
-    async def list_shares(guide: bool = False):
-        return await share_state(guide)  # la guía solo al abrir 🔗: Archivos no pregunta a Docker cada vez
+    async def list_shares(request: Request, guide: bool = False):
+        return await share_state(guide, request)  # la guía solo al abrir 🔗: Archivos no pregunta a Docker cada vez
 
     @r.post("/shares/check")
-    async def share_check():
+    async def share_check(request: Request):
         try:
             await check_public(shares)
         except ShareError as e:
             raise HTTPException(400, str(e))
-        return await share_state()
+        return await share_state(request=request)
 
     @r.put("/shares/settings")
+    @panel_only  # abre o cambia el puerto de los enlaces
     async def share_settings(request: Request):
         before, check = dict(shares.settings), shares.check
         try:
@@ -168,7 +191,7 @@ def setup(ctx) -> APIRouter:
         b = await json_body(request)
         if not shares.settings["enabled"]:
             raise HTTPException(400, "compartir está apagado: enciéndelo en 🔗 (arriba)")
-        p, st = await run(files.file(b.get("path")))
+        p, st = await run(fx(request).file(b.get("path")))
         try:
             return shares.create(p, st["dir"], b.get("expires"), b.get("password") or None)
         except ShareError as e:
@@ -187,6 +210,7 @@ def setup(ctx) -> APIRouter:
         return wrapped
 
     @r.post("/shares/npm/connect")
+    @panel_only  # guarda la cuenta de NPM de todo el panel
     @npm_errors
     async def npm_connect(b: dict):
         domain = domain_of(b.get("domain"))
@@ -198,6 +222,7 @@ def setup(ctx) -> APIRouter:
                 "warnings": warnings}
 
     @r.post("/shares/npm/apply")
+    @panel_only  # cambia hosts y certificados en NPM
     @npm_errors
     async def npm_apply(b: dict):
         domain = domain_of(b.get("domain"))
@@ -214,7 +239,11 @@ def setup(ctx) -> APIRouter:
         return {**await share_state(), "npm_done": done}
 
     @r.delete("/shares/{token}")
-    async def unshare(token: str):
+    async def unshare(token: str, request: Request):
+        mine = await own_links(request)
+        link = shares.links.get(token)
+        if link is None or (mine is not None and not mine(link["path"])):
+            raise HTTPException(404, "ese enlace ya no existe")
         try:
             shares.remove(token)
         except KeyError:

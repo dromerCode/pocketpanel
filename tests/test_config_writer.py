@@ -103,8 +103,7 @@ def test_afternoon_times_are_saved_as_text(tmp_path):
     # ruamel (YAML 1.2) escribiría 21:30 sin comillas y PyYAML lo leería como 1290
     p = tmp_path / "config.yml"
     p.write_text(YML)
-    apply_changes(str(p), env(tmp_path), modules={
-        "updates": {"enabled": True, "values": {"check_at": "21:30"}},
+    apply_changes(str(p), env(tmp_path), general={"updates_at": "21:30"}, modules={
         "asistente": {"enabled": True, "values": {"report": {"at": "10:05", "engine": "claude"}}}})
     c = load_config(str(p), env(tmp_path))
-    assert c.mod("updates")["check_at"] == "21:30" and c.mod("asistente")["report"]["at"] == "10:05"
+    assert c.updates_at == "21:30" and c.mod("asistente")["report"]["at"] == "10:05"

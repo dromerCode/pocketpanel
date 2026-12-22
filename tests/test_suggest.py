@@ -1,6 +1,7 @@
 import asyncio
 
-from app.suggest import Container, Env, app_root, suggest_module
+from app.connections import CONNECTIONS
+from app.suggest import Container, Env, app_root, run_suggest, suggest_module
 from tests.test_modules import client
 
 
@@ -47,12 +48,17 @@ def test_container_urls():
     assert app_root(qb) == "/srv/appdata"
 
 
-def test_downloads():
-    s = run("downloads", {"sonarr/config.xml": "<Config><ApiKey>0123456789abcdef0123456789abcdef</ApiKey></Config>"})
-    assert s["qbittorrent_url"]["value"] == "http://127.0.0.1:8181"
-    assert s["sonarr_url"]["value"] == "http://127.0.0.1:8989"
-    assert s["sonarr_key"]["value"] == "0123456789abcdef0123456789abcdef"
-    assert s["radarr_url"]["value"] == "http://127.0.0.1:7878" and "radarr_key" not in s
+def conn(name, answers=None):
+    return asyncio.run(run_suggest(name, CONNECTIONS[name].suggest, FakeSSH(answers or {}), FakeDocker()))
+
+
+def test_connections():
+    s = conn("sonarr", {"sonarr/config.xml": "<Config><ApiKey>0123456789abcdef0123456789abcdef</ApiKey></Config>"})
+    assert s["url"]["value"] == "http://127.0.0.1:8989" and s["key"]["value"] == "0123456789abcdef0123456789abcdef"
+    assert conn("qbittorrent") == {"url": {"value": "http://127.0.0.1:8181", "why": "contenedor qbittorrent, puerto 8181"}}
+    r = conn("radarr")
+    assert r["url"]["value"] == "http://127.0.0.1:7878" and "key" not in r
+    assert conn("npm")["api"]["value"] == "http://127.0.0.1:81"
 
 
 def test_backups_jellyfin_files_raid():
@@ -73,7 +79,7 @@ def test_nothing_without_docker_or_ssh():
         async def containers(self):
             raise OSError("no socket")
 
-    assert asyncio.run(suggest_module("downloads", FakeSSH({}), Broken())) == {}
+    assert asyncio.run(suggest_module("backups", FakeSSH({}), Broken())) == {}
     assert asyncio.run(Env(FakeSSH({}), None).containers()) == []
     assert run("stocks") == {}  # sin suggest.py
 

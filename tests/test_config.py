@@ -13,7 +13,7 @@ def test_missing_file_gives_defaults(tmp_path):
     c = load_config(str(tmp_path / "nope.yml"), {})
     assert c.name == "servidor"
     assert c.timezone == "Europe/Madrid"
-    assert [m for m in c.modules] == ["terminal", "actions", "updates"]
+    assert [m for m in c.modules] == ["terminal"]
     assert c.enabled("terminal") and not c.enabled("raid")
 
 
@@ -52,8 +52,9 @@ def test_backups_need_dest(tmp_path):
 
 
 def test_bad_time(tmp_path):
-    with pytest.raises(ConfigError, match="modules.updates.check_at"):
-        cfg(tmp_path, "modules:\n  updates: {enabled: true, check_at: '25:00'}\n")
+    with pytest.raises(ConfigError, match="updates_at"):
+        cfg(tmp_path, "updates_at: '25:00'\n")
+    assert cfg(tmp_path, "updates_at: null\n").updates_at is None and cfg(tmp_path, "name: x\n").updates_at == "05:30"
 
 
 def test_report_at_can_be_null(tmp_path):

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 
 from ... import auth
+from ...apikeys import read_only
 from ...core import json_body
 from .jellyfin_meta import meta_command, parse_meta
 from .jfa import Jfa
@@ -16,6 +17,10 @@ def setup(ctx) -> APIRouter:
     m = ctx.cfg.mod("jellyfin")
     jfa = Jfa(m["jfa_url"], ctx.cfg.jfa_user, ctx.cfg.jfa_pass, m["public_url"])
     ctx.info["jellyfin"] = {"public_url": m["public_url"]}
+    # Con clave y «Puede cambiar cosas», Jellyfin entero (lo quiere así quien lo usa: su agente gestiona las cuentas)
+    ctx.key_notes["jellyfin"] = {"write_warning": "Con «Puede cambiar cosas», el agente puede crear, desactivar y "
+                                 "borrar usuarios de Jellyfin, alargar o quitar su caducidad, y crear y quitar "
+                                 "invitaciones."}
     http = httpx.AsyncClient(timeout=10)
     cache: dict = {}
     r = APIRouter(dependencies=[Depends(auth.require_auth)])
@@ -77,8 +82,11 @@ def setup(ctx) -> APIRouter:
         return {"ok": True}
 
     @r.get("/api/jfa/invites")
-    async def jfa_invites():
-        return await jfa.invites()
+    async def jfa_invites(request: Request):
+        out = await jfa.invites()
+        if read_only(request):  # con el código o el enlace cualquiera se crea una cuenta: eso ya no es leer
+            out = [{**i, "code": None, "link": None} for i in out]
+        return out
 
     @r.post("/api/jfa/invites")
     async def jfa_create_invite(request: Request):

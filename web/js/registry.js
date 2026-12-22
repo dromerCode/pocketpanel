@@ -1,4 +1,4 @@
-// Interfaz de los módulos: solo se descarga la de los activos. Cada uno tiene app/modules/<nombre>/web/index.js
+// Interfaz de las partes fijas (app/base) y de los módulos activos. Cada uno tiene <su carpeta>/web/index.js
 // (servido en /modules/<nombre>/), que exporta por defecto lo que aporta. Todo es opcional:
 //
 //   styles:  ["style.css"]                    su CSS (rutas relativas a su carpeta web/)
@@ -7,10 +7,11 @@
 //                                              esperan a que lleguen
 //   view:    { html: "view.html", name?, tab?: { icon, label, order? } }
 //            una vista en #<name> (por defecto, el nombre del módulo); con `tab`, además, sale en la barra
-//   cards:   [{ slot: "left" | "right" | "bottom", html: "card.html", order?, size?, title?, init?, show?, fast?, slow? }]
+//   cards:   [{ slot: "left" | "right" | "bottom", html: "card.html", order?, size?, title?, icon, desc, off?, init?, show?, fast?, slow? }]
 //            widgets en Estado: init una vez, show al entrar, fast cada 5 s y slow cada 30 s. `slot` y `order`
 //            dicen dónde salen la primera vez y `size` su ancho (1 a 4 columnas); luego cada
-//            cual los mueve y los ensancha desde «Organizar» (widgets.js)
+//            cual los mueve y los ensancha desde «Organizar» (widgets.js). `icon` y `desc` (una línea) salen al
+//            añadirlo; con `off` no sale de primeras: lo pone quien lo quiera
 //   tour:    [{ sel, title, text }]            sus pasos del tutorial
 //   init()                                     una vez al arrancar (p. ej. para engancharse a Servicios)
 //   show(args) / hide() / leave()              el ciclo de su vista, como las del núcleo
@@ -111,6 +112,9 @@ function mount(m) {
     c.box = box;  // oculta en «Organizar», Estado no le pide nada; al volver a sacarla, se pone al día
     box.addEventListener("wshow", () => (c.show ?? c.slow ?? c.fast)?.());
     box.dataset.title = c.title || box.querySelector(".section-title")?.textContent.trim() || m.name;
+    box.dataset.icon = c.icon || "▫";
+    box.dataset.desc = c.desc || "";
+    if (c.off) box.dataset.off = "";
     const after = [...grid.children].find((x) => Number(x.dataset.rank) > Number(box.dataset.rank));
     grid.insertBefore(box, after || null);
   });

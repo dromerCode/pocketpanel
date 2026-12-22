@@ -50,6 +50,9 @@ class Context:
     busy_checks: list = field(default_factory=list)  # funciones -> motivo para no reiniciar ahora, o None
     webs: object = None  # app.webs.SiteMonitor: el widget Webs de Estado
     npm: object = None  # app.npm.NPMAccount: la cuenta de Nginx Proxy Manager, una para todos los módulos
+    telegram: object = None  # app.telegram.Telegram: el bot de Conexiones, uno para todos
+    key_notes: dict = field(default_factory=dict)  # módulo → {"note", "write_warning"}: lo que dice la pantalla de
+                                                    # claves de API al dárselo a una (Ajustes generales)
     lifecycle: list = field(default_factory=list)  # objetos con `async start()` y `async stop()`: viven lo que la app
     info: dict = field(default_factory=dict)  # extra de /api/me por módulo
     visible: dict = field(default_factory=dict)  # id(ws) → la app está en primer plano

@@ -4,6 +4,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ... import auth
+from ...apikeys import panel_only
 from .backup import Backup
 from ...core import json_body
 from ...monitor import due_daily
@@ -38,6 +39,7 @@ def setup(ctx) -> APIRouter:
         return backup.state()
 
     @r.post("/api/backup")
+    @panel_only  # copia toda la carpeta a otra máquina: solo a mano o a su hora
     async def backup_now():
         if not backup.running:
             asyncio.create_task(backup.run(label="manual"))
@@ -62,6 +64,7 @@ def setup(ctx) -> APIRouter:
             raise HTTPException(409, str(e))
 
     @r.post("/api/restore")
+    @panel_only  # restaurar copias cambia datos de las apps
     async def restore_start(request: Request):
         b = await json_body(request)
         try:

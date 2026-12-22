@@ -1,0 +1,33 @@
+# Ejemplo de servicios/<nombre>.yml con una base de datos aparte. Su carpeta se llama data/<nombre>-db para que
+# las copias, los relevos y las bajas la traten como del proyecto (todo lo que empieza por «<nombre>-»).
+  agenda:
+    build: ./proyectos/agenda
+    image: clientes-agenda:local
+    container_name: agenda
+    restart: unless-stopped
+    ports: ["@BIND@:8083:8080"]
+    env_file: ./env/agenda.env
+    user: "1000:1000"
+    volumes:
+      - ./data/agenda:/data
+    depends_on:
+      agenda-db: {condition: service_healthy}
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    cpus: 1.0
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+  agenda-db:
+    image: mariadb:10.11
+    container_name: agenda-db
+    restart: unless-stopped
+    user: "1000:1000"
+    env_file: ./env/agenda.env
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      retries: 30
+    security_opt: [no-new-privileges:true]
+    mem_limit: 384m
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    volumes:
+      - ./data/agenda-db:/var/lib/mysql

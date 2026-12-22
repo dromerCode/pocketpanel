@@ -1,4 +1,5 @@
 """El JS del widget Webs, en node y con un DOM mínimo: webs.js de verdad, lo demás de mentira."""
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -109,4 +110,6 @@ def test_widget(tmp_path):
 
 def test_widget_is_always_there_with_the_old_id():
     html = (ROOT / "web" / "index.html").read_text()
-    assert '<div class="w" data-w="sites" data-title="Webs"' in html  # sin data-absent: siempre se ve el ✎
+    tag = re.search(r'<div class="w" data-w="sites"[^>]*>', html)[0]
+    assert 'data-title="Webs"' in tag and "data-icon=" in tag and "data-desc=" in tag
+    assert "data-absent" not in tag  # siempre se ve el ✎

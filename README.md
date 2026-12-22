@@ -30,6 +30,18 @@ Always on:
   (once the panel has the NPM account); add any other URL with ✎, where you also set the interval and the warning days.
 - **Containers and system services**: list, start / stop / restart, live logs, open button for each web UI. Below
   the containers, the systemd services you installed or that are running (not the OS plumbing), and any failed one.
+- **Container updates**: a daily check for newer images (at the time you choose, or never) and one-tap update, with
+  automatic rollback if the new container doesn't come up.
+- **Base widgets**, added, moved and hidden with ✎ on the status screen. Nothing runs in the background for what you
+  don't connect:
+  - **Downloads**: qBittorrent (pause/resume, speeds, ETA). Connect Sonarr and Radarr too, if you use them, for their
+    queue and what airs in the next 7 days.
+  - **ntfy**: messages from one or more [ntfy](https://ntfy.sh) topics, with filter, priority, links and attachments.
+    Subscribe from the widget; ntfy.sh needs no account, your own server goes in Connections.
+  - **Packages**: system packages (apt) waiting for an update, with security ones and a pending reboot flagged. The
+    upgrade runs detached on the host, so it survives the panel restarting. Needs passwordless `sudo apt update` and
+    `sudo apt upgrade -y` (`user ALL=(root) NOPASSWD: /usr/bin/apt update, /usr/bin/apt upgrade -y`).
+  - **Quick actions** (hidden until you add it): one-tap buttons that run your own commands (`actions.yml`).
 - **Push alerts** (Web Push): a container stops, a disk fills up, a module reports a problem.
 - PIN login with rate limiting, installable as an app on Android / iOS.
 
@@ -38,20 +50,17 @@ Optional modules, turned on and configured from the app itself (**Status → ⚙
 | Module | What it does | Needs on the host |
 |---|---|---|
 | `terminal` (on) | Full terminal (bash, tmux) on the host over SSH, several sessions in tabs or side by side (split), copy/paste on desktop and phone | `tmux` for tmux mode |
-| `actions` (on) | One-tap buttons that run your own commands (`actions.yml`) | – |
-| `updates` (on) | Daily check for newer images, one-tap update with automatic rollback if the new container doesn't come up | – |
-| `packages` | System packages (apt) waiting for an update, with security ones and a pending reboot flagged; check and upgrade from Estado. The upgrade runs detached on the host, so it survives the panel restarting (e.g. when Docker itself is upgraded) | passwordless `sudo apt update` and `sudo apt upgrade -y` (`user ALL=(root) NOPASSWD: /usr/bin/apt update, /usr/bin/apt upgrade -y`) |
 | `asistente` | Chat with the AI on your server: [Claude Code](https://claude.com/claude-code), Google Antigravity's `agy` [OpenCode](https://opencode.ai) (any provider, or a local model with Ollama) or OpenAI's [Codex](https://github.com/openai/codex) (tested against a simulated API only), several conversations at once, attach files, a 🩺 diagnosis button and a daily health report by push | at least one of them installed on the server (you log in from the panel) |
 | `backups` | Nightly incremental backups (rsync + hardlinks) of a folder to another machine over SSH, restore one app's folder from the container sheet | `rsync` on both ends |
 | `raid` | mdadm RAID state + SMART (local or on another box over SSH) | `mdadm`, `smartctl` |
 | `files` | Lightweight file manager over SFTP (the same SSH connection): browse, multi-select, copy/cut and paste between folders, rename, delete, upload (drag and drop), download (folders as `.tar`), preview images/video/audio/PDF and edit text files. Limited to the folders you list. Optional public share links (see below) | – |
 | `servidores` | Several pocketpanels in one: totals of every server (CPU weighted by cores, RAM, local disks, containers), a card per server with its containers (start / stop / restart with a "see and touch" key) and a button to open its own panel. Push when one stops answering and when it's back | the other panels must listen on the network (`PANEL_BIND`) |
 | `dominios` | Your Nginx Proxy Manager from the panel: list, create, edit, switch off and delete proxy hosts (with a new Let's Encrypt certificate, an existing one or none), renew or delete certificates nobody uses, and one-tap suggestions for running containers that have no domain yet. Uses the panel's single NPM account (the same as public links and Clientes); hosts with options the panel doesn't handle (locations, access lists, custom advanced config) can only be switched on/off, and the host that leads to the panel itself is never touched | Nginx Proxy Manager |
-| `ntfy` | Messages from one or more [ntfy](https://ntfy.sh) topics in an Estado widget (filter by topic, priority, links and attachments). Subscribe from the widget itself; the panel polls (no open connection): on opening Estado and every 10 min in the background so nothing expires unseen, or every 30 s with the optional push for each new message. ntfy.sh or your own server, with an access token for protected topics | – |
-| `downloads` | qBittorrent (pause/resume, speeds, ETA), Sonarr/Radarr queue and what airs in the next 7 days; push when a download finishes or *arr reports a problem | qBittorrent / Sonarr / Radarr |
 | `jellyfin` | Manage Jellyfin accounts and invites through [jfa-go](https://github.com/hrfee/jfa-go) | jfa-go |
 | `stocks` | Stock and crypto portfolio: prices, rule-based buy/hold/sell verdicts (RSI, MACD, Bollinger, ATR stops, entry zones), watchlist, a "discover" scan of ~50 large caps, a top 10/20 of the largest cryptocurrencies by market cap (in euros, 24/7, technical verdict only, no stablecoins), a «Top ETFs» of 16 UCITS ETFs in euros (world, S&P 500, Nasdaq 100, emerging, Europe, some sectors) whose verdict combines the ETF's own technicals with its top 10 holdings weighted by weight (and says so when those cover too little: then it is technical only), and Telegram/push alerts when a verdict changes. Under «Todo», a single «Mejores entradas ahora» list mixes the real candidates of the three kinds (buy zone or possible entry only, at most 5 per kind, no filler) with a common score: signal level, then what backs it beyond the chart (analysts for a stock, its companies for an ETF, nothing for crypto), then timing, with ETF > stock > crypto only as a tie-break. What you hold or watch never appears in any discovery list and comes back when you drop it. Crypto and ETF cards look different, a Todo/Acciones/ETFs/Cripto filter shows each kind's own list, and adding by symbol or name (BTC, bitcoin, VWCE, world, s&p) finds the coin or ETF, listing the coin first when a stock or ETF shares the ticker. ETFs share the stocks' position limit; crypto has its own and records the exact amount you received. It only records what you do at your broker or exchange | downloads `curl_cffi` (~38 MB) when enabled |
+| `clientes` | Client websites served from a VM with automatic failover to this server: where each one is served, the VM, nightly backups (restic) and deploys from `main` with rollback, Cloudflare DNS, scheduled tasks, add/edit/remove projects, restore, and test branches on their own subdomain | The client scripts on the host: generic templates and how to install them in [`app/modules/clientes/plantillas`](app/modules/clientes/plantillas/README.md) |
 | `cobros` | What your clients owe you (for freelancers): programs with yearly plans, subscribers per plan (green = paid until the next date, red = overdue), loose debts, staged payments for projects and recent payments. When a client charge is fully paid its invoice is made by filling your own `.xlsx` template, and saved in `data/cobros/facturas/<year>/`. Push at 9:00 for new and overdue charges | – |
+| `medios` (Indexador) | Search films and series (Cinemeta), compare torrents from public Stremio-protocol providers (or any by URL, all off until you switch them on), only in the languages you choose, and send one to qBittorrent in Jellyfin-style folders (anime in its own, if you want: it goes by the tags and asks when they are not clear). Finished episodes are renamed to a template, `Series S01E02`, and keep seeding. It says which ones carry Spanish subtitles, which titles and episodes you already have (from the files and, optionally, Jellyfin's database), and can follow the seasons you pick: it downloads what is missing and each new episode, taking only those files when all there is is a season pack, and switching to another torrent when one gets stuck. When a download ends it checks for Spanish subtitles and, if they are needed, gets them from OpenSubtitles (no key required) and leaves them next to the video. With the panel's Telegram bot (in Conexiones) it can also be used by chat: search, pick a torrent, see how downloads go, and get the notices (new episodes, finished downloads, a provider that goes down). It only answers you and the IDs you add, who see only what they asked for and can have a limit of GB every 7 days | qBittorrent (in Conexiones); `ffprobe` on the host for the subtitles, `sqlite3` to read Jellyfin Preferences (quality, size per episode or film, codec, HDR, unwanted words) decide what goes first and what is never picked alone, and a followed series can have its own. Fake torrents are dropped, and nothing is downloaded alone when the disk is nearly full. Its state is in `data/medios/medios.db` |
 
 On a wide screen it switches to a sidebar layout:
 
@@ -85,8 +94,13 @@ and save. The panel rewrites `config.yml` (keeping your comments) and restarts i
 
 <p align="center"><img src="docs/screenshots/modules.png" alt="Modules screen" width="320"></p>
 
+**General settings**, on the same screen, has three parts: *General* (name, disks, alerts…), *Conexiones* (the programs
+the panel uses: qBittorrent, Sonarr, Radarr, Nginx Proxy Manager, ntfy, TMDB and OpenSubtitles, each entered once, with a «Probar» button)
+and *API keys*. If your `config.yml` comes from when downloads, ntfy, packages, updates and quick actions were modules,
+it is converted on the first start (a copy stays in `config.yml.bak-conexiones`, next to it or in `data/`).
+
 You can still edit `config.yml` by hand (every option is commented) and apply with
-`docker compose up -d --force-recreate`. Passwords entered in the app (jfa-go) are stored in `data/secrets.json`
+`docker compose up -d --force-recreate`. Passwords and keys entered in the app are stored in `data/secrets.json`
 (0600), not in `config.yml`. Change the PIN with `./install.sh NEWPIN`. Update with `git pull && ./install.sh`.
 
 ### Backups as root (optional)
@@ -170,6 +184,98 @@ files or settings, and the PIN still protects everything else. Revoke it from th
 loses access at once. Over plain HTTP the key travels unencrypted on your LAN: if that network isn't trusted,
 use Tailscale or an HTTPS reverse proxy for the URL.
 
+## API keys for agents
+
+Let an AI agent (or any script) use the panel's API without the PIN: **Módulos → Ajustes generales → API
+keys**. Give each key a name (one per agent) and pick what it may use: *Estado del servidor* (read CPU, memory,
+disks, containers, services and history, and use the base widgets: downloads, ntfy, packages and updates), any enabled
+module that allows keys, or *Todo*: every module, also those you enable later. By default a key
+only reads (GET); *Puede cambiar cosas* also lets it create, change and delete (POST/PUT/DELETE). The key is shown
+once, to copy; the list shows when and from which IP each one was last used, and *Revocar* cuts it off at once.
+No restart needed.
+
+A key with *Todo* and *Puede cambiar cosas* can also switch modules on and off (the panel restarts, about 3 s):
+
+```sh
+curl -H "Authorization: Bearer ppk_…" http://127.0.0.1:9300/api/modules          # which ones there are, and if they're on
+curl -X PUT -H "Authorization: Bearer ppk_…" -H "Content-Type: application/json" \
+     -d '{"enabled": true}' http://127.0.0.1:9300/api/modules/raid
+```
+
+It can't see or change their options: some are commands, paths and addresses that saved passwords are sent to, so
+whoever sets them controls the server. Configure a module from the panel first if it needs anything.
+
+```sh
+curl -H "Authorization: Bearer ppk_…" http://127.0.0.1:9300/api/agent    # who am I, what may I use, my folder
+# share a file for 7 days with a password (needs Archivos and «Puede cambiar cosas»; sharing set up in 🔗).
+# The file must be in the agents' folder (~/agentes by default).
+curl -H "Authorization: Bearer ppk_…" -H "Content-Type: application/json" \
+     -d '{"path": "/home/me/agentes/informe.pdf", "expires": 604800, "password": "s3creta"}' \
+     http://127.0.0.1:9300/api/files/shares
+```
+
+How it works and why (`app/apikeys.py`):
+
+- **Same API, same routes.** The key goes in the `Authorization: Bearer` header of the routes the app already
+  uses, next to the PIN cookie, which still does everything as before. A new module's routes work with keys
+  without any change: they belong to the module, and a key needs that module.
+- **Denied unless granted.** A key opens a module's routes only if it carries that module, and only the core
+  routes marked as *estado* (reads) and the base widgets' with it. It never opens general settings, connections, the
+  options of a module, API keys themselves,
+  push subscriptions, the process list, container/process/service actions or any WebSocket (terminal, logs,
+  assistant chat). Modules that run commands on the host (`terminal`, `asistente`) and the quick
+  actions set `api_keys=False` and can't be used with a key at all, not even with *Todo*. Inside modules, routes marked `@panel_only` never work
+  with a key: storing credentials or keys (the NPM account, `servidores` link keys and remotes), changing how
+  something is published (share-link listener settings, NPM hosts), acting on other panels or deleting and
+  reordering connections (`servidores`), updating containers (one or all: it recreates them), launching or
+  restoring backups and upgrading system packages.
+- **Read-only means no usable secrets.** A key without *Puede cambiar cosas* sees which Jellyfin invites and share
+  links exist, but their `code`, `token` and link come as `null`: with them anyone could create an account or open
+  the file.
+- **Files: only the agents' folder.** With a key, *Archivos* sees a single folder, `agent_root` in its settings
+  (`~/agentes` by default, created on first use; never `/`, `~`, a folder holding your home or the panel's
+  folder), instead of the roots you see with the PIN. On top of that, a key never reaches anything hidden (`.ssh`,
+  `.config`, `.env`…), the panel's folder (`PANEL_HOST_DIR`: its secret, keys and config), or a symlink that
+  leads out of the folder or to any of those, nor through a broken symlink — for reading, writing, creating,
+  renaming, moving, copying, deleting, downloading (folder `.tar`s leave hidden files and symlinks out) and
+  sharing. It only lists and removes the share
+  links that point inside its folder. So an agent puts what it wants to share in `~/agentes` (or works there)
+  and shares it from there.
+- **Clientes and Jellyfin: careful with «Puede cambiar cosas».** With write access a key can launch your
+  clients' actions (deploy to production, roll back, backups…) and change their crons; with Jellyfin, it manages
+  all of it: create, disable and delete users, extend or remove their expiry, and create and remove invites. The
+  key screen warns when you grant either.
+- **Secrets.** 256 random bits (`ppk_<id>_<secret>`). Only the SHA-256 is stored, in `data/api_keys.json` (0600):
+  a slow hash like the PIN's adds nothing for a random key, and every request checks it. Comparison is
+  constant-time over all keys. A key is created or revoked only once it's saved: if the disk fails, the panel says
+  so and nothing changes (a key that couldn't be revoked stays in the list, still valid, for you to retry).
+- **Private network by default.** A key only works from localhost, the LAN, Docker networks or Tailscale
+  (`100.64.0.0/10`, `fc00::/7`), so a leaked key is useless from the internet. The connection's IP (or the one a
+  trusted proxy reports, `PANEL_TRUSTED_PROXIES`) must be private, and so must every IP a proxy adds
+  (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`): a request from the internet through a proxy in Docker doesn't
+  pass as private even if that proxy isn't trusted. This relies on the proxy adding the client's IP, as Nginx
+  Proxy Manager, Caddy and Traefik do; behind a proxy that adds nothing, a request looks like it comes from the
+  proxy's own (Docker) address. *También desde internet* lifts that per key, for an agent
+  that runs elsewhere; the panel must then also answer to the public name it is reached at (add it to
+  `PANEL_ALLOWED_HOSTS` in `.env`, or every request gets a 421). There is no retry limit for keys: they can't be
+  guessed, and a limit would let anyone lock real agents out.
+- **Within those limits, a key does what the app does there.** Give each agent only what it needs, read-only if
+  that is enough.
+
+## Telegram bot
+
+One bot for the whole panel. Bolsa uses it for its alerts and the Indexador for notices and for searching and downloading by chat.
+
+1. In Telegram, open [@BotFather](https://t.me/BotFather), send `/newbot` and choose a name. It gives you a **token**.
+2. Open your new bot and send it any message: a bot can't write first.
+3. Get your numeric ID from [@userinfobot](https://t.me/userinfobot).
+4. In the panel, **General settings → Conexiones → Telegram**: paste the token and your ID, press «Probar» and save.
+5. Switch it on in each module that should use it (the Indexador's is off by default).
+
+- The bot must not be used by another program at the same time: Telegram gives each message to only one reader. If that happens, it tells you in the chat.
+- It answers only you. To let others use the Indexador, add their IDs in its options, separated by commas; if they write to the bot, it tells them theirs. They see only what they asked for and have a limit of GB every 7 days.
+- The panel asks Telegram for messages, so there is nothing to open to the internet. The token is kept in `data/secrets.json`.
+
 ## Security notes
 
 - By default the backend binds to `127.0.0.1` with host networking: it is not reachable from your LAN, only
@@ -185,7 +291,8 @@ python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest-
 .venv/bin/pytest
 ```
 
-Backend in `app/`, frontend in `web/` (no build step). Each optional module is a self-contained folder in
+Backend in `app/`, frontend in `web/` (no build step). The base widgets are in `app/base/` and the accounts of other
+programs in the manifest of whatever uses them (`app/connections.py` gathers them). Each optional module is a self-contained folder in
 `app/modules/<name>/` (manifest, API, checks and its own interface) that is only loaded when enabled; adding a
 module means adding a folder. See [Writing a module](docs/modules.md).
 
@@ -227,7 +334,9 @@ Para tenerla como una app: menú del navegador → **"Instalar aplicación"** / 
 **2. Cambiar cosas más tarde** (opcional): en la app, **Estado → ⚙**. Es una "tienda" con todos los módulos (backups,
 RAID, asistente IA, usuarios de Jellyfin…): tocas uno, lo activas, rellenas sus opciones, pulsas **Comprobar requisitos**
 (mira en el servidor si tienes lo necesario) y **Guardar y reiniciar**. El panel se reinicia solo en un par de
-segundos. En "Ajustes generales" cambias el nombre del servidor, los discos que se ven, etc.
+segundos. En "Ajustes generales" hay tres partes: **General** (nombre, discos, avisos…), **Conexiones** (qBittorrent, Sonarr,
+Radarr, Nginx Proxy Manager, Telegram y ntfy: cada cuenta se pone una vez y vale para todo) y **API keys**. Los widgets de Estado
+se añaden y se quitan con ✎.
 
 **Con el Asistente IA** (Claude Code, `agy` —la CLI de Google Antigravity—, OpenCode o Codex de OpenAI, instalados en el servidor): actívalo en
 ⚙ y, en su ficha, enciende los motores que tengas (los cambios se guardan solos). Si alguno no tiene la sesión
@@ -262,6 +371,18 @@ Si prefieres, todo sigue estando en `~/pocketpanel/config.yml` (comentado) para 
 - Compartir archivos o carpetas con un enlace público: ❐ Archivos → 🔗 te guía paso a paso (dónde escucha,
   cortafuegos, tu proxy con HTTPS y una comprobación de que funciona). Luego selecciona algo → **Compartir**
   (permanente o con caducidad, con contraseña si quieres). Detalles en *Share links*.
+- Claves de API para agentes (una IA, un script): en Módulos → **Ajustes generales → API keys**
+  creas una por agente, eliges qué puede usar (Estado del servidor con sus widgets, los módulos que lo permiten o
+  **Todo**, que además puede activar y desactivar módulos, pero no configurarlos) y si
+  solo lee o también cambia cosas. Se ve una vez, para copiarla, y se usa con la cabecera
+  `Authorization: Bearer <clave>`. Por defecto solo vale desde la red privada o Tailscale (para «También desde
+  internet», el dominio tiene que estar en `PANEL_ALLOWED_HOSTS`). Nunca sirve para los ajustes, las claves, la
+  terminal, las acciones ni el asistente, ni para actualizar contenedores o lanzar y restaurar backups. Si solo lee,
+  no ve los códigos de invitación de Jellyfin ni la URL de los enlaces para compartir. En Archivos, una clave solo
+  ve la **carpeta para agentes** (`~/agentes` por defecto, se cambia en Módulos → Archivos): deja ahí lo que el
+  agente tenga que compartir. Con Clientes y «Puede cambiar cosas» puede lanzar despliegues, y con
+  Jellyfin crear, desactivar y borrar usuarios e invitaciones: la pantalla te avisa. Detalles en *API keys for
+  agents*.
 - Ojo: con el PIN se puede usar la terminal y Docker de tu servidor. No lo compartas y no lo expongas a
   internet.
 

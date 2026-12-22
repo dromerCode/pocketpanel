@@ -19,7 +19,10 @@ def field(key, label, type="str", help="", default=None, **kw) -> dict:
     """Una opción del módulo: sale en su formulario y, salvo las `secret` (van a data/secrets.json), en config.yml.
 
     `default` es el valor por defecto (y su tipo, el que se exige en config.yml). Extras: `choices` (choice),
-    `nullable` (time: admite null) y `required` (no puede quedar vacía si el módulo está activo)."""
+    `nullable` (time: admite null) y `required` (no puede quedar vacía si el módulo está activo). Para no teclear:
+    `options` ([[valor, texto], …]; en `int` es un desplegable y en `list` se marcan) y `other` (list: deja añadir más, con
+    ese texto). Son ayudas del formulario: en config.yml vale cualquier valor del tipo. `group`: en qué apartado sale (el
+    que se llame «Avanzado», plegado)."""
     if type not in TYPES:
         raise ValueError(f"{key}: tipo desconocido {type!r}")
     if type == "secret":
@@ -27,6 +30,28 @@ def field(key, label, type="str", help="", default=None, **kw) -> dict:
     elif default is None:
         default = {"bool": False, "int": 0, "list": []}.get(type, "")
     return {"key": key, "label": label, "type": type, "help": help, "default": default, **kw}
+
+
+class ConnectionFailed(Exception):
+    """Por qué no conecta, para enseñárselo al usuario (sin claves)."""
+
+
+@dataclass(frozen=True)
+class Connection:
+    icon: str
+    title: str
+    desc: str
+    fields: list
+    check: object             # async (valores, http): no devuelve nada; ConnectionFailed si no conecta
+    suggest: object = None    # async (env) -> {campo: {"value", "why"}}, ver app/suggest.py
+    needs: tuple = ("url",)   # sin esto está sin conectar
+    optional: bool = False    # funciona sin poner nada (ntfy.sh)
+
+    def secret_keys(self) -> set:
+        return {f["key"] for f in self.fields if f["type"] == "secret"}
+
+    def defaults(self) -> dict:
+        return {f["key"]: f["default"] for f in self.fields if f["type"] != "secret"}
 
 
 @dataclass(frozen=True)
@@ -42,6 +67,10 @@ class Module:
     options: dict = dc_field(default_factory=dict)  # opciones sin formulario genérico (diccionarios…): sus valores
                                                    # por defecto. Las edita la interfaz propia del módulo
     validate: object = None   # función(valores) -> valores: comprueba y completa sus opciones; ValueError("clave: motivo")
+    api_keys: bool = True     # sus rutas se pueden dar a una clave de API (app/apikeys.py); False en los que ejecutan
+                              # órdenes en el host, que solo se usan desde el panel
+    connections: dict = dc_field(default_factory=dict)  # las cuentas de otros programas que trae: {nombre: Connection}
+    uses: tuple = ()          # las que usa y son de otra parte del panel ("npm", "qbittorrent"…): se dice en su pantalla
 
     def defaults(self) -> dict:
         return {"enabled": self.enabled, **copy.deepcopy(self.options),

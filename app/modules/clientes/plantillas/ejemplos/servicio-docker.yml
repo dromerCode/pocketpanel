@@ -1,0 +1,26 @@
+# Ejemplo de servicios/<nombre>.yml para un proyecto «docker» (nuevo-proyecto.sh crea uno parecido si no existe).
+# Se pega tal cual dentro de «services:» del compose generado: va indentado dos espacios.
+# Reglas que los scripts dan por hechas:
+#   - el servicio y container_name se llaman como el proyecto (logs, comprobaciones, reinicios);
+#   - image: clientes-<nombre>:local (actualizar.sh guarda la anterior como …-anterior para volver atrás);
+#   - el puerto publicado es "@BIND@:<puerto de proyectos.conf>:<puerto interno>": @BIND@ es 127.0.0.1 en la VM
+#     (detrás de su proxy) y 0.0.0.0 en casa (detrás de Nginx Proxy Manager);
+#   - los datos, en ./data/<nombre> (o ./data/<nombre>-algo): son lo que se copia y se lleva en un relevo.
+  tienda:
+    build:
+      context: ./proyectos/tienda
+      dockerfile: Dockerfile
+    image: clientes-tienda:local
+    container_name: tienda
+    restart: unless-stopped
+    ports: ["@BIND@:8081:8080"]
+    env_file: ./env/tienda.env
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 100
+    mem_limit: 256m
+    cpus: 0.5
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    volumes:
+      - ./data/tienda:/data
