@@ -186,7 +186,7 @@ def test_create_and_delete_cert(client):
     assert host["cert_id"] == 9 and host["websockets"]
     assert client.post("/api/dominios/hosts", json=body).status_code == 400
     r = client.delete("/api/dominios/certs/4")
-    assert {c["id"] for c in r.json()["certs"]} == {3, 5}
+    assert {c["id"] for c in r.json()["certs"]} == {3, 5, 9}
 
 
 def test_suggestions_by_name_and_most_common_host():
@@ -409,3 +409,58 @@ async def test_check_all_limits_concurrency_without_losing_aliases(monkeypatch):
     assert [r["domain"] for r in data["results"]] == names
     assert data["results"][0]["state"] == "bad"
     assert 1 < peak <= check.MAX_DOMAINS
+
+
+def test_host_and_certificate_lifecycle(client):
+    connect(client)
+    hosts = "/api/dominios/hosts"
+    body = {"domains": ["web.example.com"], "forward": "http://web:80", "cert": "new"}
+    state = client.post(hosts, json=body).json()
+    host = next(h for h in state["hosts"] if h["domains"] == body["domains"])
+    path = f"{hosts}/{host['id']}"
+    cert_path = f"/api/dominios/certs/{host['cert_id']}"
+
+    def certificate(data):
+        return next(c for c in data["certs"] if c["id"] == host["cert_id"])
+
+    assert certificate(state)["used_by"] == [host["id"]]
+    assert certificate(state)["domains"] == body["domains"]
+    assert client.delete(cert_path).status_code == 400
+    assert client.post(path + "/disable").status_code == 200
+    body.update(cert=host["cert_id"], forward="http://web:8080", websockets=True)
+    edited = client.put(path, json=body).json()
+    assert {**host, "enabled": False, "forward": body["forward"], "port": 8080, "websockets": True} in edited["hosts"]
+    active = client.post(path + "/enable").json()
+    assert any(h["id"] == host["id"] and h["enabled"] for h in active["hosts"])
+    renewed = client.post(cert_path + "/renew").json()
+    assert certificate(renewed)["expires"] > certificate(state)["expires"]
+    deleted = client.delete(path).json()
+    assert certificate(deleted)["used_by"] == []
+    assert client.delete(cert_path).status_code == 200
+    final = client.get("/api/dominios").json()
+    assert all(h["id"] != host["id"] for h in final["hosts"])
+    assert all(c["id"] != host["cert_id"] for c in final["certs"])
+
+
+def test_failed_writes_leave_state_intact(client, fake):
+    before = connect(client).json()
+    real = fake.handler
+
+    def reject(req):
+        if req.url.path.endswith("/certificates") and req.method == "POST":
+            return httpx.Response(500, json={"error": {"message": "Challenge failed"}})
+        if req.method == "PUT":
+            raise httpx.ReadTimeout("timeout")
+        if req.method == "DELETE":
+            return httpx.Response(502, text="Bad Gateway")
+        return real(req)
+
+    fake.handler = reject
+    path = "/api/dominios/hosts"
+    body = {"domains": ["web.example.com"], "forward": "http://web:80", "cert": "new"}
+    for response, message in [(client.post(path, json=body), "Challenge failed"),
+                              (client.put(path + "/7", json={**body, "cert": 0}), "a tiempo"),
+                              (client.delete(path + "/7"), "502"),
+                              (client.post("/api/dominios/certs/4/renew"), "Unsupported provider")]:
+        assert response.status_code == 400 and message in response.json()["detail"]
+    assert client.get("/api/dominios").json() == before

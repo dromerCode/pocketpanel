@@ -709,7 +709,9 @@ class FakeNPM:
         if (req.method, path) == ("GET", "/api/nginx/proxy-hosts"):
             return httpx.Response(200, json=self.hosts)
         if (req.method, path) == ("POST", "/api/nginx/certificates"):
-            return httpx.Response(201, json={"id": 9, **body})
+            cert = {"id": max([8, *(c["id"] for c in self.certs)]) + 1, **body, "expires_on": "2098-01-01 00:00:00"}
+            self.certs.append(cert)
+            return httpx.Response(201, json=cert)
         if (req.method, path) == ("POST", "/api/nginx/proxy-hosts"):
             host = {"id": max((h["id"] for h in self.hosts), default=0) + 1, **body}
             self.hosts.append(host)
@@ -736,8 +738,14 @@ class FakeNPM:
                 return httpx.Response(200, json=True)
         if path.startswith("/api/nginx/certificates/"):
             cid = int(path.split("/")[4])
+            cert = next((c for c in self.certs if c["id"] == cid), None)
+            if cert is None:
+                return httpx.Response(404, json={"error": {"message": "Certificate not found"}})
             if req.method == "POST" and path.endswith("/renew"):
-                return httpx.Response(200, json={"id": cid})
+                if cert["provider"] != "letsencrypt":
+                    return httpx.Response(400, json={"error": {"message": "Unsupported provider"}})
+                cert["expires_on"] = "2099-04-01 00:00:00"
+                return httpx.Response(200, json=cert)
             if req.method == "DELETE":
                 self.certs = [c for c in self.certs if c["id"] != cid]
                 return httpx.Response(200, json=True)
