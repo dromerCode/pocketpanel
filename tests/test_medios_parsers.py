@@ -137,7 +137,9 @@ def test_quality():
 def test_trackers_never_point_home():
     buenos = ["udp://t.example:80/announce", "https://t.example/a"]
     malos = ["http://127.0.0.1:8080/x", "http://10.0.0.5/x", "http://localhost/x", "http://nas.local/x",
-             "file:///etc/passwd", "udp://", "http://[::1]/x", "http://a b/x"]
+             "file:///etc/passwd", "udp://", "http://[::1]/x", "http://a b/x",
+             "http://router/x", "http://nas.lan/x", "http://nas.local./x", "http://x.internal/x", "http://x.home.arpa/x",
+             "http://0.0.0.0/x", "http://169.254.1.1/x", "http://100.64.0.9/x", "http://[::ffff:10.0.0.1]/x", "http://2130706433/x"]
     assert trackers([f"tracker:{t}" for t in buenos + malos + buenos] + ["dht:x", 3, None]) == buenos
     assert trackers(None) == [] and len(trackers([f"tracker:udp://t{i}.example/" for i in range(99)])) == 20
 

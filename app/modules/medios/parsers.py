@@ -6,13 +6,13 @@ Solo interesan los que traen infoHash: los que dan una URL necesitan un servicio
 Una opción: hash, nombre (el del torrent), archivo, tamano (bytes), tamano_de ("archivo" | "torrent"), seeds (None =
 no lo dice), calidad, idiomas (audio), subs, trackers, fuente (de dónde lo saca el addon) y pack:
 None (un episodio o una película), "temporada" o "varias" (más de una temporada, o una colección de películas)."""
+import ipaddress
 import re
 from urllib.parse import urlsplit
 
-from ...apikeys import private_ip
-
 HASH40 = re.compile(r"^[0-9a-f]{40}\Z")
 MAX_TRACKERS = 20
+DE_CASA = (".local", ".localhost", ".lan", ".home", ".internal", ".intranet", ".home.arpa")
 UNIDADES = {"B": 1, "KB": 1024, "MB": 1024 ** 2, "GB": 1024 ** 3, "TB": 1024 ** 4}
 
 SIZE = re.compile(r"(?:💾|📦)\s*([\d.,]+)\s*([KMGT]?)i?B\b", re.I)
@@ -167,6 +167,23 @@ def es_coleccion(nombre: str) -> str | None:
     return "varias" if COLECCION.search(re.sub(r"[._]", " ", nombre or "")) else None
 
 
+def ip_publica(ip: str) -> bool:
+    """Solo las de internet: ni de casa, ni de Tailscale, ni del propio equipo. False también si no es una IP."""
+    try:
+        d = ipaddress.ip_address(ip.partition("%")[0])
+    except ValueError:
+        return False
+    d = getattr(d, "ipv4_mapped", None) or d
+    return d.is_global and not d.is_multicast
+
+
+def _de_fuera(host: str) -> bool:
+    """Si por el nombre puede estar en internet. A qué IP apunta se mira al añadirlo (descargas.publicos)."""
+    if ":" in host or host.rpartition(".")[2].isdigit():
+        return ip_publica(host)
+    return "." in host and not host.endswith(DE_CASA)
+
+
 def trackers(sources) -> list[str]:
     """Los trackers del stream, sin los que apuntan a la red de casa (los elige un tercero y los visita qBittorrent)."""
     out = []
@@ -176,11 +193,10 @@ def trackers(sources) -> list[str]:
         t = s[8:].strip()
         try:
             u = urlsplit(t)
-            host = u.hostname or ""
+            host = (u.hostname or "").rstrip(".")
         except ValueError:
             continue
-        if (u.scheme not in ("udp", "http", "https", "ws", "wss") or not host or private_ip(host)
-                or host == "localhost" or host.endswith((".local", ".localhost")) or any(c.isspace() for c in t)):
+        if u.scheme not in ("udp", "http", "https", "ws", "wss") or not _de_fuera(host) or any(c.isspace() for c in t):
             continue
         if t not in out:
             out.append(t)

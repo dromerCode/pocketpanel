@@ -1,14 +1,19 @@
 """Mandar una opción a qBittorrent, con las carpetas como las espera Jellyfin. La conexión es la del panel (Descargas)."""
+import asyncio
 import posixpath
 import re
 import secrets
+import socket
 import time
+from urllib.parse import urlsplit
 
 from ...base.downloads.downloads import DownloadsError, make_magnet
+from .parsers import ip_publica
 
 SIN_QBIT = "qBittorrent está sin conectar: hazlo en ⚙ → Ajustes generales → Conexiones"
 TTL = 2 * 3600     # lo que vale una opción enseñada (el bot puede tardar en pulsar el botón)
 MAX_OPCIONES = 3000
+DNS_WAIT = 5
 
 
 class SinSitio(DownloadsError):
@@ -88,11 +93,33 @@ class Opciones:
         return x[1] if x and self.clock() - x[0] < TTL else None
 
 
+async def _direcciones(host: str) -> list[str]:
+    infos = await asyncio.to_thread(socket.getaddrinfo, host, None, 0, socket.SOCK_STREAM)
+    return [i[4][0] for i in infos]
+
+
+async def publicos(trackers: list[str], resolver=None) -> list[str]:
+    """Los que apuntan a internet. Los elige un addon de fuera y los visita qBittorrent, así que uno cuyo nombre dé una
+    IP de casa serviría para llamar a otros equipos. El que no resuelve se quita: tampoco funcionaría."""
+    async def vale(t: str) -> bool:
+        try:
+            host = urlsplit(t).hostname or ""
+            if ip_publica(host):
+                return True
+            ips = await asyncio.wait_for((resolver or _direcciones)(host), DNS_WAIT)
+        except (OSError, ValueError):  # TimeoutError es OSError; UnicodeError, ValueError
+            return False
+        return bool(ips) and all(ip_publica(ip) for ip in ips)
+
+    return [t for t, ok in zip(trackers, await asyncio.gather(*map(vale, trackers))) if ok]
+
+
 async def anadir(qbit, opts: dict, x: dict, parar: bool = False) -> dict:
     """Añade una opción guardada. DownloadsError si qBittorrent no la acepta."""
     o, t = x["opcion"], x["titulo"]
     ruta = carpeta(opts, t, None if o["pack"] == "varias" else x["temporada"], bool(x.get("anime")), bool(x.get("aparte")))
-    await qbit.add_magnet(make_magnet(o["hash"], o["nombre"], o["trackers"]), opts["categoria"], ruta, **({"parar": True} if parar else {}))
+    trackers = await publicos(o["trackers"])
+    await qbit.add_magnet(make_magnet(o["hash"], o["nombre"], trackers), opts["categoria"], ruta, **({"parar": True} if parar else {}))
     return {"ok": True, "nombre": o["nombre"], "carpeta": ruta}
 
 
