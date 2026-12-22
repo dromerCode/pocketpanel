@@ -26,3 +26,13 @@ def test_old_sites_urls_are_migrated_on_start(tmp_path):
     make(tmp_path, "modules:\n  sites: {enabled: true, urls: ['https://a.example.com'], interval: 10}\n")
     data = json.loads((tmp_path / "data" / "webs.json").read_text())
     assert data == {"extra": ["https://a.example.com"], "interval": 10, "cert_warn_days": 14}
+
+
+def test_webs_finds_module_account(tmp_path):
+    c, _, _ = make(tmp_path)
+
+    async def source():
+        return {"email": "test@example.com", "password": "test"}
+
+    c.app.state.ctx.npm.sources.append(source)
+    assert c.get("/api/webs").json()["npm"] is True

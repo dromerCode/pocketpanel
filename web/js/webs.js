@@ -14,7 +14,7 @@ let settings = null;
 
 function siteRow(s) {
   const cert = s.cert_days == null ? "" : `🔒 ${s.cert_days} d`;
-  const certCls = s.cert_days == null ? "" : s.cert_days < 0 || s.cert_days <= 3 ? "cert-bad" : s.cert_days <= 14 ? "cert-warn" : "";
+  const certCls = s.cert_days == null ? "" : s.cert_days <= 3 ? "cert-bad" : s.cert_days <= settings.cert_warn_days ? "cert-warn" : "";
   return el("li", { title: s.source === "npm" ? "De Nginx Proxy Manager" : "Web extra" },
     el("i", { class: `dot ${s.ok === false ? "off" : ""}`, style: s.ok == null ? "background:var(--muted)" : null }),
     el("a", { class: "site-name", href: s.url, target: "_blank", rel: "noopener" }, s.name,

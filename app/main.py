@@ -85,7 +85,7 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
 
     async def npm_urls():
         """Los dominios de los hosts activos de NPM, si el panel tiene la cuenta."""
-        if not ctx.npm.saved():
+        if not await ctx.npm.get():
             return []
         npm, token = await ctx.npm.session()
         return npm_hosts_urls(await npm._req("GET", "/nginx/proxy-hosts", token))
@@ -224,19 +224,19 @@ def create_app(cfg: Config, restart=None, deps=None) -> FastAPI:
     async def tailscale():
         return await tailscale_now.get()
 
-    def webs_state():
-        return {"sites": ctx.webs.view(), "settings": ctx.webs.settings, "npm": bool(ctx.npm.saved())}
+    async def webs_state():
+        return {"sites": ctx.webs.view(), "settings": ctx.webs.settings, "npm": bool(await ctx.npm.get())}
 
     @app.get("/api/webs", dependencies=authed)
     @key_scope(CORE)
     async def webs():
-        return webs_state()
+        return await webs_state()
 
     @app.post("/api/webs/check", dependencies=authed)
     async def webs_check():
         for body, url in await ctx.webs.check_all():
             await ctx.push.send(cfg.name, body, url)
-        return webs_state()
+        return await webs_state()
 
     @app.put("/api/webs/settings", dependencies=authed)
     async def webs_settings(request: Request):

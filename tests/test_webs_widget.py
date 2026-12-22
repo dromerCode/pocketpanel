@@ -65,6 +65,15 @@ test("con webs, filas con su origen y el certificado", async () => {
   assert.match(row, /🔒 9 d/);
 });
 
+test("el aviso sigue el umbral elegido", async () => {
+  for (const days of [8, 20]) {
+    answer({ sites: [{ cert_days: days + 1 }, { cert_days: days }], settings: { ...settings, cert_warn_days: days } });
+    await loadWebs();
+    assert.doesNotMatch(JSON.stringify(list.items[0]), /cert-warn/);
+    assert.match(JSON.stringify(list.items[1]), /cert-warn/);
+  }
+});
+
 test("oculto no pide nada", async () => {
   w.hidden = true;
   await loadWebs();
