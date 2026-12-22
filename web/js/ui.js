@@ -3,7 +3,9 @@ import { api } from "./api.js";
 // Hoja lateral/inferior genérica (#usheet): fichas y formularios
 const $ = (id) => document.getElementById(id);
 
+let releaseFocus;
 export function openSheet(title, sub, ...body) {
+  releaseFocus?.();
   $("us-title").textContent = title;
   $("us-sub").textContent = sub || "";
   $("us-body").replaceChildren(...body.filter((x) => x != null));
@@ -12,6 +14,32 @@ export function openSheet(title, sub, ...body) {
 
 export function closeSheet() {
   $("usheet").hidden = true;
+  releaseFocus?.();
+}
+
+/** Para las fichas que se usan como diálogo, también en escritorio. */
+export function focusSheet(returnTo) {
+  const sheet = $("usheet");
+  const keydown = (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeSheet();
+    }
+    if (e.key !== "Tab") return;
+    const controls = sheet.querySelectorAll("button:enabled, a[href], input:enabled, select:enabled, textarea:enabled");
+    const first = controls[0], last = controls[controls.length - 1];
+    if (document.activeElement === (e.shiftKey ? first : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  };
+  sheet.addEventListener("keydown", keydown);
+  releaseFocus = () => {
+    sheet.removeEventListener("keydown", keydown);
+    releaseFocus = null;
+    returnTo();
+  };
+  $("us-close").focus();
 }
 
 let wired = false;

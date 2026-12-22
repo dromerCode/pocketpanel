@@ -2,7 +2,7 @@
 // de certificados. Las protecciones de verdad están en el servidor: aquí solo se quita lo que allí se rechazaría.
 import { api, el, toast } from "/js/api.js";
 import { renderChecks, switchInput } from "/js/modules.js";
-import { closeSheet, initSheet, openSheet } from "/js/ui.js";
+import { closeSheet, focusSheet, initSheet, openSheet } from "/js/ui.js";
 import { certCls, daysText, usable } from "./certs.js";
 
 const $ = (id) => document.getElementById(id);
@@ -40,13 +40,16 @@ function certBadge(h) {
 
 function hostRow(h) {
   const sw = switchInput(h.enabled);
+  sw.input.id = `dom-switch-${h.id}`;
   sw.input.disabled = isPanel(h);
   sw.input.title = isPanel(h) ? PANEL : h.enabled ? "Activo: toca para apagarlo" : "Apagado: toca para activarlo";
   sw.input.setAttribute("aria-label", `${h.domains[0]} activo`);
   sw.input.onchange = async () => {
+    const focused = document.activeElement === sw.input;
     sw.input.disabled = true;
     const ok = await run(`hosts/${h.id}/${sw.input.checked ? "enable" : "disable"}`, { method: "POST" });
     if (!ok) { sw.input.checked = h.enabled; sw.input.disabled = false; }
+    if (focused && document.activeElement === document.body) $(sw.input.id)?.focus();
   };
   return el("li", { class: h.enabled ? "" : "off" },
     el("button", { class: "dom-main", type: "button", title: h.domains.join(", "), onclick: () => hostSheet(h) },
@@ -67,6 +70,17 @@ function suggestBox() {
 
 const RESULT = { ok: ["Todo bien", "ok"], warn: ["Funciona, con pegas", "warn"], bad: ["No va", "bad"] };
 
+function domainSheet(...args) {
+  const opener = document.activeElement;
+  initSheet();
+  openSheet(...args);
+  $("usheet").classList.add("dom-sheet");
+  focusSheet(() => {
+    $("usheet").classList.remove("dom-sheet");
+    (opener.isConnected && !opener.disabled ? opener : $("dom-new")).focus();
+  });
+}
+
 function resultCard(r) {
   const list = el("div", {});
   renderChecks(list, r.steps.map((s) => ({ ok: s.state === "ok", level: s.state, label: s.name, detail: s.detail })));
@@ -76,11 +90,10 @@ function resultCard(r) {
 
 async function checkAll() {
   const btn = $("dom-check-all");
-  btn.disabled = true;
   const out = el("div", { class: "dom-check", "aria-live": "polite" },
     el("p", { class: "muted small" }, "Comprobando desde el servidor…"));
-  initSheet();
-  openSheet("Comprobar todos", "DNS, certificado y web de cada dominio activo", out);
+  domainSheet("Comprobar todos", "DNS, certificado y web de cada dominio activo", out);
+  btn.disabled = true;
   try {
     const { results, disabled } = await api("/api/dominios/check");
     const count = (state) => results.filter((r) => r.state === state).length;
@@ -100,7 +113,8 @@ function checkBox(h) {
   const out = el("div", { class: "dom-check", "aria-live": "polite" });
   const go = el("button", { class: "btn", type: "button", disabled: !h.enabled, title: h.enabled ? null : "Actívalo para comprobarlo",
     onclick: async () => {
-      go.disabled = true;
+      if (go.hasAttribute("aria-busy")) return;
+      go.setAttribute("aria-busy", "true");
       out.replaceChildren(el("p", { class: "muted small" }, "Comprobando desde el servidor…"));
       try {
         const results = await api(`/api/dominios/hosts/${h.id}/check`);
@@ -108,7 +122,7 @@ function checkBox(h) {
       } catch (e) {
         out.replaceChildren(el("p", { class: "form-error" }, e.message));
       } finally {
-        go.disabled = false;
+        go.removeAttribute("aria-busy");
       }
     } }, "Comprobar");
   const url = `${h.cert_id ? "https" : "http"}://${h.domains[0]}`;
@@ -119,8 +133,7 @@ function checkBox(h) {
 function hostSheet(h) {
   const panel = isPanel(h);
   const why = panel ? PANEL : h.managed ? null : FOREIGN;
-  initSheet();
-  openSheet(h.domains[0], `→ ${h.forward}`, ...checkBox(h),
+  domainSheet(h.domains[0], `→ ${h.forward}`, ...checkBox(h),
     why ? el("p", { class: "dom-note" }, why) : hostForm(h),
     panel ? null : el("button", { class: "btn", type: "button", onclick: async (e) => {
       if (!confirm(`¿Borrar ${h.domains.join(", ")} de NPM? Dejará de verse desde fuera.`)) return;
@@ -129,8 +142,7 @@ function hostSheet(h) {
 }
 
 function newSheet(forward = "") {
-  initSheet();
-  openSheet("Nuevo dominio", "En Nginx Proxy Manager", hostForm(null, forward));
+  domainSheet("Nuevo dominio", "En Nginx Proxy Manager", hostForm(null, forward));
 }
 
 function hostForm(h, forward = "") {
@@ -175,12 +187,12 @@ function certRow(c) {
   const users = c.used_by.map((id) => st.hosts.find((h) => h.id === id)?.domains[0] || `#${id}`);
   const acts = [];
   if (users.length && c.provider === "letsencrypt") {  // los subidos a mano no los puede renovar NPM
-    acts.push(el("button", { class: "btn btn-sm", type: "button", onclick: async (e) => {
+    acts.push(el("button", { class: "btn btn-sm", type: "button", "aria-label": `Renovar certificado ${c.name}`, onclick: async (e) => {
       if (await run(`certs/${c.id}/renew`, { method: "POST" }, e.currentTarget, "Renovando…")) toast("Certificado renovado");
     } }, "Renovar"));
   }
   if (!users.length) {
-    acts.push(el("button", { class: "btn btn-sm", type: "button", onclick: (e) => {
+    acts.push(el("button", { class: "btn btn-sm", type: "button", "aria-label": `Borrar certificado ${c.name}`, onclick: (e) => {
       if (confirm(`¿Borrar el certificado ${c.name} de NPM?`)) run(`certs/${c.id}`, { method: "DELETE" }, e.currentTarget);
     } }, "Borrar"));
   }
@@ -234,7 +246,10 @@ export function init() {
   for (const b of $("dom-tabs").children) {
     b.onclick = () => {
       $("dom-cols").dataset.pane = b.dataset.pane;
-      for (const x of $("dom-tabs").children) x.classList.toggle("active", x === b);
+      for (const x of $("dom-tabs").children) {
+        x.classList.toggle("active", x === b);
+        x.setAttribute("aria-pressed", String(x === b));
+      }
     };
   }
   $("dom-check-all").onclick = checkAll;

@@ -13,7 +13,7 @@ import { init, show, leave } from "./dominios.js";
 
 const nodes = {};
 globalThis.document = { getElementById: id => nodes[id] ??= {
-  children: [], replaceChildren(...items) { this.items = items; }
+  classList: { add() {} }, children: [], replaceChildren(...items) { this.items = items; }
 } };
 globalThis.request = async () => ({ connected: false });
 await show();
@@ -96,6 +96,7 @@ export function switchInput(checked) {
 }
 """)
     (tmp_path / "ui.js").write_text("""
+export const focusSheet = () => {};
 export const initSheet = () => {};
 export const openSheet = (...args) => { globalThis.sheet = args; };
 export const closeSheet = () => { globalThis.sheet = null; };
