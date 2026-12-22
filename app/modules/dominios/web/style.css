@@ -4,6 +4,7 @@
 .dom-list > li { display: flex; align-items: center; gap: 10px; min-height: 60px; border-bottom: 1px solid var(--line); }
 .dom-list > li:last-child { border-bottom: 0; }
 .dom-list .badge, .dom-list .btn { flex: none; white-space: nowrap; }
+.dom-list .switch input:disabled + span { opacity: .45; }
 .dom-main { flex: 1; min-width: 0; display: grid; gap: 2px; padding: 9px 0; text-align: left; }
 button.dom-main { background: none; border: 0; cursor: pointer; }
 button.dom-main:hover .dom-name { color: var(--accent); }

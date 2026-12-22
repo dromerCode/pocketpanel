@@ -171,6 +171,8 @@ a { color: inherit; }
 .sites { list-style: none; margin: 0; padding: 4px 14px; display: block; }
 .sites li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .sites li:last-child { border-bottom: 0; }
+.sites li.muted { display: block; }  /* un mensaje, no una web */
+#webs-edit { margin-left: auto; }
 .sites .site-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sites .site-src { margin-left: 6px; font: 10px var(--mono); color: var(--muted); text-transform: uppercase; }
 .sites .site-meta { font: 12px var(--mono); color: var(--muted); text-align: right; }

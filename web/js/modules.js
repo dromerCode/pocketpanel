@@ -339,4 +339,5 @@ export async function openModuleSettings(name) {
 
 export function hide() {
   clearTimeout(pollTimer);
+  closeSheet(true);  // al volver atrás, que no se quede encima de la otra pantalla
 }

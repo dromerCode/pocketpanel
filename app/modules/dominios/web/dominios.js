@@ -150,7 +150,7 @@ function hostForm(h, forward = "") {
 function certRow(c) {
   const users = c.used_by.map((id) => st.hosts.find((h) => h.id === id)?.domains[0] || `#${id}`);
   const acts = [];
-  if (c.provider === "letsencrypt") {  // los subidos a mano no los puede renovar NPM
+  if (users.length && c.provider === "letsencrypt") {  // los subidos a mano no los puede renovar NPM
     acts.push(el("button", { class: "btn btn-sm", type: "button", onclick: async (e) => {
       if (await run(`certs/${c.id}/renew`, { method: "POST" }, e.currentTarget, "Renovando…")) toast("Certificado renovado");
     } }, "Renovar"));
