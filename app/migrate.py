@@ -1,8 +1,10 @@
 """Cambios de formato de config.yml: se hacen una vez, al arrancar. Reescriben el fichero conservando comentarios y dejan una
-copia en <config>.bak-<qué>, o en la carpeta de datos si la del config no se puede escribir (en Docker config.yml va
-montado suelto). Si no se puede escribir, el cambio vale solo en memoria y se vuelve a intentar en el próximo arranque."""
+copia en <config>.bak-<qué>, o en la carpeta de datos si la del config no se puede escribir o config.yml va montado suelto
+(como en Docker: lo que se deje a su lado es del contenedor y se pierde al recrearlo). Si no se puede escribir, el cambio
+vale solo en memoria y se vuelve a intentar en el próximo arranque."""
 import io
 import logging
+import os
 from pathlib import Path
 
 log = logging.getLogger("pocketpanel.config")
@@ -19,10 +21,13 @@ def rewrite(path: Path, data_dir: str, what: str, change) -> None:
     buf = io.StringIO()
     y.dump(data, buf)
     bak = Path(f"{path}.bak-{what}")
+    other = Path(data_dir) / bak.name
+    if os.path.ismount(path):
+        bak, other = other, bak
     try:
         bak.write_text(text)
     except OSError:
-        bak = Path(data_dir) / bak.name
+        bak = other
         bak.write_text(text)
     bak.chmod(path.stat().st_mode & 0o777)  # la copia no la lee nadie que no pudiera leer el original
     with open(path, "w") as fh:  # in situ: suele ser un bind mount de un fichero

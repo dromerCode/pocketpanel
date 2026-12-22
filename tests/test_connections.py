@@ -91,6 +91,15 @@ def test_readonly_config_still_starts(tmp_path, monkeypatch):
     assert c.conn("qbittorrent")["url"] == "http://127.0.0.1:8080" and (tmp_path / "config.yml").read_text() == OLD
 
 
+def test_the_copy_survives_recreating_the_container(tmp_path, monkeypatch):
+    """Con config.yml montado suelto, lo que se deje a su lado se pierde con el contenedor: la copia va a data/."""
+    (tmp_path / "data").mkdir()
+    monkeypatch.setattr("app.migrate.os.path.ismount", lambda p: str(p).endswith("config.yml"))
+    load(tmp_path, OLD)
+    assert (tmp_path / "data" / "config.yml.bak-conexiones").read_text() == OLD
+    assert not (tmp_path / "config.yml.bak-conexiones").exists()
+
+
 def test_new_installs_have_nothing_to_move(tmp_path):
     load(tmp_path, "name: x\nmodules:\n  terminal: {enabled: true}\n")
     assert hidden(tmp_path) == {} and not (tmp_path / "config.yml.bak-conexiones").exists()
