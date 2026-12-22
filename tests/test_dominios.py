@@ -82,6 +82,19 @@ def test_without_account(client):
     assert r == {"connected": False, "hosts": [], "certs": [], "suggestions": [], "panel_port": 9300}
 
 
+def test_one_host_list_per_refresh(client, fake):
+    paths = []
+    handler = fake.handler
+
+    def record(req):
+        paths.append(req.url.path)
+        return handler(req)
+
+    fake.handler = record
+    connect(client)
+    assert sum(p.endswith("/proxy-hosts") for p in paths) == 1
+
+
 def test_lists(client, ctx):
     r = connect(client).json()
     assert r["connected"] is True

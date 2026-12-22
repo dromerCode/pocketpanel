@@ -214,14 +214,13 @@ class NPM:
                  "websockets": bool(h.get("allow_websocket_upgrade")), "managed": is_managed(h)}
                 for h in await self._req("GET", "/nginx/proxy-hosts", token) or []]
 
-    async def certs(self, token: str) -> list[dict]:
-        hosts = await self._req("GET", "/nginx/proxy-hosts", token) or []
+    async def certs(self, token: str, hosts: list[dict]) -> list[dict]:
         out = []
         for c in await self._req("GET", "/nginx/certificates", token) or []:
             out.append({"id": c["id"], "name": c.get("nice_name") or ", ".join(c.get("domain_names") or []),
                         "domains": list(c.get("domain_names") or []), "provider": c.get("provider"),
                         "expires": str(c.get("expires_on") or "")[:10], "days": _days(c.get("expires_on")),
-                        "used_by": [h["id"] for h in hosts if (h.get("certificate_id") or 0) == c["id"]]})
+                        "used_by": [h["id"] for h in hosts if h["cert_id"] == c["id"]]})
         out.sort(key=lambda c: (c["days"] is None, c["days"] or 0))
         return out
 

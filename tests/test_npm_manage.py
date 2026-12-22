@@ -43,7 +43,7 @@ async def test_hosts_and_certs_lists():
                         "cert_id": 3, "enabled": True, "websockets": False, "managed": False}
     assert hosts[1]["managed"] and hosts[1]["domains"] == ["a.example.com", "b.example.com"]
     fake.certs[2]["expires_on"] = "?"
-    certs = {c["id"]: c for c in await npm.certs(tok)}
+    certs = {c["id"]: c for c in await npm.certs(tok, hosts)}
     assert list(certs) == [4, 3, 5] and certs[5]["days"] is None
     assert certs[3]["used_by"] == [2] and certs[3]["days"] > 1000
     assert certs[4]["days"] < 0 and certs[4]["used_by"] == []

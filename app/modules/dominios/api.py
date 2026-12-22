@@ -52,7 +52,7 @@ def setup(ctx) -> APIRouter:
             return {"connected": False, "hosts": [], "certs": [], "suggestions": [], "panel_port": port}
         npm, tok = await ctx.npm.session()
         hosts = await npm.hosts(tok)
-        certs = await npm.certs(tok)
+        certs = await npm.certs(tok, hosts)
         try:
             containers = await ctx.docker.containers()
         except Exception as e:  # noqa: BLE001  (sin Docker no hay sugerencias, lo demás sí)
