@@ -168,6 +168,7 @@ def test_invalid_saved_account(client, fake):
     fake.handler = lambda req: httpx.Response(401)
     for r in (client.get("/api/dominios"), client.delete("/api/dominios/hosts/7")):
         assert r.status_code == 400 and "cuenta de NPM" in r.json()["detail"]
+        assert "Conexiones" in r.json()["detail"]  # ahí se cambia, desde cualquier módulo
 
 
 def test_unmanaged_toggle(client):

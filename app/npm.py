@@ -439,5 +439,5 @@ class NPMAccount:
         except NPMError as e:
             if "correo y contraseña" in str(e):
                 raise NPMError("la cuenta de NPM guardada ya no vale (¿cambiaste la contraseña?): "
-                               "pulsa «Usar otra cuenta» y ponla de nuevo") from None
+                               "ponla de nuevo en Ajustes generales → Conexiones") from None
             raise
