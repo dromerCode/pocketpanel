@@ -30,7 +30,7 @@ const { loadWebs, initWebs } = await import("./webs.js");
 
 let w, list, check, edit, calls, last, log;
 const answer = (t) => { globalThis.apiCall = async (path, opts) => { calls++; last = [path, opts]; log.push(last); return t; }; };
-const settings = { extra: [], interval: 5, cert_warn_days: 14 };
+const settings = { extra: [], interval: 5, cert_warn_days: 14, strict_http: true };
 
 beforeEach(() => {
   calls = 0;
@@ -77,12 +77,13 @@ test("el aviso sigue el umbral elegido", async () => {
 test("el código se ve, cuente como caída o no", async () => {
   const site = { url: "https://a.example.com", name: "a.example.com" };
   answer({ sites: [{ ...site, ok: true, status: 404 }, { ...site, ok: false, status: 503, error: "HTTP 503" },
-                   { ...site, ok: true, status: 200 }], settings });
+                   { ...site, ok: true, status: 200 }, { ...site, ok: false, status: 401, error: "HTTP 401" }], settings });
   await loadWebs();
-  const [answers, down, fine] = list.items.map((x) => JSON.stringify(x));
+  const [answers, down, fine, strict] = list.items.map((x) => JSON.stringify(x));
   assert.match(answers, /site-note.*Responde con 404/);
   assert.doesNotMatch(answers, /site-err|dot off/);
   assert.match(down, /site-err.*HTTP 503/);
+  assert.match(strict, /site-err.*HTTP 401.*requiere autenticación/);
   assert.doesNotMatch(fine, /site-note|site-err/);
 });
 

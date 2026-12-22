@@ -159,7 +159,8 @@ def test_settings_defaults_and_validation(tmp_path):
     for bad in ({"extra": ["ftp://x"]}, {"extra": ["https://"]}, {"interval": 0}, {"interval": 1441},
                 {"cert_warn_days": 0}, {"cert_warn_days": 91}, {"extra": ["https://a.example.com"] * 101},
                 {"interval": True}, [], {"extra": ["https://["]}, {"extra": ["https://a.example.com:abc"]},
-                {"muted": "https://a.example.com"}, {"muted": [1]}, {"muted": [str(i) for i in range(501)]}):
+                {"muted": "https://a.example.com"}, {"muted": [1]}, {"muted": [str(i) for i in range(501)]},
+                {"strict_http": 1}):
         with pytest.raises(WebsError):
             save_webs(tmp_path, bad)
     assert load_webs(tmp_path) == ok
@@ -331,6 +332,14 @@ async def test_codes_that_mean_it_answers(tmp_path, code):
         assert await m.check_all() == []
     row = m.view()[0]
     assert row["ok"] is True and row["status"] == code and row["error"] is None
+    m.set_settings({"strict_http": True})
+    assert load_webs(tmp_path)["strict_http"] is True
+    assert m.view()[0]["ok"] is False                      # se ve al momento, sin esperar a la siguiente vuelta
+    assert await m.check_all() == []
+    assert await m.check_all() == [(f"a.example.com no responde (HTTP {code})", "/#status")]
+    m.set_settings({"strict_http": False})
+    assert m.view()[0]["ok"] is True
+    assert await m.check_all() == []                       # cambiar la regla no es una recuperación
 
 
 @pytest.mark.parametrize("code", [400, 410, 429, 500, 502, 503, 504])
@@ -353,10 +362,10 @@ def test_old_file_loads_without_losing_anything_and_is_not_rewritten(tmp_path, c
     f = tmp_path / "webs.json"
     f.write_text(raw)
     m = SiteMonitor(str(tmp_path), None)
-    assert m.settings == {"extra": [A], "interval": 10, "cert_warn_days": 7, "muted": []}
+    assert m.settings == {"extra": [A], "interval": 10, "cert_warn_days": 7, "muted": [], "strict_http": False}
     assert f.read_text() == raw and not caplog.records
     m.set_muted(A, True)
-    assert json.loads(f.read_text()) == {**json.loads(raw), "muted": [A]}
+    assert json.loads(f.read_text()) == {**json.loads(raw), "muted": [A], "strict_http": False}
 
 
 def test_a_bad_value_does_not_lose_the_others(tmp_path, caplog):

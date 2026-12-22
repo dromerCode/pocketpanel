@@ -41,7 +41,7 @@ function siteRow(s) {
       el("span", { class: "site-src" }, s.source === "npm" ? "NPM" : "extra")),
     el("span", { class: "site-meta" }, s.ms != null ? `${s.ms} ms ` : "", el("span", { class: certCls }, cert)),
     bell(s),
-    s.ok === false ? el("span", { class: "site-err" }, s.error)
+    s.ok === false ? el("span", { class: "site-err" }, s.error, CODES[s.status] ? `: ${CODES[s.status]}` : "")
       : s.status >= 400 ? el("span", { class: "site-note" }, `Responde con ${s.status}: ${CODES[s.status] || "error"}`) : null);
 }
 
@@ -63,16 +63,19 @@ export async function loadWebs(fresh = false) {
 }
 
 function openSettings() {
-  const s = settings || { extra: [], interval: 5, cert_warn_days: 14 };
+  const s = settings || { extra: [], interval: 5, cert_warn_days: 14, strict_http: false };
   const f = {
     extra: field({ type: "list", label: "Webs extra (una por línea)" }, s.extra),
     interval: field({ type: "int", label: "Comprobar cada (minutos)" }, s.interval),
     cert_warn_days: field({ type: "int", label: "Avisar si al certificado le quedan (días)" }, s.cert_warn_days),
+    strict_http: field({ type: "bool", label: "Contar 401, 403 y 404 como caída",
+      help: "Apagado, una web que pide contraseña o no tiene portada cuenta como que responde" }, s.strict_http),
   };
   const save = async () => {
     try {
       paint(await api("/api/webs/settings", { method: "PUT",
-        body: { extra: f.extra.get(), interval: Number(f.interval.get()), cert_warn_days: Number(f.cert_warn_days.get()) } }));
+        body: { extra: f.extra.get(), interval: Number(f.interval.get()), cert_warn_days: Number(f.cert_warn_days.get()),
+          strict_http: f.strict_http.get() } }));
       toast("Guardado");
       closeSheet();
       loadWebs(true);
