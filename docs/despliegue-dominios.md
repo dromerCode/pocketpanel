@@ -1,0 +1,69 @@
+# Despliegue de Dominios y Webs
+
+Lista para una futura publicación autorizada. Los comandos presuponen el directorio
+de la instalación y el servicio `pocketpanel` de `docker-compose.yml`.
+
+## 1. Revisar antes de fusionar
+
+- [ ] Comparar la rama candidata completa con la principal actual mediante
+  `git diff --stat <principal>...<candidata>` y revisar el diff completo.
+  La propuesta incluye Dominios (API, vista y comprobaciones), el cliente NPM
+  compartido con Archivos y Clientes, Conexiones, las fichas del panel, Webs
+  en Estado, configuración, documentación y pruebas.
+- [ ] Resolver y registrar las tres decisiones abiertas antes de aprobar la versión.
+  - ¿Cómo se migran las webs de `sites` y sus avisos push? La rama retira ese módulo.
+    Al arrancar, si existe configuración antigua y falta `data/webs.json`, intenta
+    importar las URL y ajustes. Esto ocurre incluso con Dominios desactivado.
+  - ¿Puede renovar certificados una clave de agente con escritura en Dominios?
+    Actualmente sí.
+  - ¿Debe bastar la coincidencia del puerto de destino para proteger un host?
+    Actualmente basta, además de la protección por nombres de `PANEL_ALLOWED_HOSTS`.
+- [ ] Incorporar las decisiones y probar la integración en un entorno aislado con
+  datos ficticios. Ejecutar `python -m pytest -q -rs` con Node, Playwright, Chromium
+  y SQLite disponibles. Revisar omisiones y fallos antes de fusionar.
+- [ ] Fusionar únicamente la revisión aprobada. Registrar el commit resultante y
+  volver a verificarlo antes de llevarlo a la instalación.
+
+## 2. Preparar y actualizar
+
+- [ ] Confirmar un acceso independiente del proxy. Anotar el commit anterior y
+  el identificador de imagen con `docker inspect --format '{{.Image}}' pocketpanel`.
+  Etiquetar esa imagen con `docker image tag <id-anterior> pocketpanel:antes-dominios`.
+  Conservarla hasta cerrar la revisión.
+- [ ] Acordar una ventana sin cambios. Obtener una copia consistente y privada de
+  la configuración y los volúmenes persistentes del panel, y una copia independiente
+  de la base de datos y los certificados de NPM. Comprobar que se pueden restaurar.
+  No adjuntar secretos, copias ni registros sin depurar al repositorio.
+- [ ] Con el código del commit aprobado y la configuración local conservada, ejecutar
+  `docker compose config --quiet`, después `docker compose build pocketpanel` y
+  finalmente `docker compose up -d --no-deps --no-build --force-recreate pocketpanel`.
+  Si falla un paso, detener la actualización y comprobar qué versión sigue activa.
+
+## 3. Verificar tras el arranque
+
+- [ ] Revisar `docker compose ps pocketpanel` y los registros recientes en privado.
+  Confirmar el inicio de sesión por la ruta habitual y por el acceso independiente.
+- [ ] Comprobar Webs antes de activar Dominios. Comparar URL, intervalos, umbral
+  de caducidad y avisos con lo aprobado. Revisar omisiones o duplicados.
+- [ ] Activar Dominios desde Módulos si corresponde. Comprobar la cuenta en
+  Ajustes generales → Conexiones. Confirmar que Archivos y Clientes siguen funcionando.
+  Cambiar la dirección de NPM requiere volver a escribir la contraseña.
+- [ ] Comparar los hosts, alias, certificados y usos con NPM. Revisar los controles
+  protegidos y los permisos de agentes. Probar una comprobación individual y
+  «Comprobar todos» con destinos conocidos. Confirmar que omite los apagados.
+- [ ] Verificar a 390 px y con teclado. Reservar creación, edición, activación,
+  borrado y renovación para el entorno de pruebas con recursos desechables.
+
+## 4. Revertir si falla el acceso, la integridad o los permisos
+
+- [ ] Suspender los cambios y detener el servicio con `docker compose stop pocketpanel`.
+  Conservar el estado actual por separado para poder recuperar cambios posteriores.
+- [ ] Recuperar el código y la configuración de la versión anterior. Comparar los
+  datos persistentes con la copia previa y restaurar solo lo necesario con el panel
+  detenido. Revisar especialmente `config.yml` y `data/webs.json`.
+- [ ] Ejecutar `docker image tag pocketpanel:antes-dominios pocketpanel:local` y
+  `docker compose up -d --no-deps --no-build --force-recreate pocketpanel`.
+  Verificar que el identificador coincide con el anterior.
+- [ ] La reversión del panel deja intactos los cambios hechos en NPM.
+  Reconciliar los hosts y certificados afectados con la copia independiente antes
+  de reabrir el acceso. Volver a comprobar inicio de sesión, rutas, webs y avisos.
