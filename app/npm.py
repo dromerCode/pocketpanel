@@ -45,6 +45,10 @@ def npm_hint(containers: list) -> dict | None:
     return None
 
 
+def protected_domain(domains, protected) -> bool:
+    return any(d.strip().lower().rstrip(".") in protected for d in domains)
+
+
 def domain_of(v) -> str:
     d = str(v or "").strip().lower().removeprefix("https://").removeprefix("http://").rstrip("/")
     if not DOMAIN_RE.fullmatch(d):
@@ -257,12 +261,14 @@ class NPM:
         raise NPMError("elige un certificado")
 
     @staticmethod
-    def _protect(h: dict, protect_ports) -> None:
-        if h.get("forward_port") in protect_ports:
+    def _protect(h: dict, protect_ports, protect_domains) -> None:
+        if h.get("forward_port") in protect_ports or protected_domain(h.get("domain_names") or [], protect_domains):
             raise NPMError("ese host lleva al propio panel: no se cambia desde aquí")
 
-    async def create(self, token: str, domains, forward, cert, websockets: bool = False) -> dict:
+    async def create(self, token: str, domains, forward, cert, websockets: bool = False, protect_domains=()) -> dict:
         domains = self._domains(domains)
+        if protected_domain(domains, protect_domains):
+            raise NPMError("ese dominio está reservado para el panel")
         scheme, fhost, fport = parse_forward(forward)
         if cert != "new" and not (isinstance(cert, int) and not isinstance(cert, bool) and cert >= 0):
             raise NPMError("elige un certificado")
@@ -276,12 +282,14 @@ class NPM:
             "meta": {}, "locations": []})
 
     async def update(self, token: str, host_id: int, domains, forward, cert, websockets: bool = False,
-                     protect_ports=()) -> dict:
+                     protect_ports=(), protect_domains=()) -> dict:
         h = await self._raw_host(token, host_id)
-        self._protect(h, protect_ports)
+        self._protect(h, protect_ports, protect_domains)
         if not is_managed(h):
             raise NPMError("ese host tiene opciones que el panel no toca: cámbialo en NPM")
         domains = self._domains(domains)
+        if protected_domain(domains, protect_domains):
+            raise NPMError("ese dominio está reservado para el panel")
         scheme, fhost, fport = parse_forward(forward)
         if cert != "new" and not (isinstance(cert, int) and not isinstance(cert, bool) and cert >= 0):
             raise NPMError("elige un certificado")
@@ -293,18 +301,18 @@ class NPM:
             body["ssl_forced"] = cert_id > 0
         return await self._req("PUT", f"/nginx/proxy-hosts/{h['id']}", token, body=body)
 
-    async def toggle(self, token: str, host_id: int, on: bool, protect_ports=()) -> None:
+    async def toggle(self, token: str, host_id: int, on: bool, protect_ports=(), protect_domains=()) -> None:
         h = await self._raw_host(token, host_id)
-        self._protect(h, protect_ports)
+        self._protect(h, protect_ports, protect_domains)
         try:
             await self._req("POST", f"/nginx/proxy-hosts/{h['id']}/{'enable' if on else 'disable'}", token)
         except NPMError as e:
             if "already" not in str(e):
                 raise
 
-    async def delete(self, token: str, host_id: int, protect_ports=()) -> None:
+    async def delete(self, token: str, host_id: int, protect_ports=(), protect_domains=()) -> None:
         h = await self._raw_host(token, host_id)
-        self._protect(h, protect_ports)
+        self._protect(h, protect_ports, protect_domains)
         await self._req("DELETE", f"/nginx/proxy-hosts/{h['id']}", token)
 
     async def renew(self, token: str, cert_id: int) -> None:

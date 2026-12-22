@@ -56,7 +56,7 @@ class Docker:
 def ctx(tmp_path, fake):
     npm = NPMAccount(str(tmp_path))
     npm.make = lambda api: NPM(api, httpx.AsyncClient(transport=httpx.MockTransport(lambda r: fake.handler(r))))
-    return SimpleNamespace(npm=npm, docker=Docker(), key_notes={}, cfg=SimpleNamespace(panel_port=9300))
+    return SimpleNamespace(npm=npm, docker=Docker(), key_notes={}, cfg=SimpleNamespace(panel_port=9300, allowed_hosts="PANEL.example.com.; reserved.example.com"))
 
 
 @pytest.fixture
@@ -346,3 +346,17 @@ def test_which_certificates_are_offered(tmp_path):
     (tmp_path / "t.mjs").write_text(CERTS_JS)
     r = subprocess.run(["node", "t.mjs"], cwd=tmp_path, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+def test_reserved_domains(client, fake):
+    fake.hosts[1]["domain_names"].append("Panel.example.com")
+    assert connect(client).json()["hosts"][1]["protected"]
+    path = "/api/dominios/hosts"
+    body = {"domains": ["other.example.com"], "forward": "http://192.0.2.9:80"}
+    assert client.put(path + "/7", json=body).status_code == 400
+    assert client.post(path + "/7/disable").status_code == 400
+    assert client.delete(path + "/7").status_code == 400
+    fake.hosts[1]["domain_names"].pop()
+    body["domains"].append("https://Reserved.example.com/")
+    assert client.put(path + "/7", json=body).status_code == 400
+    assert client.post(path, json=body).status_code == 400

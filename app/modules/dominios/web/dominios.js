@@ -10,7 +10,7 @@ const PANEL = "Lleva al propio panel: no se cambia desde aquí, para no quedarte
 const FOREIGN = "Tiene opciones que el panel no toca (acceso, rutas, comodines o configuración propia): cámbialo en NPM.";
 let st = null;
 
-const isPanel = (h) => h.port === st.panel_port;
+const isPanel = (h) => h.protected || h.port === st.panel_port;
 const splitDomains = (v) => v.toLowerCase().split(/[\s,]+/).filter(Boolean);
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 

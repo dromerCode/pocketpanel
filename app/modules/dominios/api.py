@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from ... import auth
 from ...apikeys import panel_only
 from ...core import json_body
-from ...npm import NPMError
+from ...guard import parse_hosts
+from ...npm import NPMError, protected_domain
 from .check import check_host
 from .suggest import suggestions
 
@@ -31,7 +32,8 @@ def _host_body(b) -> dict:
 def setup(ctx) -> APIRouter:
     r = APIRouter(prefix="/api/dominios", dependencies=[Depends(auth.require_auth)])
     port = ctx.cfg.panel_port
-    protect = (port,)
+    reserved = parse_hosts(ctx.cfg.allowed_hosts)
+    protect = {"protect_ports": (port,), "protect_domains": reserved}
     ctx.key_notes["dominios"] = {
         "note": "Ver los dominios y certificados y comprobarlos; crear, cambiar o borrar, solo desde el panel.",
         "write_warning": "Con «Puede cambiar cosas», el agente puede renovar certificados."}
@@ -52,6 +54,8 @@ def setup(ctx) -> APIRouter:
             return {"connected": False, "hosts": [], "certs": [], "suggestions": [], "panel_port": port}
         npm, tok = await ctx.npm.session()
         hosts = await npm.hosts(tok)
+        for h in hosts:
+            h["protected"] = h["port"] == port or protected_domain(h["domains"], reserved)
         certs = await npm.certs(tok, hosts)
         try:
             containers = await ctx.docker.containers()
@@ -84,7 +88,8 @@ def setup(ctx) -> APIRouter:
     async def create(request: Request):
         b = _host_body(await json_body(request))
         npm, tok = await ctx.npm.session()
-        await npm.create(tok, b["domains"], b["forward"], b["cert"], websockets=b["websockets"])
+        await npm.create(tok, b["domains"], b["forward"], b["cert"], websockets=b["websockets"],
+                         protect_domains=reserved)
         return await state()
 
     @r.put("/hosts/{hid}")
@@ -94,7 +99,7 @@ def setup(ctx) -> APIRouter:
         b = _host_body(await json_body(request))
         npm, tok = await ctx.npm.session()
         await npm.update(tok, hid, b["domains"], b["forward"], b["cert"], websockets=b["websockets"],
-                         protect_ports=protect)
+                         **protect)
         return await state()
 
     @r.post("/hosts/{hid}/{verb}")
@@ -104,7 +109,7 @@ def setup(ctx) -> APIRouter:
         if verb not in ("enable", "disable"):
             raise HTTPException(404)
         npm, tok = await ctx.npm.session()
-        await npm.toggle(tok, hid, verb == "enable", protect_ports=protect)
+        await npm.toggle(tok, hid, verb == "enable", **protect)
         return await state()
 
     @r.delete("/hosts/{hid}")
@@ -112,7 +117,7 @@ def setup(ctx) -> APIRouter:
     @npm_errors
     async def delete(hid: int):
         npm, tok = await ctx.npm.session()
-        await npm.delete(tok, hid, protect_ports=protect)
+        await npm.delete(tok, hid, **protect)
         return await state()
 
     @r.post("/certs/{cid}/renew")
