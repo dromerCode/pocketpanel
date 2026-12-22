@@ -691,6 +691,7 @@ class FakeNPM:
             {"id": 7, "domain_names": ["a.example.com", "b.example.com"], "forward_scheme": "http",
              "forward_host": "192.0.2.9", "forward_port": 80, "certificate_id": 0, "access_list_id": 0,
              "advanced_config": "", "enabled": True}]
+        self.other = {"redirection-hosts": [], "dead-hosts": [], "streams": []}
         self.calls = []
 
     def handler(self, req: httpx.Request):
@@ -708,6 +709,8 @@ class FakeNPM:
             return httpx.Response(200, json=self.certs)
         if (req.method, path) == ("GET", "/api/nginx/proxy-hosts"):
             return httpx.Response(200, json=self.hosts)
+        if req.method == "GET" and path.removeprefix("/api/nginx/") in self.other:
+            return httpx.Response(200, json=self.other[path.removeprefix("/api/nginx/")])
         if (req.method, path) == ("POST", "/api/nginx/certificates"):
             cert = {"id": max([8, *(c["id"] for c in self.certs)]) + 1, **body, "expires_on": "2098-01-01 00:00:00"}
             self.certs.append(cert)

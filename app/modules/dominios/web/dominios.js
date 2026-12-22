@@ -184,14 +184,14 @@ function hostForm(h, forward = "") {
 /* ---------- Certificados ---------- */
 
 function certRow(c) {
-  const users = c.used_by.map((id) => st.hosts.find((h) => h.id === id)?.domains[0] || `#${id}`);
+  const users = [...c.used_by.map((id) => st.hosts.find((h) => h.id === id)?.domains[0] || `#${id}`), ...(c.others || [])];
   const acts = [];
   if (users.length && c.provider === "letsencrypt") {  // los subidos a mano no los puede renovar NPM
     acts.push(el("button", { class: "btn btn-sm", type: "button", "aria-label": `Renovar certificado ${c.name}`, onclick: async (e) => {
       if (await run(`certs/${c.id}/renew`, { method: "POST" }, e.currentTarget, "Renovando…")) toast("Certificado renovado");
     } }, "Renovar"));
   }
-  if (!users.length) {
+  if (!users.length && c.others) {  // sin `others` no se sabe si lo usa una redirección o un stream
     acts.push(el("button", { class: "btn btn-sm", type: "button", "aria-label": `Borrar certificado ${c.name}`, onclick: (e) => {
       if (confirm(`¿Borrar el certificado ${c.name} de NPM?`)) run(`certs/${c.id}`, { method: "DELETE" }, e.currentTarget);
     } }, "Borrar"));
@@ -199,7 +199,8 @@ function certRow(c) {
   return el("li", {},
     el("div", { class: "dom-main", title: c.domains.join(", ") },
       el("span", { class: "dom-name" }, c.name),
-      el("span", { class: "dom-sub" }, users.length ? `lo usa ${users.join(", ")}` : "no lo usa nadie")),
+      el("span", { class: "dom-sub" }, users.length ? `lo usa ${users.join(", ")}`
+        : c.others ? "no lo usa nadie" : "NPM no deja ver si lo usa algo más")),
     el("span", { class: `badge ${certCls(c.days)}` }, daysText(c.days)), acts);
 }
 

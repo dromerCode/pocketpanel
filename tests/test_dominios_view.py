@@ -71,6 +71,17 @@ await toggle.onchange();
 assert.equal(row()[2].checked, false);
 assert.match(nodes["dom-count"].textContent, /1 apagado/);
 
+const cert = { id: 3, name: "viejo", domains: [], used_by: [], days: 60, provider: "letsencrypt" };
+for (const [others, text, button] of [[[], /no lo usa nadie/, /Borrar/], [null, /no deja ver/, null],
+  [["la redirección x.example.com"], /lo usa la redirección x/, /Renovar/]]) {
+  globalThis.request = async () => ({ ...state, certs: [{ ...cert, others }] });
+  await show();
+  const shown = JSON.stringify(nodes["dom-certs"].items);
+  assert.match(shown, text);
+  if (button) assert.match(shown, button);
+  if (!others || others.length) assert.doesNotMatch(shown, /Borrar/);
+}
+
 globalThis.request = async () => { throw Error("sin conexión"); };
 await show();
 assert.equal(nodes["dom-cols"].hidden, true);

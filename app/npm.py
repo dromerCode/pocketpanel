@@ -3,6 +3,7 @@
 La cuenta (correo y contraseña de NPM) se guarda en data/secrets.json, sección «npm», y nunca sale por la API. Un módulo
 puede aportar una de donde ya la tuviera (`sources`, p. ej. Clientes desde el host) y enterarse cuando se cambia
 (`on_save`, p. ej. Clientes la copia para sus scripts)."""
+import asyncio
 import ipaddress
 import logging
 import re
@@ -239,13 +240,33 @@ class NPM:
                  "websockets": bool(h.get("allow_websocket_upgrade")), "managed": is_managed(h)}
                 for h in await self._req("GET", "/nginx/proxy-hosts", token) or []]
 
+    async def _other_cert_users(self, token: str) -> dict[int, list[str]]:
+        """Lo que lleva cada certificado además de los proxy hosts: redirecciones, hosts 404 y streams. Borrar uno que
+        usa cualquiera de ellos deja a nginx sin su fichero."""
+        kinds = ("redirection-hosts", "dead-hosts", "streams")
+        redirections, dead, streams = await asyncio.gather(*(self._req("GET", f"/nginx/{k}", token) for k in kinds))
+        named = [(h, f"{what} {', '.join(h.get('domain_names') or [])}") for what, hosts in
+                 (("la redirección", redirections), ("el host 404", dead)) for h in hosts or []]
+        named += [(h, f"el stream del puerto {h.get('incoming_port')}") for h in streams or []]
+        out: dict[int, list[str]] = {}
+        for h, name in named:
+            if h.get("certificate_id"):
+                out.setdefault(h["certificate_id"], []).append(name)
+        return out
+
     async def certs(self, token: str, hosts: list[dict]) -> list[dict]:
+        """`others`: lo que lo usa sin ser un proxy host; None si la cuenta de NPM no deja verlo."""
+        try:
+            others = await self._other_cert_users(token)
+        except NPMError:
+            others = None
         out = []
         for c in await self._req("GET", "/nginx/certificates", token) or []:
             out.append({"id": c["id"], "name": c.get("nice_name") or ", ".join(c.get("domain_names") or []),
                         "domains": list(c.get("domain_names") or []), "provider": c.get("provider"),
                         "expires": str(c.get("expires_on") or "")[:10], "days": _days(c.get("expires_on")),
-                        "used_by": [h["id"] for h in hosts if h["cert_id"] == c["id"]]})
+                        "used_by": [h["id"] for h in hosts if h["cert_id"] == c["id"]],
+                        "others": None if others is None else others.get(c["id"], [])})
         out.sort(key=lambda c: (c["days"] is None, c["days"] or 0))
         return out
 
@@ -339,6 +360,12 @@ class NPM:
         cert_id = int(cert_id)
         if any((h.get("certificate_id") or 0) == cert_id for h in await self._req("GET", "/nginx/proxy-hosts", token) or []):
             raise NPMError("ese certificado lo usa algún dominio: quítaselo antes")
+        try:
+            others = (await self._other_cert_users(token)).get(cert_id)
+        except NPMError:
+            raise NPMError("no se puede ver si ese certificado lo usa algo más en NPM: bórralo allí") from None
+        if others:
+            raise NPMError(f"ese certificado lo usa {others[0]}: quítaselo antes en NPM")
         await self._req("DELETE", f"/nginx/certificates/{cert_id}", token)
 
 

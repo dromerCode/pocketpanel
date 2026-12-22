@@ -97,6 +97,33 @@ async def test_toggle_delete_renew():
     assert [c["id"] for c in fake.certs] == [3, 5]
 
 
+@pytest.mark.parametrize("kind, item, name", [
+    ("redirection-hosts", {"domain_names": ["viejo.example.com"]}, "la redirección viejo.example.com"),
+    ("dead-hosts", {"domain_names": ["nada.example.com"]}, "el host 404 nada.example.com"),
+    ("streams", {"incoming_port": 8443}, "el stream del puerto 8443"),
+])
+async def test_cert_used_by_something_else_is_not_deleted(kind, item, name):
+    fake, npm, tok = await session()
+    fake.other[kind] = [{"id": 1, "certificate_id": 4, **item}, {"id": 2, "certificate_id": 0, **item}]
+    certs = {c["id"]: c for c in await npm.certs(tok, await npm.hosts(tok))}
+    assert certs[4]["used_by"] == [] and certs[4]["others"] == [name] and certs[5]["others"] == []
+    with pytest.raises(NPMError, match=name):
+        await npm.delete_cert(tok, 4)
+    assert [c["id"] for c in fake.certs] == [3, 4, 5]
+    fake.other[kind] = []
+    await npm.delete_cert(tok, 4)
+    assert [c["id"] for c in fake.certs] == [3, 5]
+
+
+async def test_cert_is_not_deleted_when_its_uses_cannot_be_seen():
+    fake, npm, tok = await session()
+    del fake.other["streams"]  # la cuenta no tiene permiso para verlos
+    assert {c["others"] for c in await npm.certs(tok, await npm.hosts(tok))} == {None}
+    with pytest.raises(NPMError, match="algo más"):
+        await npm.delete_cert(tok, 4)
+    assert [c["id"] for c in fake.certs] == [3, 4, 5]
+
+
 async def test_update_keeps_forced_https_with_the_same_certificate():
     fake, npm, tok = await session()
     fake.hosts[1].update(certificate_id=3, ssl_forced=False)  # así lo tiene puesto en NPM
