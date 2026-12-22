@@ -69,6 +69,7 @@ def test_keyboard_and_mobile_sheet():
         switch = page.locator("#dom-switch-1")
         switch.press("Space")
         pw.expect(switch).not_to_be_checked()
+        pw.expect(page.locator("#dom-hosts .badge")).to_have_text("Apagado")  # ya repintado: lo que se mide es lo nuevo
         pw.expect(switch).to_be_focused()
         assert contrast(page.locator("#dom-hosts .badge")) >= 4.5
         host.press("Enter")
