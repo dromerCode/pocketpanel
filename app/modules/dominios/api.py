@@ -10,7 +10,7 @@ from ...apikeys import panel_only
 from ...core import json_body
 from ...guard import parse_hosts
 from ...npm import NPMError, protected_domain
-from .check import check_host
+from .check import check_all, check_host
 from .suggest import suggestions
 
 log = logging.getLogger(__name__)
@@ -69,6 +69,12 @@ def setup(ctx) -> APIRouter:
     @npm_errors
     async def get_state():
         return await state()
+
+    @r.get("/check")
+    @npm_errors
+    async def check_every_domain():
+        npm, tok = await ctx.npm.session()
+        return await check_all(await npm.hosts(tok))
 
     @r.get("/hosts/{hid}/check")
     @npm_errors

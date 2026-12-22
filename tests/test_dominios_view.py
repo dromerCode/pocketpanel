@@ -9,11 +9,11 @@ VIEW = Path(__file__).parent.parent / "app/modules/dominios/web"
 
 TEST = """
 import assert from "node:assert/strict";
-import { show, leave } from "./dominios.js";
+import { init, show, leave } from "./dominios.js";
 
 const nodes = {};
 globalThis.document = { getElementById: id => nodes[id] ??= {
-  replaceChildren(...items) { this.items = items; }
+  children: [], replaceChildren(...items) { this.items = items; }
 } };
 globalThis.request = async () => ({ connected: false });
 await show();
@@ -35,6 +35,23 @@ assert.equal(sheet, null);
 
 globalThis.request = async () => state;
 await show();
+init();
+const all = nodes["dom-check-all"];
+globalThis.request = async path => {
+  assert.equal(path, "/api/dominios/check");
+  assert.equal(all.disabled, true);
+  return { disabled: 1, results: [{ domain: "a.example.com", state: "bad",
+    steps: [{ name: "Web", state: "bad", detail: "Error 502" }] }] };
+};
+await all.onclick();
+assert.match(JSON.stringify(sheet), /1 con fallos/);
+assert.match(JSON.stringify(sheet), /Error 502/);
+assert.match(JSON.stringify(sheet), /apagados sin comprobar: 1/);
+globalThis.request = async () => { throw Error("NPM sin conexión"); };
+await all.onclick();
+assert.match(JSON.stringify(sheet), /NPM sin conexión/);
+assert.equal(all.disabled, false);
+leave();
 const toggle = row()[2];
 toggle.checked = false;
 globalThis.request = async (path, opts) => {
@@ -69,10 +86,10 @@ def test_dominios_view(tmp_path):
     (tmp_path / "api.js").write_text("""
 export const api = (...args) => globalThis.request(...args);
 export const toast = msg => { globalThis.message = msg; };
-export const el = (tag, attrs, ...children) => ({ tag, attrs, children });
+export const el = (tag, attrs, ...children) => ({ tag, attrs, children, replaceChildren(...items) { this.children = items; } });
 """)
     (tmp_path / "modules.js").write_text("""
-export const renderChecks = () => {};
+export const renderChecks = (node, steps) => node.replaceChildren(...steps);
 export function switchInput(checked) {
   const input = { checked, setAttribute() {} };
   return { input, node: input };

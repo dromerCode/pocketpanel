@@ -99,3 +99,20 @@ async def check_domain(domain: str, https: bool, forward: str) -> dict:
 async def check_host(host: dict) -> list[dict]:
     """Un resultado por dominio del host (de NPM.hosts)."""
     return await asyncio.gather(*(check_domain(d, bool(host["cert_id"]), host["forward"]) for d in host["domains"][:MAX_DOMAINS]))
+
+
+async def check_all(hosts: list[dict]) -> dict:
+    """Una sola lectura de NPM. Limita las conexiones simultáneas sin recortar los alias."""
+    slots = asyncio.Semaphore(MAX_DOMAINS)
+
+    async def one(h, domain):
+        async with slots:
+            try:
+                return await check_domain(domain, bool(h["cert_id"]), h["forward"])
+            except Exception:  # noqa: BLE001  (un fallo aislado no pierde los demás resultados)
+                return {"domain": domain, "state": "bad",
+                        "steps": [step("Comprobación", "bad", "No se ha podido completar. Vuelve a intentarlo.")]}
+
+    results = await asyncio.gather(*(one(h, d) for h in hosts if h["enabled"] for d in h["domains"]))
+    results.sort(key=lambda r: ORDER.index(r["state"]), reverse=True)
+    return {"results": results, "disabled": sum(not h["enabled"] for h in hosts)}

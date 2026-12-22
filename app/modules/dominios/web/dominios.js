@@ -67,6 +67,35 @@ function suggestBox() {
 
 const RESULT = { ok: ["Todo bien", "ok"], warn: ["Funciona, con pegas", "warn"], bad: ["No va", "bad"] };
 
+function resultCard(r) {
+  const list = el("div", {});
+  renderChecks(list, r.steps.map((s) => ({ ok: s.state === "ok", level: s.state, label: s.name, detail: s.detail })));
+  return el("div", { class: "dom-result" },
+    el("div", { class: "dom-result-head" }, el("b", {}, r.domain), el("span", { class: `badge ${RESULT[r.state][1]}` }, RESULT[r.state][0])), list);
+}
+
+async function checkAll() {
+  const btn = $("dom-check-all");
+  btn.disabled = true;
+  const out = el("div", { class: "dom-check", "aria-live": "polite" },
+    el("p", { class: "muted small" }, "Comprobando desde el servidor…"));
+  initSheet();
+  openSheet("Comprobar todos", "DNS, certificado y web de cada dominio activo", out);
+  try {
+    const { results, disabled } = await api("/api/dominios/check");
+    const count = (state) => results.filter((r) => r.state === state).length;
+    const summary = results.length
+      ? `${count("ok")} sin problemas · ${count("warn")} con avisos · ${count("bad")} con fallos`
+      : "No hay dominios activos.";
+    out.replaceChildren(el("p", {}, summary + (disabled ? ` · Hosts apagados sin comprobar: ${disabled}` : "")),
+      ...results.map(resultCard));
+  } catch (e) {
+    out.replaceChildren(el("p", { class: "form-error" }, e.message));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 function checkBox(h) {
   const out = el("div", { class: "dom-check", "aria-live": "polite" });
   const go = el("button", { class: "btn", type: "button", disabled: !h.enabled, title: h.enabled ? null : "Actívalo para comprobarlo",
@@ -75,12 +104,7 @@ function checkBox(h) {
       out.replaceChildren(el("p", { class: "muted small" }, "Comprobando desde el servidor…"));
       try {
         const results = await api(`/api/dominios/hosts/${h.id}/check`);
-        out.replaceChildren(...results.map((r) => {
-          const list = el("div", {});
-          renderChecks(list, r.steps.map((s) => ({ ok: s.state === "ok", level: s.state, label: s.name, detail: s.detail })));
-          return el("div", { class: "dom-result" },
-            el("div", { class: "dom-result-head" }, el("b", {}, r.domain), el("span", { class: `badge ${RESULT[r.state][1]}` }, RESULT[r.state][0])), list);
-        }));
+        out.replaceChildren(...results.map(resultCard));
       } catch (e) {
         out.replaceChildren(el("p", { class: "form-error" }, e.message));
       } finally {
@@ -213,6 +237,7 @@ export function init() {
       for (const x of $("dom-tabs").children) x.classList.toggle("active", x === b);
     };
   }
+  $("dom-check-all").onclick = checkAll;
   $("dom-refresh").onclick = show;
   $("dom-new").onclick = () => newSheet();
 }

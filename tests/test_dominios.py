@@ -360,3 +360,52 @@ def test_reserved_domains(client, fake):
     body["domains"].append("https://Reserved.example.com/")
     assert client.put(path + "/7", json=body).status_code == 400
     assert client.post(path, json=body).status_code == 400
+
+
+def test_check_all(client, fake, monkeypatch):
+    connect(client)
+    fake.calls.clear()
+    fake.hosts[0]["domain_names"].extend(["missing.example.com", "*.example.com"])
+    fake.hosts[1]["enabled"] = False
+
+    async def resolve(domain):
+        return [] if domain.startswith("missing") else ["192.0.2.1"]
+
+    async def days(domain):
+        return 60
+
+    async def status(url):
+        return 200
+
+    monkeypatch.setattr(check, "resolve", resolve)
+    monkeypatch.setattr(check, "cert_days", days)
+    monkeypatch.setattr(check, "status", status)
+    data = client.get("/api/dominios/check").json()
+    assert data["disabled"] == 1
+    assert [(r["domain"], r["state"]) for r in data["results"]] == [
+        ("missing.example.com", "bad"), ("*.example.com", "warn"), ("archivos.example.com", "ok")]
+    assert [s["name"] for s in data["results"][-1]["steps"]] == ["DNS", "Certificado", "Web"]
+    assert sum(path.endswith("/proxy-hosts") for _, path, _ in fake.calls) == 1
+    fake.hosts[0]["enabled"] = False
+    assert client.get("/api/dominios/check").json() == {"disabled": 2, "results": []}
+
+
+async def test_check_all_limits_concurrency_without_losing_aliases(monkeypatch):
+    running = peak = 0
+
+    async def probe(domain, https, forward):
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(0)
+        running -= 1
+        if domain.startswith("0."):
+            raise ValueError()
+        return {"domain": domain, "state": "ok", "steps": []}
+
+    monkeypatch.setattr(check, "check_domain", probe)
+    names = [f"{i}.example.com" for i in range(check.MAX_DOMAINS + 5)]
+    data = await check.check_all([{"enabled": True, "domains": names, "cert_id": 0, "forward": "http://web:80"}])
+    assert [r["domain"] for r in data["results"]] == names
+    assert data["results"][0]["state"] == "bad"
+    assert 1 < peak <= check.MAX_DOMAINS

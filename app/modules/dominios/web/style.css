@@ -40,3 +40,4 @@ button.dom-main:hover .dom-name { color: var(--accent); }
   #dom-tabs { display: none; }
   .dom-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); gap: 28px; align-items: start; }
 }
+#dom-check-all { margin-bottom: 10px; }
