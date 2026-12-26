@@ -702,12 +702,12 @@ def test_best_entries_empty_and_failing_kinds(tmp_path, monkeypatch):
         raise RuntimeError("Yahoo caído")
 
     async def slow():
-        await asyncio.sleep(5)
+        await asyncio.sleep(60)
         return []
 
     monkeypatch.setattr(st, "_crypto_rows", boom)
     monkeypatch.setattr(st, "_etf_rows", slow)
-    st.BEST_WAIT = 0.05
+    st.BEST_WAIT = 2  # vale también para las acciones, que se calculan de verdad: con menos fallaba a veces
     r = asyncio.run(st.best())
     assert {m["kind"]: m["error"] for m in r["missing"]} == {"crypto": "Yahoo caído", "etf": "tarda demasiado: prueba otra vez en un momento"}
     assert {c["kind"] for c in r["items"]} == {"stock"}

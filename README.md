@@ -290,7 +290,7 @@ One bot for the whole panel. Bolsa uses it for its alerts and the Indexador for 
 ## Development
 
 ```sh
-python -m venv .venv && .venv/bin/pip install -r requirements.txt pytest pytest-asyncio
+python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest
 ```
 
